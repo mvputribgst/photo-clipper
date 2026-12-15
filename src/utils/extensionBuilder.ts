@@ -13,7 +13,8 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.1.0';
+export const EXTENSION_VERSION = '1.1.1';
+export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
  * Validate and sanitize optional backend base URL baked into the extension defaults.
@@ -38,7 +39,7 @@ export function sanitizeExtensionApiUrl(rawUrl?: string): string {
 
 export function generateExtensionFiles(options: ExtensionBuildOptions = {}): ExtensionFileEntry[] {
   const shortcuts = options.shortcuts?.length ? options.shortcuts : DEFAULT_SHORTCUTS;
-  const apiBaseUrl = sanitizeExtensionApiUrl(options.apiBaseUrl);
+  const apiBaseUrl = sanitizeExtensionApiUrl(options.apiBaseUrl) || DEFAULT_EXTENSION_API_URL;
 
   const cropShortcut =
     shortcuts.find((s) => s.id === 'crop_and_describe')?.combo ?? 'Alt+Shift+C';
@@ -452,7 +453,9 @@ async function getSettings() {
   const stored = await chrome.storage.local.get('photocropper_gp_settings');
   const saved = stored && stored.photocropper_gp_settings;
   return {
-    apiBaseUrl: (saved && typeof saved.apiBaseUrl === 'string') ? saved.apiBaseUrl : DEFAULT_SETTINGS.apiBaseUrl,
+    apiBaseUrl: (saved && typeof saved.apiBaseUrl === 'string' && saved.apiBaseUrl.trim())
+      ? saved.apiBaseUrl.trim()
+      : DEFAULT_SETTINGS.apiBaseUrl,
     shortcuts: { ...DEFAULT_SETTINGS.shortcuts, ...((saved && saved.shortcuts) || {}) },
   };
 }
@@ -580,9 +583,11 @@ async function fetchJsonWithDiagnostics(url, fetchOptions) {
 
 chrome.runtime.onInstalled.addListener(async (details) => {
   const existing = await chrome.storage.local.get('photocropper_gp_settings');
+  const prevApiUrl = existing.photocropper_gp_settings && existing.photocropper_gp_settings.apiBaseUrl;
+  const isLegacyPreviewUrl = typeof prevApiUrl === 'string' && /https:\\/\\/ais-(dev|pre)-/i.test(prevApiUrl);
   if (!existing.photocropper_gp_settings) {
     await chrome.storage.local.set({ photocropper_gp_settings: DEFAULT_SETTINGS });
-  } else if (!existing.photocropper_gp_settings.apiBaseUrl && DEFAULT_SETTINGS.apiBaseUrl) {
+  } else if ((!prevApiUrl || isLegacyPreviewUrl) && DEFAULT_SETTINGS.apiBaseUrl) {
     await chrome.storage.local.set({
       photocropper_gp_settings: {
         ...existing.photocropper_gp_settings,
@@ -2013,7 +2018,7 @@ init();
           <strong>Endpoint Layanan Analisis Vision</strong><br />
           <small style="color:#64748b">URL server pendamping PhotoClipper (HTTPS / localhost)</small>
         </div>
-        <input id="api-url" type="url" style="width:280px" placeholder="https://..." />
+        <input id="api-url" type="url" style="width:280px" placeholder="${DEFAULT_EXTENSION_API_URL}" />
       </div>
       <div style="margin-top:14px;display:flex;flex-wrap:wrap;gap:10px;">
         <button id="btn-save" class="primary">Simpan Pengaturan</button>
@@ -2065,7 +2070,7 @@ chrome.storage.local.get('photocropper_gp_settings').then((res) => {
   const s = (res && res.photocropper_gp_settings) || DEFAULT_SETTINGS;
   cropInput.value = (s.shortcuts && s.shortcuts.crop_and_describe) || DEFAULT_SETTINGS.shortcuts.crop_and_describe;
   descInput.value = (s.shortcuts && s.shortcuts.describe_only) || DEFAULT_SETTINGS.shortcuts.describe_only;
-  apiInput.value = s.apiBaseUrl || '';
+  apiInput.value = (s.apiBaseUrl && s.apiBaseUrl.trim()) || DEFAULT_SETTINGS.apiBaseUrl || '';
 });
 
 document.getElementById('btn-save').addEventListener('click', async () => {

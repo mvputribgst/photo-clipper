@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EXTENSION_VERSION } from '../src/utils/extensionBuilder.ts';
+import { DEFAULT_EXTENSION_API_URL, EXTENSION_VERSION } from '../src/utils/extensionBuilder.ts';
 import { buildExtensionZipBuffer } from '../src/utils/extensionZip.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -10,7 +10,7 @@ const projectRoot = path.resolve(__dirname, '..');
 const releaseDir = path.join(projectRoot, 'release');
 
 async function main() {
-  const apiBaseUrl = process.env.EXTENSION_API_BASE_URL || process.env.APP_URL || '';
+  const apiBaseUrl = process.env.EXTENSION_API_BASE_URL || DEFAULT_EXTENSION_API_URL;
   const { buffer, fileName, rootFolder, fileCount } = await buildExtensionZipBuffer({
     apiBaseUrl,
   });

@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import { DEFAULT_EXTENSION_API_URL } from './src/utils/extensionBuilder.ts';
 import { buildExtensionZipBuffer } from './src/utils/extensionZip.ts';
 import { formatPhotoDescription, validateCropBox } from './src/utils/formatter.ts';
 import type { CropBox, Platform, ShortcutBinding } from './src/types.ts';
@@ -305,9 +306,14 @@ async function startServer() {
           )
         : undefined;
 
+      const requestedUrl = typeof apiBaseUrl === 'string' ? apiBaseUrl.trim() : '';
+      const isEphemeralPreview = /https:\/\/ais-(dev|pre)-/i.test(requestedUrl);
+      const effectiveApiUrl =
+        requestedUrl && !isEphemeralPreview ? requestedUrl : DEFAULT_EXTENSION_API_URL;
+
       const { buffer, fileName } = await buildExtensionZipBuffer({
         shortcuts: safeShortcuts,
-        apiBaseUrl: typeof apiBaseUrl === 'string' ? apiBaseUrl : process.env.APP_URL,
+        apiBaseUrl: effectiveApiUrl,
       });
 
       res.setHeader('Content-Type', 'application/zip');

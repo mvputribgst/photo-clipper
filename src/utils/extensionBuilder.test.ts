@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import JSZip from 'jszip';
 import {
+  DEFAULT_EXTENSION_API_URL,
   EXTENSION_VERSION,
   generateExtensionFiles,
   sanitizeExtensionApiUrl,
@@ -160,4 +161,12 @@ test('buildExtensionZipBuffer stores every file inside a single photoclipper-ext
   assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/icons/icon16.png`]);
   assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/icons/icon48.png`]);
   assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/icons/icon128.png`]);
+});
+
+test('generateExtensionFiles bakes DEFAULT_EXTENSION_API_URL into manifest and background by default', () => {
+  const files = generateExtensionFiles();
+  const manifest = JSON.parse(files.find((f) => f.path === 'manifest.json')!.content);
+  const bg = files.find((f) => f.path === 'background.js')!.content;
+  assert.ok(manifest.host_permissions.includes(`${DEFAULT_EXTENSION_API_URL}/*`));
+  assert.ok(bg.includes(DEFAULT_EXTENSION_API_URL));
 });
