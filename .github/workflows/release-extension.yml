@@ -1,0 +1,110 @@
+name: Release PhotoClipper Extension
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/utils/extensionBuilder.ts'
+      - 'src/utils/extensionZip.ts'
+      - 'src/utils/pngIcon.ts'
+      - 'src/utils/shortcuts.ts'
+      - 'src/utils/formatter.ts'
+      - 'src/utils/cropEngine.ts'
+      - 'scripts/build-extension-zip.ts'
+      - '.github/workflows/release-extension.yml'
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: 'Opsional: URL backend analisis default (misal https://app-anda.run.app)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Run extension unit tests
+        run: >-
+          npx tsx --test
+          src/utils/formatter.test.ts
+          src/utils/cropEngine.test.ts
+          src/utils/shortcuts.test.ts
+          src/utils/extensionBuilder.test.ts
+
+      - name: Build single-folder extension ZIP
+        env:
+          EXTENSION_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.EXTENSION_API_BASE_URL || '' }}
+        run: npm run build:extension
+
+      - name: Determine release tag and version
+        id: meta
+        run: |
+          VERSION=$(node -e "const fs=require('fs'); const s=fs.readFileSync('src/utils/extensionBuilder.ts','utf8'); const m=s.match(/EXTENSION_VERSION\s*=\s*'([^']+)'/); if(!m) process.exit(1); console.log(m[1]);")
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            BASE_TAG="v${VERSION}"
+            if gh release view "$BASE_TAG" >/dev/null 2>&1; then
+              TAG="${BASE_TAG}-${SHORT_SHA}"
+            else
+              TAG="${BASE_TAG}"
+            fi
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish GitHub Release with ZIP assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          NOTES=$(cat <<EOF
+          ## PhotoClipper v${VERSION} (${TAG})
+
+          Rilis otomatis ekstensi Chrome/Brave Manifest V3 untuk auto-crop dan auto-deskripsi screenshot Instagram/Facebook di Google Photos.
+
+          ### Struktur ZIP Rapi (1 Folder)
+          Seluruh berkas ekstensi tersimpan rapi di dalam satu folder \`photoclipper-extension/\` sehingga tidak berserakan saat diekstrak.
+
+          ### Cara Pasang / Perbarui
+          1. Unduh \`photoclipper-extension-v${VERSION}.zip\` (atau \`photoclipper-extension.zip\`).
+          2. Ekstrak file ZIP — akan muncul satu folder \`photoclipper-extension\`.
+          3. Buka \`chrome://extensions\` atau \`brave://extensions\`, aktifkan **Developer mode**.
+          4. Klik **Load unpacked** lalu pilih folder \`photoclipper-extension\` tersebut.
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "release/photoclipper-extension-v${VERSION}.zip" \
+              "release/photoclipper-extension.zip" \
+              --clobber
+          else
+            gh release create "$TAG" \
+              "release/photoclipper-extension-v${VERSION}.zip" \
+              "release/photoclipper-extension.zip" \
+              --title "PhotoClipper ${TAG}" \
+              --notes "$NOTES"
+          fi

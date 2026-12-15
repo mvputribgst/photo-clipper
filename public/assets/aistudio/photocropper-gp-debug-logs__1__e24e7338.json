@@ -1,0 +1,215 @@
+{
+  "exportedAt": "2026-12-14T11:19:51.051Z",
+  "logs": [
+    {
+      "details": {
+        "recovery": "Atur URL layanan analisis di halaman Opsi Ekstensi untuk ekstraksi nama akun otomatis."
+      },
+      "errorCode": "ERR_USERNAME_NOT_FOUND",
+      "id": "log_1797247183429_p8imd",
+      "level": "ERROR",
+      "message": "Username / Nama Akun Tidak Terbaca — Layanan analisis Vision tidak aktif atau header akun tidak terbaca.",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-14T11:19:43.429Z"
+    },
+    {
+      "id": "log_1797247182583_8cq6l",
+      "level": "INFO",
+      "message": "Pintasan native browser terpicu: describe_only",
+      "stage": "SHORTCUT",
+      "timestamp": "2026-12-14T11:19:42.583Z"
+    },
+    {
+      "details": {
+        "recovery": "Atur URL layanan analisis di halaman Opsi Ekstensi untuk ekstraksi nama akun otomatis."
+      },
+      "errorCode": "ERR_USERNAME_NOT_FOUND",
+      "id": "log_1797247172069_bemkq",
+      "level": "ERROR",
+      "message": "Username / Nama Akun Tidak Terbaca — Layanan analisis Vision tidak aktif atau header akun tidak terbaca.",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-14T11:19:32.069Z"
+    },
+    {
+      "id": "log_1797247170274_xteb6",
+      "level": "INFO",
+      "message": "Pintasan native browser terpicu: describe_only",
+      "stage": "SHORTCUT",
+      "timestamp": "2026-12-14T11:19:30.274Z"
+    },
+    {
+      "details": {
+        "recovery": "Tunggu foto selesai dimuat lalu coba lagi."
+      },
+      "errorCode": "ERR_NO_PHOTO_ELEMENT",
+      "id": "log_1797247161630_ef7hb",
+      "level": "ERROR",
+      "message": "Elemen Foto Tidak Ditemukan — Tidak ada gambar foto beresolusi penuh yang aktif di layar.",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-14T11:19:21.630Z"
+    },
+    {
+      "details": {
+        "cropBox": {
+          "height": 0.6003,
+          "width": 1,
+          "x": 0,
+          "y": 0.1621
+        },
+        "description": null,
+        "platform": "unknown"
+      },
+      "durationMs": 2250,
+      "id": "log_1797247152330_3deov",
+      "level": "SUCCESS",
+      "message": "Alur In-Place Google Photos selesai (2250ms).",
+      "stage": "CROP_DRAG",
+      "timestamp": "2026-12-14T11:19:12.330Z"
+    },
+    {
+      "id": "log_1797247152326_knyvn",
+      "level": "SUCCESS",
+      "message": "Bingkai crop berhasil digeser sesuai koordinat foto terdeteksi. Klik Selesai/Simpan untuk menyimpan.",
+      "stage": "CROP_DRAG",
+      "timestamp": "2026-12-14T11:19:12.326Z"
+    },
+    {
+      "details": {
+        "canvasRect": {
+          "h": 623,
+          "w": 1006
+        },
+        "cropBox": {
+          "height": 0.6003,
+          "width": 1,
+          "x": 0,
+          "y": 0.1621
+        }
+      },
+      "id": "log_1797247151692_5q0qd",
+      "level": "STEP",
+      "message": "Menggeser sudut kiri-atas & kanan-bawah bingkai crop bawaan Google Photos...",
+      "stage": "CROP_DRAG",
+      "timestamp": "2026-12-14T11:19:11.692Z"
+    },
+    {
+      "id": "log_1797247150833_93m4h",
+      "level": "STEP",
+      "message": "Membuka editor foto Google Photos...",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-14T11:19:10.833Z"
+    },
+    {
+      "details": {
+        "recovery": "Atur URL layanan analisis di halaman Opsi Ekstensi untuk ekstraksi nama akun otomatis."
+      },
+      "errorCode": "ERR_USERNAME_NOT_FOUND",
+      "id": "log_1797247139042_ntwg4",
+      "level": "ERROR",
+      "message": "Username / Nama Akun Tidak Terbaca — Layanan analisis Vision tidak aktif atau header akun tidak terbaca.",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-14T11:18:59.042Z"
+    },
+    {
+      "id": "log_1797247138549_6xp5h",
+      "level": "INFO",
+      "message": "Pintasan native browser terpicu: describe_only",
+      "stage": "SHORTCUT",
+      "timestamp": "2026-12-14T11:18:58.549Z"
+    },
+    {
+      "details": {
+        "recovery": "Atur URL layanan analisis di halaman Opsi Ekstensi untuk ekstraksi nama akun otomatis."
+      },
+      "errorCode": "ERR_USERNAME_NOT_FOUND",
+      "id": "log_1797247111908_hefsj",
+      "level": "ERROR",
+      "message": "Username / Nama Akun Tidak Terbaca — Layanan analisis Vision tidak aktif atau header akun tidak terbaca.",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-14T11:18:31.908Z"
+    },
+    {
+      "id": "log_1797247109976_w8dqb",
+      "level": "INFO",
+      "message": "Pintasan native browser terpicu: describe_only",
+      "stage": "SHORTCUT",
+      "timestamp": "2026-12-14T11:18:29.976Z"
+    },
+    {
+      "details": {
+        "cropBox": {
+          "height": 0.3498,
+          "width": 0.3553,
+          "x": 0.3223,
+          "y": 0.202
+        },
+        "description": null,
+        "platform": "unknown"
+      },
+      "durationMs": 2303,
+      "id": "log_1797247066752_4rrnq",
+      "level": "SUCCESS",
+      "message": "Alur In-Place Google Photos selesai (2303ms).",
+      "stage": "CROP_DRAG",
+      "timestamp": "2026-12-14T11:17:46.752Z"
+    },
+    {
+      "id": "log_1797247066745_ljrmb",
+      "level": "SUCCESS",
+      "message": "Bingkai crop berhasil digeser sesuai koordinat foto terdeteksi. Klik Selesai/Simpan untuk menyimpan.",
+      "stage": "CROP_DRAG",
+      "timestamp": "2026-12-14T11:17:46.745Z"
+    },
+    {
+      "details": {
+        "canvasRect": {
+          "h": 623,
+          "w": 1006
+        },
+        "cropBox": {
+          "height": 0.3498,
+          "width": 0.3553,
+          "x": 0.3223,
+          "y": 0.202
+        }
+      },
+      "id": "log_1797247066120_fqesx",
+      "level": "STEP",
+      "message": "Menggeser sudut kiri-atas & kanan-bawah bingkai crop bawaan Google Photos...",
+      "stage": "CROP_DRAG",
+      "timestamp": "2026-12-14T11:17:46.120Z"
+    },
+    {
+      "id": "log_1797247065260_5sw5p",
+      "level": "STEP",
+      "message": "Membuka editor foto Google Photos...",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-14T11:17:45.260Z"
+    },
+    {
+      "details": {
+        "error": "Error: Could not establish connection. Receiving end does not exist."
+      },
+      "errorCode": "ERR_NO_PHOTO_ELEMENT",
+      "id": "log_1797247014026_0xwdt",
+      "level": "ERROR",
+      "message": "Content script tidak merespons. Muat ulang halaman Google Photos.",
+      "stage": "SHORTCUT",
+      "timestamp": "2026-12-14T11:16:54.027Z"
+    },
+    {
+      "id": "log_1797247014018_ohjt4",
+      "level": "INFO",
+      "message": "Pintasan native browser terpicu: describe_only",
+      "stage": "SHORTCUT",
+      "timestamp": "2026-12-14T11:16:54.018Z"
+    },
+    {
+      "id": "log_1797246963807_7u9fc",
+      "level": "INFO",
+      "message": "Ekstensi PhotoCropper GP v1.0.0 terpasang dan siap digunakan.",
+      "stage": "INIT",
+      "timestamp": "2026-12-14T11:16:03.807Z"
+    }
+  ]
+}

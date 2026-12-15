@@ -1,0 +1,699 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Crop,
+  Info,
+  Loader2,
+  RotateCcw,
+  SlidersHorizontal,
+  Upload,
+  FileText,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  CropBox,
+  DetectionEngine,
+  DetectionResult,
+  ExtensionBadgeState,
+  SampleScreenshot,
+  SimulationPhase,
+  StructuredError,
+} from '../types';
+import { SAMPLE_SCREENSHOTS } from '../data/samples';
+import { renderSampleToCanvas } from '../utils/sampleRenderer';
+import { ExtensionIconBadge } from './ExtensionIconBadge';
+
+export type FailureInjectionMode =
+  | 'none'
+  | 'info_timeout'
+  | 'desc_locked'
+  | 'crop_unavailable';
+
+interface GooglePhotosSimulatorProps {
+  selectedSample: SampleScreenshot;
+  onSelectSample: (sample: SampleScreenshot) => void;
+  uploadedImageUrl: string | null;
+  uploadedFileName: string | null;
+  onUploadFile: (file: File) => void;
+  detectionEngine: DetectionEngine;
+  onChangeEngine: (engine: DetectionEngine) => void;
+  failureInjection: FailureInjectionMode;
+  onChangeFailureInjection: (mode: FailureInjectionMode) => void;
+  phase: SimulationPhase;
+  failedStepIndex: number | null;
+  infoPanelOpen: boolean;
+  onToggleInfoPanel: () => void;
+  editModeOpen: boolean;
+  onToggleEditMode: () => void;
+  descriptionText: string;
+  onChangeDescriptionText: (val: string) => void;
+  activeCropBox: CropBox;
+  cropApplied: boolean;
+  onApplyCropPreview: () => void;
+  lastDetection: DetectionResult | null;
+  lastError: StructuredError | null;
+  badge: ExtensionBadgeState;
+  cropShortcut: string;
+  onRunWorkflow: (mode: 'crop_and_describe' | 'describe_only', canvas: HTMLCanvasElement | null) => void;
+  onReset: () => void;
+  onGoToLogs: () => void;
+  onGoToShortcuts: () => void;
+  onExportLogs: () => void;
+  canvasRef: React.RefObject<HTMLCanvasElement | null>;
+}
+
+export function GooglePhotosSimulator({
+  selectedSample,
+  onSelectSample,
+  uploadedImageUrl,
+  uploadedFileName,
+  onUploadFile,
+  detectionEngine,
+  onChangeEngine,
+  failureInjection,
+  onChangeFailureInjection,
+  phase,
+  failedStepIndex,
+  infoPanelOpen,
+  onToggleInfoPanel,
+  editModeOpen,
+  onToggleEditMode,
+  descriptionText,
+  onChangeDescriptionText,
+  activeCropBox,
+  cropApplied,
+  onApplyCropPreview,
+  lastDetection,
+  lastError,
+  badge,
+  cropShortcut,
+  onRunWorkflow,
+  onReset,
+  onGoToLogs,
+  onGoToShortcuts,
+  onExportLogs,
+  canvasRef,
+}: GooglePhotosSimulatorProps) {
+  const [popupOpen, setPopupOpen] = useState(false);
+  const [canvasReady, setCanvasReady] = useState(false);
+  const [canvasDims, setCanvasDims] = useState({ width: 540, height: 960 });
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const isBusy =
+    phase === 'capturing' ||
+    phase === 'detecting' ||
+    phase === 'opening_info' ||
+    phase === 'typing_description' ||
+    phase === 'opening_edit' ||
+    phase === 'dragging_crop';
+
+  // Render active screenshot (built-in sample or uploaded image) to the simulator canvas
+  useEffect(() => {
+    let cancelled = false;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    setCanvasReady(false);
+
+    if (uploadedImageUrl) {
+      const img = new Image();
+      img.onload = () => {
+        if (cancelled) return;
+        const maxSide = 960;
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.round(img.naturalWidth * scale));
+        const h = Math.max(1, Math.round(img.naturalHeight * scale));
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (ctx) {
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+        }
+        setCanvasDims({ width: w, height: h });
+        setCanvasReady(true);
+      };
+      img.src = uploadedImageUrl;
+    } else {
+      renderSampleToCanvas(selectedSample, canvas)
+        .then((dims) => {
+          if (cancelled) return;
+          setCanvasDims(dims);
+          setCanvasReady(true);
+        })
+        .catch(() => {
+          if (!cancelled) setCanvasReady(true);
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSample, uploadedImageUrl, canvasRef]);
+
+  const activeFileName = uploadedFileName ?? selectedSample.fileName;
+  const activeResLabel = uploadedImageUrl
+    ? `${canvasDims.width} × ${canvasDims.height} px`
+    : selectedSample.resolutionLabel;
+
+  const pipelineSteps = [
+    {
+      index: 1,
+      num: '01',
+      label: 'Tangkap Foto Viewport',
+      active: phase === 'capturing',
+      failed: phase === 'failed' && failedStepIndex === 1,
+      done:
+        ['detecting', 'opening_info', 'typing_description', 'opening_edit', 'dragging_crop', 'completed'].includes(phase) ||
+        (phase === 'failed' && failedStepIndex !== null && failedStepIndex > 1),
+    },
+    {
+      index: 2,
+      num: '02',
+      label: 'Deteksi Akun & Batas Foto',
+      active: phase === 'detecting',
+      failed: phase === 'failed' && failedStepIndex === 2,
+      done:
+        ['opening_info', 'typing_description', 'opening_edit', 'dragging_crop', 'completed'].includes(phase) ||
+        (phase === 'failed' && failedStepIndex !== null && failedStepIndex > 2),
+    },
+    {
+      index: 3,
+      num: '03',
+      label: 'Tulis di Panel Info',
+      active: phase === 'opening_info' || phase === 'typing_description',
+      failed: phase === 'failed' && failedStepIndex === 3,
+      done:
+        ['opening_edit', 'dragging_crop', 'completed'].includes(phase) ||
+        (phase === 'failed' && failedStepIndex !== null && failedStepIndex > 3),
+    },
+    {
+      index: 4,
+      num: '04',
+      label: 'Geser Bingkai Edit → Crop',
+      active: phase === 'opening_edit' || phase === 'dragging_crop',
+      failed: phase === 'failed' && failedStepIndex === 4,
+      done: phase === 'completed',
+    },
+  ];
+
+  // Calculate clip-path when user clicks "Terapkan Potongan"
+  const cropClipStyle = cropApplied
+    ? {
+        clipPath: `inset(${(activeCropBox.y * 100).toFixed(2)}% ${((1 - activeCropBox.x - activeCropBox.width) * 100).toFixed(2)}% ${((1 - activeCropBox.y - activeCropBox.height) * 100).toFixed(2)}% ${(activeCropBox.x * 100).toFixed(2)}%)`,
+      }
+    : undefined;
+
+  return (
+    <div className="space-y-5">
+      {/* Control Toolbar: Sample Switcher, Upload, Engine & Failure Test */}
+      <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-base font-bold text-slate-900 tracking-tight">
+              Simulator In-Place Google Photos
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5 truncate max-w-xl">
+              Uji deteksi screenshot IG/FB, pengetikan deskripsi otomatis di panel Info, dan pergeseran bingkai crop bawaan.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onUploadFile(file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Unggah Screenshot</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy || !canvasReady}
+              onClick={() => onRunWorkflow('crop_and_describe', canvasRef.current)}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1A73E8] hover:bg-[#1558B0] disabled:opacity-55 rounded-md transition-colors whitespace-nowrap shrink-0"
+            >
+              {isBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Crop className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>Jalankan Crop &amp; Deskripsi</span>
+              <kbd className="hidden sm:inline font-mono text-[11px] bg-white/15 px-1.5 py-0.5 rounded">
+                {cropShortcut}
+              </kbd>
+            </button>
+          </div>
+        </div>
+
+        {/* Sample Selector + Engine + Scenario Row */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg" role="group" aria-label="Pilih contoh screenshot">
+            {SAMPLE_SCREENSHOTS.map((sample) => {
+              const isSelected = !uploadedImageUrl && selectedSample.id === sample.id;
+              return (
+                <button
+                  key={sample.id}
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => onSelectSample(sample)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    isSelected
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {sample.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <label className="inline-flex items-center gap-1.5 text-slate-600">
+              <span className="whitespace-nowrap">Mesin Deteksi:</span>
+              <select
+                aria-label="Pilih mesin deteksi"
+                value={detectionEngine}
+                onChange={(e) => onChangeEngine(e.target.value as DetectionEngine)}
+                className="border border-slate-300 rounded-md px-2 py-1 text-xs text-slate-800 bg-white focus:outline-none focus:border-[#1A73E8]"
+              >
+                <option value="local">Lokal Cepat (Piksel + Metadata)</option>
+                <option value="gemini">Gemini Vision (Server AI)</option>
+              </select>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-slate-600">
+              <span className="whitespace-nowrap">Skenario Uji:</span>
+              <select
+                aria-label="Pilih skenario pengujian kegagalan"
+                value={failureInjection}
+                onChange={(e) => onChangeFailureInjection(e.target.value as FailureInjectionMode)}
+                className="border border-slate-300 rounded-md px-2 py-1 text-xs text-slate-800 bg-white focus:outline-none focus:border-[#1A73E8]"
+              >
+                <option value="none">Normal (Stabil)</option>
+                <option value="info_timeout">Simulasi: Panel Info Timeout</option>
+                <option value="desc_locked">Simulasi: Kolom Deskripsi Hanya-Baca</option>
+                <option value="crop_unavailable">Simulasi: Editor Crop Tidak Tersedia</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      {/* Clear Structured Failure Banner */}
+      {lastError && (
+        <div
+          role="alert"
+          data-testid="error-banner"
+          className="bg-red-50 border border-red-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-red-900">
+                <span>{lastError.title}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono text-xs text-red-700">{lastError.code}</span>
+              </div>
+              <p className="text-xs text-red-800 leading-relaxed">{lastError.detail}</p>
+              <p className="text-xs text-red-700">
+                <span className="font-semibold">Solusi:</span> {lastError.recovery}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onGoToLogs}
+              className="px-3 py-1.5 text-xs font-medium text-red-800 bg-white border border-red-300 rounded-md hover:bg-red-100/60 transition-colors whitespace-nowrap"
+            >
+              Lihat Log Debug
+            </button>
+            <button
+              type="button"
+              onClick={onReset}
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap"
+            >
+              Reset
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Simulated Chrome / Brave Browser Window hosting Google Photos */}
+      <div className="rounded-lg border border-slate-300 overflow-hidden bg-[#111317] shadow-sm">
+        {/* Browser Chrome Bar + Extension Status Indicator */}
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-[#1F232B] border-b border-slate-700/80">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="hidden sm:flex items-center gap-1.5 shrink-0" aria-hidden="true">
+              <span className="h-2.5 w-2.5 rounded-full bg-slate-600" />
+              <span className="h-2.5 w-2.5 rounded-full bg-slate-600" />
+              <span className="h-2.5 w-2.5 rounded-full bg-slate-600" />
+            </div>
+            <div className="flex-1 max-w-xl bg-[#14171D] border border-slate-700 rounded-md px-3 py-1 text-xs font-mono text-slate-300 truncate">
+              https://photos.google.com/photo/AF1QipN8x2_{selectedSample.id}
+            </div>
+          </div>
+
+          <ExtensionIconBadge
+            badge={badge}
+            isPopupOpen={popupOpen}
+            onTogglePopup={() => setPopupOpen((v) => !v)}
+            onRunFull={() => onRunWorkflow('crop_and_describe', canvasRef.current)}
+            onRunDescribeOnly={() => onRunWorkflow('describe_only', canvasRef.current)}
+            onExportLogs={onExportLogs}
+            onOpenShortcuts={onGoToShortcuts}
+            isBusy={isBusy}
+            lastDescription={descriptionText}
+            lastError={lastError}
+            cropShortcut={cropShortcut}
+          />
+        </div>
+
+        {/* Google Photos In-Place Top Bar */}
+        <div className="flex items-center justify-between gap-4 px-4 py-2.5 bg-[#111317] border-b border-slate-800 text-slate-200">
+          <div className="flex items-center gap-2 text-xs text-slate-300 min-w-0">
+            <span className="font-semibold text-white whitespace-nowrap">Google Photos</span>
+            <span aria-hidden="true" className="text-slate-600">/</span>
+            <span className="font-mono text-slate-400 truncate">{activeFileName}</span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleEditMode}
+              aria-pressed={editModeOpen}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                editModeOpen
+                  ? 'bg-[#1A73E8] text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Edit → Pangkas</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleInfoPanel}
+              aria-pressed={infoPanelOpen}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                infoPanelOpen
+                  ? 'bg-slate-700 text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Info className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Info (i)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onReset}
+              aria-label="Reset posisi crop dan deskripsi"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition-colors whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">Reset</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Google Photos Main Split: Photo/Crop Canvas + Info Panel */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[470px]">
+          {/* Photo Canvas & Native Crop Overlay */}
+          <div
+            className={`${
+              infoPanelOpen ? 'lg:col-span-8' : 'lg:col-span-12'
+            } relative flex flex-col items-center justify-center p-5 bg-[#0C0E12]`}
+          >
+            {/* Active stage announcement */}
+            {isBusy && (
+              <div className="mb-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-slate-900/90 border border-slate-700 text-xs text-slate-200">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#60A5FA]" aria-hidden="true" />
+                <span>
+                  {phase === 'capturing' && 'Menangkap elemen foto aktif dari Google Photos...'}
+                  {phase === 'detecting' && 'Mendeteksi platform, nama akun, & koordinat foto...'}
+                  {phase === 'opening_info' && 'Membuka panel Info Google Photos...'}
+                  {phase === 'typing_description' && 'Mengetikkan deskripsi ke kolom "Tambahkan deskripsi"...'}
+                  {phase === 'opening_edit' && 'Membuka menu Edit → Pangkas (Crop)...'}
+                  {phase === 'dragging_crop' && 'Menggeser keempat handle bingkai crop ke koordinat foto...'}
+                </span>
+              </div>
+            )}
+
+            {/* Canvas Wrapper with Crop Frame Overlay */}
+            <div className="relative inline-block max-h-[420px] select-none">
+              <canvas
+                ref={canvasRef}
+                data-testid="google-photos-canvas"
+                style={cropClipStyle}
+                className="block max-h-[420px] w-auto max-w-full rounded-sm shadow-2xl transition-all duration-300"
+              />
+
+              {/* Native Google Photos Crop Frame Overlay */}
+              {editModeOpen && !cropApplied && (
+                <div
+                  data-testid="crop-frame-overlay"
+                  className="absolute inset-0 pointer-events-none"
+                >
+                  {/* Darkened exterior masks */}
+                  <div
+                    className="absolute left-0 right-0 top-0 bg-black/65 transition-all duration-500 ease-out"
+                    style={{ height: `${activeCropBox.y * 100}%` }}
+                  />
+                  <div
+                    className="absolute left-0 right-0 bottom-0 bg-black/65 transition-all duration-500 ease-out"
+                    style={{ height: `${Math.max(0, (1 - activeCropBox.y - activeCropBox.height) * 100)}%` }}
+                  />
+                  <div
+                    className="absolute left-0 bg-black/65 transition-all duration-500 ease-out"
+                    style={{
+                      top: `${activeCropBox.y * 100}%`,
+                      height: `${activeCropBox.height * 100}%`,
+                      width: `${activeCropBox.x * 100}%`,
+                    }}
+                  />
+                  <div
+                    className="absolute right-0 bg-black/65 transition-all duration-500 ease-out"
+                    style={{
+                      top: `${activeCropBox.y * 100}%`,
+                      height: `${activeCropBox.height * 100}%`,
+                      width: `${Math.max(0, (1 - activeCropBox.x - activeCropBox.width) * 100)}%`,
+                    }}
+                  />
+
+                  {/* Active White/Blue Crop Box + 4 Corner Handles + Rule of Thirds */}
+                  <div
+                    data-testid="crop-box-active"
+                    style={{
+                      left: `${activeCropBox.x * 100}%`,
+                      top: `${activeCropBox.y * 100}%`,
+                      width: `${activeCropBox.width * 100}%`,
+                      height: `${activeCropBox.height * 100}%`,
+                    }}
+                    className="absolute border-2 border-white shadow-[0_0_0_1px_rgba(26,115,232,0.75)] transition-all duration-500 ease-out"
+                  >
+                    {/* Rule of thirds gridlines */}
+                    <div className="absolute inset-x-0 top-1/3 h-px bg-white/35" />
+                    <div className="absolute inset-x-0 top-2/3 h-px bg-white/35" />
+                    <div className="absolute inset-y-0 left-1/3 w-px bg-white/35" />
+                    <div className="absolute inset-y-0 left-2/3 w-px bg-white/35" />
+
+                    {/* 4 Corner Handles */}
+                    <span className="absolute -top-1.5 -left-1.5 h-3.5 w-3.5 border-t-[3px] border-l-[3px] border-[#60A5FA]" />
+                    <span className="absolute -top-1.5 -right-1.5 h-3.5 w-3.5 border-t-[3px] border-r-[3px] border-[#60A5FA]" />
+                    <span className="absolute -bottom-1.5 -left-1.5 h-3.5 w-3.5 border-b-[3px] border-l-[3px] border-[#60A5FA]" />
+                    <span className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 border-b-[3px] border-r-[3px] border-[#60A5FA]" />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Google Photos Editor Bottom Action Strip */}
+            {editModeOpen && (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs">
+                <span className="font-mono tabular-nums text-slate-400">
+                  x:{Math.round(activeCropBox.x * 100)}% · y:{Math.round(activeCropBox.y * 100)}% · w:{Math.round(activeCropBox.width * 100)}% · h:{Math.round(activeCropBox.height * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={onApplyCropPreview}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#1A73E8] hover:bg-[#1558B0] text-white font-semibold transition-colors whitespace-nowrap"
+                >
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{cropApplied ? 'Tampilkan Bingkai Asli' : 'Simpan Potongan (Pratinjau)'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Google Photos Right Info Panel (In-Place Description Field) */}
+          {infoPanelOpen && (
+            <aside
+              aria-label="Panel Info Google Photos"
+              data-testid="google-photos-info-panel"
+              className="lg:col-span-4 bg-white border-t lg:border-t-0 lg:border-l border-slate-200 p-5 flex flex-col justify-between text-slate-900"
+            >
+              <div className="space-y-5">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                  <h2 className="text-sm font-bold text-slate-900">Info</h2>
+                  <span className="text-xs text-slate-500">Panel Google Photos</span>
+                </div>
+
+                {/* Native "Tambahkan deskripsi" textarea */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="gp-description-input"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Tambahkan deskripsi
+                  </label>
+                  <textarea
+                    id="gp-description-input"
+                    aria-label="Tambahkan deskripsi"
+                    placeholder="Tambahkan deskripsi"
+                    rows={3}
+                    value={descriptionText}
+                    onChange={(e) => onChangeDescriptionText(e.target.value)}
+                    className={`w-full rounded-md border px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition-colors ${
+                      phase === 'typing_description'
+                        ? 'border-[#1A73E8] ring-2 ring-[#1A73E8]/20 bg-blue-50/40'
+                        : 'border-slate-300 focus:border-[#1A73E8]'
+                    }`}
+                  />
+                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                    <span>
+                      {phase === 'typing_description'
+                        ? 'Mengetik otomatis ke Google Photos...'
+                        : descriptionText
+                          ? 'Tersimpan otomatis di panel Info'
+                          : 'Format: Instagram @username atau Facebook: Nama Akun'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Detected Result Details */}
+                {lastDetection && (
+                  <div className="space-y-2.5 pt-3 border-t border-slate-200">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                      {lastDetection.engineUsed === 'gemini' ? (
+                        <Sparkles className="h-3.5 w-3.5 text-[#1A73E8]" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                      )}
+                      <span>Hasil Deteksi Otomatis</span>
+                    </div>
+
+                    <dl className="grid grid-cols-2 gap-y-2 text-xs">
+                      <dt className="text-slate-500">Platform</dt>
+                      <dd className="font-medium text-slate-900 text-right capitalize">
+                        {lastDetection.platform}
+                      </dd>
+
+                      <dt className="text-slate-500">Akun Terbaca</dt>
+                      <dd className="font-mono text-slate-900 text-right truncate">
+                        {lastDetection.accountName}
+                      </dd>
+
+                      <dt className="text-slate-500">Akurasi Deteksi</dt>
+                      <dd className="font-mono tabular-nums text-slate-900 text-right">
+                        {Math.round(lastDetection.confidence * 100)}%
+                      </dd>
+
+                      <dt className="text-slate-500">Koordinat Foto</dt>
+                      <dd className="font-mono tabular-nums text-slate-900 text-right">
+                        {Math.round(lastDetection.cropBox.x * 100)}%, {Math.round(lastDetection.cropBox.y * 100)}% ({Math.round(lastDetection.cropBox.width * 100)}×{Math.round(lastDetection.cropBox.height * 100)}%)
+                      </dd>
+                    </dl>
+
+                    <p className="text-xs text-slate-600 leading-relaxed pt-1">
+                      {lastDetection.reasoning}
+                    </p>
+                  </div>
+                )}
+
+                {/* Photo Technical Details */}
+                <div className="space-y-2 pt-3 border-t border-slate-200 text-xs">
+                  <div className="font-semibold text-slate-800">Detail Foto</div>
+                  <div className="flex justify-between gap-2 text-slate-600">
+                    <span>Nama file</span>
+                    <span className="font-mono text-slate-900 truncate max-w-[180px]">{activeFileName}</span>
+                  </div>
+                  <div className="flex justify-between gap-2 text-slate-600">
+                    <span>Dimensi</span>
+                    <span className="font-mono tabular-nums text-slate-900">{activeResLabel}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-4 mt-4 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+                <button
+                  type="button"
+                  onClick={onGoToLogs}
+                  className="inline-flex items-center gap-1.5 text-slate-700 hover:text-[#1A73E8] font-medium"
+                >
+                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Buka Log Aktivitas</span>
+                </button>
+                <span className="font-mono tabular-nums">In-Place Mode</span>
+              </div>
+            </aside>
+          )}
+        </div>
+      </div>
+
+      {/* 4-Step In-Place Pipeline Status Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {pipelineSteps.map((step) => (
+          <div
+            key={step.num}
+            className={`rounded-lg border px-4 py-3 bg-white transition-colors ${
+              step.failed
+                ? 'border-red-300 bg-red-50/50'
+                : step.active
+                  ? 'border-[#1A73E8] bg-blue-50/40'
+                  : step.done
+                    ? 'border-emerald-200'
+                    : 'border-slate-200'
+            }`}
+          >
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="font-mono tabular-nums text-slate-400">{step.num}</span>
+              <span
+                className={`font-medium ${
+                  step.failed
+                    ? 'text-red-700'
+                    : step.active
+                      ? 'text-[#1A73E8]'
+                      : step.done
+                        ? 'text-emerald-700'
+                        : 'text-slate-400'
+                }`}
+              >
+                {step.failed ? 'Gagal' : step.active ? 'Berjalan' : step.done ? 'Selesai' : 'Menunggu'}
+              </span>
+            </div>
+            <div className="text-xs font-semibold text-slate-900">{step.label}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

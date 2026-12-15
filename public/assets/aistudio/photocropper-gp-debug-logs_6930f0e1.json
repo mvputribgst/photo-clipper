@@ -1,0 +1,30 @@
+{
+  "exportedAt": "2026-12-14T11:17:02.208Z",
+  "logs": [
+    {
+      "details": {
+        "error": "Error: Could not establish connection. Receiving end does not exist."
+      },
+      "errorCode": "ERR_NO_PHOTO_ELEMENT",
+      "id": "log_1797247014026_0xwdt",
+      "level": "ERROR",
+      "message": "Content script tidak merespons. Muat ulang halaman Google Photos.",
+      "stage": "SHORTCUT",
+      "timestamp": "2026-12-14T11:16:54.027Z"
+    },
+    {
+      "id": "log_1797247014018_ohjt4",
+      "level": "INFO",
+      "message": "Pintasan native browser terpicu: describe_only",
+      "stage": "SHORTCUT",
+      "timestamp": "2026-12-14T11:16:54.018Z"
+    },
+    {
+      "id": "log_1797246963807_7u9fc",
+      "level": "INFO",
+      "message": "Ekstensi PhotoCropper GP v1.0.0 terpasang dan siap digunakan.",
+      "stage": "INIT",
+      "timestamp": "2026-12-14T11:16:03.807Z"
+    }
+  ]
+}

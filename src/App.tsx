@@ -1,0 +1,904 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Crop,
+  Download,
+  FileText,
+  FolderArchive,
+  Keyboard,
+  Loader2,
+  Menu,
+  X,
+} from 'lucide-react';
+import type {
+  ActivityLogEntry,
+  CropBox,
+  DetectionEngine,
+  DetectionResult,
+  ExtensionBadgeState,
+  SampleScreenshot,
+  ShortcutActionId,
+  ShortcutBinding,
+  SimulationPhase,
+  StructuredError,
+} from './types';
+import { SAMPLE_SCREENSHOTS } from './data/samples';
+import { detectPhotoBoundsFromRGBA } from './utils/cropEngine';
+import {
+  createStructuredError,
+  formatPhotoDescription,
+  getBadgeState,
+  validateCropBox,
+} from './utils/formatter';
+import {
+  createLogEntry,
+  exportLogsAsJson,
+  exportLogsAsText,
+  loadSavedLogs,
+  parseImportedLogsJson,
+  saveLogs,
+} from './utils/logger';
+import {
+  DEFAULT_SHORTCUTS,
+  loadSavedShortcuts,
+  matchShortcutEvent,
+  saveShortcuts,
+} from './utils/shortcuts';
+import {
+  GooglePhotosSimulator,
+  type FailureInjectionMode,
+} from './components/GooglePhotosSimulator';
+import { ShortcutManagerView } from './components/ShortcutManagerView';
+import { DebugLogView } from './components/DebugLogView';
+import { ExtensionPackageView } from './components/ExtensionPackageView';
+
+type ActiveTab = 'simulator' | 'shortcuts' | 'logs' | 'package';
+
+const FULL_FRAME_BOX: CropBox = { x: 0, y: 0, width: 1, height: 1 };
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function triggerFileDownload(filename: string, content: BlobPart, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('simulator');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  // Simulator state
+  const [selectedSample, setSelectedSample] = useState<SampleScreenshot>(SAMPLE_SCREENSHOTS[0]);
+  const [uploadedImageUrl, setUploadedImageUrl] = useState<string | null>(null);
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [detectionEngine, setDetectionEngine] = useState<DetectionEngine>('local');
+  const [failureInjection, setFailureInjection] = useState<FailureInjectionMode>('none');
+
+  const [phase, setPhase] = useState<SimulationPhase>('idle');
+  const [failedStepIndex, setFailedStepIndex] = useState<number | null>(null);
+  const [infoPanelOpen, setInfoPanelOpen] = useState(true);
+  const [editModeOpen, setEditModeOpen] = useState(false);
+  const [descriptionText, setDescriptionText] = useState('');
+  const [activeCropBox, setActiveCropBox] = useState<CropBox>(FULL_FRAME_BOX);
+  const [cropApplied, setCropApplied] = useState(false);
+  const [lastDetection, setLastDetection] = useState<DetectionResult | null>(null);
+  const [lastError, setLastError] = useState<StructuredError | null>(null);
+  const [badge, setBadge] = useState<ExtensionBadgeState>(() => getBadgeState('idle'));
+
+  // Persistent shortcuts & logs
+  const [shortcuts, setShortcuts] = useState<ShortcutBinding[]>(() => loadSavedShortcuts());
+  const [lastTriggeredAction, setLastTriggeredAction] = useState<string | null>(null);
+  const [logs, setLogs] = useState<ActivityLogEntry[]>(() => {
+    const existing = loadSavedLogs();
+    if (existing.length > 0) return existing;
+    return [
+      createLogEntry({
+        level: 'INFO',
+        stage: 'INIT',
+        message: 'PhotoClipper siap. Pilih contoh screenshot atau unggah gambar lalu jalankan Crop & Deskripsi.',
+      }),
+    ];
+  });
+
+  // Download state
+  const [isDownloadingZip, setIsDownloadingZip] = useState(false);
+  const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const runCounterRef = useRef(0);
+
+  // Persist logs & shortcuts
+  useEffect(() => {
+    saveLogs(logs);
+  }, [logs]);
+
+  useEffect(() => {
+    saveShortcuts(shortcuts);
+  }, [shortcuts]);
+
+  // Clean up object URL on unmount
+  useEffect(() => {
+    return () => {
+      if (uploadedImageUrl) URL.revokeObjectURL(uploadedImageUrl);
+    };
+  }, [uploadedImageUrl]);
+
+  const addLog = useCallback(
+    (entry: Parameters<typeof createLogEntry>[0]) => {
+      setLogs((prev) => [createLogEntry(entry), ...prev]);
+    },
+    [],
+  );
+
+  const handleReset = useCallback(() => {
+    runCounterRef.current += 1;
+    setPhase('idle');
+    setFailedStepIndex(null);
+    setEditModeOpen(false);
+    setDescriptionText('');
+    setActiveCropBox(FULL_FRAME_BOX);
+    setCropApplied(false);
+    setLastDetection(null);
+    setLastError(null);
+    setBadge(getBadgeState('idle'));
+    addLog({
+      level: 'INFO',
+      stage: 'CROP_EDITOR',
+      message: 'Status editor crop, deskripsi, dan badge ekstensi dikembalikan ke kondisi awal.',
+    });
+  }, [addLog]);
+
+  const handleSelectSample = useCallback(
+    (sample: SampleScreenshot) => {
+      if (uploadedImageUrl) {
+        URL.revokeObjectURL(uploadedImageUrl);
+        setUploadedImageUrl(null);
+        setUploadedFileName(null);
+      }
+      setSelectedSample(sample);
+      setPhase('idle');
+      setFailedStepIndex(null);
+      setEditModeOpen(false);
+      setDescriptionText('');
+      setActiveCropBox(FULL_FRAME_BOX);
+      setCropApplied(false);
+      setLastDetection(null);
+      setLastError(null);
+      setBadge(getBadgeState('idle'));
+      addLog({
+        level: 'INFO',
+        stage: 'CAPTURE',
+        message: `Membuka contoh foto: ${sample.label} (${sample.fileName})`,
+      });
+    },
+    [uploadedImageUrl, addLog],
+  );
+
+  const handleUploadFile = useCallback(
+    (file: File) => {
+      if (uploadedImageUrl) URL.revokeObjectURL(uploadedImageUrl);
+      const url = URL.createObjectURL(file);
+      setUploadedImageUrl(url);
+      setUploadedFileName(file.name);
+      // Automatically switch to Gemini Vision for uploaded real screenshots so @username is read accurately
+      setDetectionEngine('gemini');
+      setPhase('idle');
+      setFailedStepIndex(null);
+      setEditModeOpen(false);
+      setDescriptionText('');
+      setActiveCropBox(FULL_FRAME_BOX);
+      setCropApplied(false);
+      setLastDetection(null);
+      setLastError(null);
+      setBadge(getBadgeState('idle'));
+      addLog({
+        level: 'INFO',
+        stage: 'CAPTURE',
+        message: `Mengunggah screenshot pengguna: ${file.name} (${Math.round(file.size / 1024)} KB). Mesin deteksi disetel ke Gemini Vision.`,
+      });
+    },
+    [uploadedImageUrl, addLog],
+  );
+
+  const handleExportJson = useCallback(() => {
+    const json = exportLogsAsJson(logs, {
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+      activeEngine: detectionEngine,
+      shortcuts,
+    });
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    triggerFileDownload(`photoclipper-logs-${stamp}.json`, json, 'application/json');
+    addLog({
+      level: 'INFO',
+      stage: 'EXPORT',
+      message: `Mengekspor ${logs.length} entri log aktivitas ke format JSON.`,
+    });
+  }, [logs, detectionEngine, shortcuts, addLog]);
+
+  const handleExportText = useCallback(() => {
+    const txt = exportLogsAsText(logs);
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    triggerFileDownload(`photoclipper-logs-${stamp}.log`, txt, 'text/plain;charset=utf-8');
+    addLog({
+      level: 'INFO',
+      stage: 'EXPORT',
+      message: `Mengekspor ${logs.length} entri log aktivitas ke format .log.`,
+    });
+  }, [logs, addLog]);
+
+  const handleCopyLogs = useCallback(() => {
+    const txt = exportLogsAsText(logs);
+    navigator.clipboard?.writeText(txt);
+    addLog({
+      level: 'INFO',
+      stage: 'EXPORT',
+      message: 'Log aktivitas disalin ke clipboard.',
+    });
+  }, [logs, addLog]);
+
+  const handleClearLogs = useCallback(() => {
+    setLogs([]);
+  }, []);
+
+  const handleImportLogsJson = useCallback(
+    (rawJson: string, fileName: string) => {
+      const parsed = parseImportedLogsJson(rawJson);
+      if (!parsed.ok) {
+        return { ok: false, message: parsed.error };
+      }
+      setLogs(parsed.logs);
+      return {
+        ok: true,
+        message: `Berhasil memuat ${parsed.logs.length} entri log dari "${fileName}".`,
+      };
+    },
+    [],
+  );
+
+  const handleDownloadZip = useCallback(async () => {
+    setIsDownloadingZip(true);
+    setDownloadNotice(null);
+    try {
+      const resp = await fetch('/api/extension/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          shortcuts,
+          apiBaseUrl: window.location.origin,
+        }),
+      });
+      if (!resp.ok) {
+        throw new Error(`Gagal mengunduh ZIP ekstensi (HTTP ${resp.status})`);
+      }
+      const blob = await resp.blob();
+      triggerFileDownload('photoclipper-extension.zip', blob, 'application/zip');
+      setDownloadNotice('File photoclipper-extension.zip berhasil diunduh.');
+      addLog({
+        level: 'SUCCESS',
+        stage: 'EXPORT',
+        message: 'Paket ekstensi Chrome/Brave MV3 (.zip) berhasil dibundel dan diunduh dengan pintasan kustom terbaru.',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membuat paket ekstensi.';
+      setDownloadNotice(msg);
+      addLog({
+        level: 'ERROR',
+        stage: 'EXPORT',
+        errorCode: 'ERR_NETWORK_API',
+        message: msg,
+      });
+    } finally {
+      setIsDownloadingZip(false);
+    }
+  }, [shortcuts, addLog]);
+
+  /**
+   * Executes the complete Google Photos In-Place workflow (with real canvas pixel analysis
+   * or server-side Gemini Vision, real Info panel description typing, real Edit -> Crop handle drag,
+   * live extension icon badge status, and clear structured failure handling).
+   */
+  const runWorkflow = useCallback(
+    async (mode: 'crop_and_describe' | 'describe_only', canvas: HTMLCanvasElement | null) => {
+      const runId = ++runCounterRef.current;
+      const startedAt = performance.now();
+
+      const stageToStepIdx = (stage: ActivityLogEntry['stage']): number => {
+        if (stage === 'CAPTURE') return 1;
+        if (stage === 'DETECT') return 2;
+        if (stage === 'INFO_PANEL' || stage === 'DESCRIPTION') return 3;
+        return 4;
+      };
+
+      const failWith = (error: StructuredError, stage: ActivityLogEntry['stage'] = 'DETECT') => {
+        if (runCounterRef.current !== runId) return;
+        setPhase('failed');
+        setFailedStepIndex(stageToStepIdx(stage));
+        setLastError(error);
+        setBadge(getBadgeState('error', `${error.title} (${error.code})`));
+        addLog({
+          level: 'ERROR',
+          stage,
+          errorCode: error.code,
+          durationMs: Math.round(performance.now() - startedAt),
+          message: `${error.title} — ${error.detail}`,
+          details: { recovery: error.recovery },
+        });
+      };
+
+      setLastError(null);
+      setFailedStepIndex(null);
+      setCropApplied(false);
+      setEditModeOpen(false);
+      setActiveCropBox(FULL_FRAME_BOX);
+      setPhase('capturing');
+      setBadge(getBadgeState('scanning', 'Menangkap gambar dari viewport Google Photos...'));
+
+      addLog({
+        level: 'STEP',
+        stage: 'CAPTURE',
+        message: `Memulai alur ${mode === 'crop_and_describe' ? 'Crop & Deskripsi Otomatis' : 'Isi Deskripsi Saja'} (mesin: ${detectionEngine}).`,
+      });
+
+      if (!canvas || canvas.width < 40 || canvas.height < 40) {
+        failWith(createStructuredError('ERR_NO_PHOTO_ELEMENT'), 'CAPTURE');
+        return;
+      }
+
+      await sleep(220);
+      if (runCounterRef.current !== runId) return;
+
+      // Step 2: Detect platform, account name, and crop box
+      setPhase('detecting');
+      const detectStart = performance.now();
+      let detection: DetectionResult | null = null;
+
+      if (detectionEngine === 'gemini') {
+        try {
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+          const base64 = dataUrl.split(',')[1] ?? '';
+          const resp = await fetch('/api/analyze-screenshot', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ imageBase64: base64, mimeType: 'image/jpeg' }),
+          });
+          const json = await resp.json();
+          if (!resp.ok) {
+            failWith(
+              createStructuredError(
+                json.code || 'ERR_NETWORK_API',
+                json.error || `Server analisis mengembalikan status ${resp.status}`,
+              ),
+              'DETECT',
+            );
+            return;
+          }
+
+          if (json.platform === 'unknown') {
+            failWith(
+              createStructuredError('ERR_NOT_SOCIAL_SCREENSHOT', json.reasoning),
+              'DETECT',
+            );
+            return;
+          }
+
+          const descCheck = formatPhotoDescription(json.platform, json.accountName ?? '');
+          if (!descCheck.ok) {
+            failWith(descCheck.error, 'DETECT');
+            return;
+          }
+
+          const boxCheck = validateCropBox(json.cropBox);
+          if (!boxCheck.valid) {
+            failWith(boxCheck.error, 'DETECT');
+            return;
+          }
+
+          detection = {
+            platform: json.platform,
+            accountName: descCheck.cleanAccount,
+            formattedDescription: descCheck.text,
+            cropBox: boxCheck.clamped,
+            confidence: json.confidence ?? 0.92,
+            engineUsed: 'gemini',
+            reasoning: json.reasoning ?? 'Terdeteksi akurat melalui Gemini Vision.',
+          };
+        } catch (err) {
+          failWith(
+            createStructuredError(
+              'ERR_NETWORK_API',
+              err instanceof Error ? err.message : 'Koneksi ke endpoint analisis gagal.',
+            ),
+            'DETECT',
+          );
+          return;
+        }
+      } else {
+        // Local deterministic pixel-band scan directly on the real canvas RGBA buffer
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) {
+          failWith(createStructuredError('ERR_NO_PHOTO_ELEMENT'), 'DETECT');
+          return;
+        }
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const localScan = detectPhotoBoundsFromRGBA(imgData.data, canvas.width, canvas.height);
+
+        await sleep(260);
+        if (runCounterRef.current !== runId) return;
+
+        if (!localScan.isSocialScreenshot) {
+          failWith(
+            createStructuredError('ERR_NOT_SOCIAL_SCREENSHOT', localScan.reasoning),
+            'DETECT',
+          );
+          return;
+        }
+
+        const boxCheck = validateCropBox(localScan.cropBox);
+        if (!boxCheck.valid) {
+          failWith(boxCheck.error, 'DETECT');
+          return;
+        }
+
+        if (uploadedImageUrl) {
+          // Real user uploaded image in offline local mode cannot OCR username without Vision
+          failWith(
+            createStructuredError(
+              'ERR_USERNAME_NOT_FOUND',
+              'Koordinat crop terdeteksi secara lokal, namun pembacaan teks username pada gambar unggahan memerlukan mesin Gemini Vision.',
+            ),
+            'DETECT',
+          );
+          return;
+        }
+
+        const descCheck = formatPhotoDescription(selectedSample.platform, selectedSample.accountName);
+        if (!descCheck.ok) {
+          failWith(descCheck.error, 'DETECT');
+          return;
+        }
+
+        detection = {
+          platform: selectedSample.platform,
+          accountName: descCheck.cleanAccount,
+          formattedDescription: descCheck.text,
+          cropBox: boxCheck.clamped,
+          confidence: localScan.confidence,
+          engineUsed: 'local',
+          theme: localScan.theme,
+          reasoning: localScan.reasoning,
+        };
+      }
+
+      if (runCounterRef.current !== runId || !detection) return;
+      setLastDetection(detection);
+      addLog({
+        level: 'STEP',
+        stage: 'DETECT',
+        durationMs: Math.round(performance.now() - detectStart),
+        message: `Terdeteksi ${detection.platform.toUpperCase()} — "${detection.formattedDescription}"`,
+        details: {
+          engine: detection.engineUsed,
+          cropBox: detection.cropBox,
+          confidence: detection.confidence,
+        },
+      });
+
+      // Step 3: Open Google Photos Info Panel
+      setPhase('opening_info');
+      setBadge(getBadgeState('running', 'Membuka panel Info Google Photos...'));
+      await sleep(240);
+      if (runCounterRef.current !== runId) return;
+
+      if (failureInjection === 'info_timeout') {
+        failWith(createStructuredError('ERR_INFO_PANEL_TIMEOUT'), 'INFO_PANEL');
+        return;
+      }
+
+      setInfoPanelOpen(true);
+      addLog({
+        level: 'STEP',
+        stage: 'INFO_PANEL',
+        message: 'Panel Info Google Photos terbuka; kolom "Tambahkan deskripsi" ditemukan.',
+      });
+
+      // Step 4: Type description into "Tambahkan deskripsi" character-by-character
+      setPhase('typing_description');
+      await sleep(160);
+      if (runCounterRef.current !== runId) return;
+
+      if (failureInjection === 'desc_locked') {
+        failWith(createStructuredError('ERR_DESCRIPTION_INPUT_MISSING'), 'DESCRIPTION');
+        return;
+      }
+
+      setDescriptionText('');
+      const targetText = detection.formattedDescription;
+      for (let i = 1; i <= targetText.length; i++) {
+        if (runCounterRef.current !== runId) return;
+        setDescriptionText(targetText.slice(0, i));
+        await sleep(18);
+      }
+
+      addLog({
+        level: 'SUCCESS',
+        stage: 'DESCRIPTION',
+        message: `Kolom "Tambahkan deskripsi" diisi otomatis: "${targetText}"`,
+      });
+
+      // Step 5 & 6: Open Edit -> Crop & drag native crop handles to detected coordinates
+      if (mode === 'crop_and_describe') {
+        setPhase('opening_edit');
+        setBadge(getBadgeState('running', 'Membuka Edit → Pangkas (Crop)...'));
+        await sleep(240);
+        if (runCounterRef.current !== runId) return;
+
+        if (failureInjection === 'crop_unavailable') {
+          failWith(createStructuredError('ERR_CROP_EDITOR_UNAVAILABLE'), 'CROP_EDITOR');
+          return;
+        }
+
+        setEditModeOpen(true);
+        setActiveCropBox(FULL_FRAME_BOX);
+        addLog({
+          level: 'STEP',
+          stage: 'CROP_EDITOR',
+          message: 'Mode Edit → Pangkas (Crop) bawaan Google Photos aktif.',
+        });
+
+        await sleep(220);
+        if (runCounterRef.current !== runId) return;
+
+        setPhase('dragging_crop');
+        setBadge(getBadgeState('running', 'Menggeser bingkai crop bawaan Google Photos...'));
+        setActiveCropBox(detection.cropBox);
+        await sleep(560);
+        if (runCounterRef.current !== runId) return;
+
+        addLog({
+          level: 'SUCCESS',
+          stage: 'CROP_DRAG',
+          message: 'Keempat sudut bingkai crop berhasil digeser tepat ke tepi foto.',
+          details: { cropBox: detection.cropBox },
+        });
+      }
+
+      const totalMs = Math.round(performance.now() - startedAt);
+      setPhase('completed');
+      setBadge(
+        getBadgeState(
+          'success',
+          `Selesai: ${detection.formattedDescription}`,
+        ),
+      );
+      addLog({
+        level: 'SUCCESS',
+        stage: 'BADGE',
+        durationMs: totalMs,
+        message: `Proses In-Place selesai stabil dalam ${totalMs} ms. Indikator ikon ekstensi: OK.`,
+      });
+    },
+    [detectionEngine, failureInjection, selectedSample, uploadedImageUrl, addLog],
+  );
+
+  // Global custom keyboard shortcut handler
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const matched = matchShortcutEvent(
+        {
+          key: e.key,
+          ctrlKey: e.ctrlKey,
+          altKey: e.altKey,
+          shiftKey: e.shiftKey,
+          metaKey: e.metaKey,
+          targetTagName: target?.tagName,
+          isContentEditable: target?.isContentEditable,
+        },
+        shortcuts,
+      );
+
+      if (!matched) return;
+      e.preventDefault();
+      setLastTriggeredAction(`${matched.label} (${matched.combo})`);
+      addLog({
+        level: 'INFO',
+        stage: 'SHORTCUT',
+        message: `Pintasan keyboard kustom terpicu: ${matched.combo} → ${matched.label}`,
+      });
+
+      if (matched.id === 'crop_and_describe') {
+        setActiveTab('simulator');
+        runWorkflow('crop_and_describe', canvasRef.current);
+      } else if (matched.id === 'describe_only') {
+        setActiveTab('simulator');
+        runWorkflow('describe_only', canvasRef.current);
+      } else if (matched.id === 'reset_crop') {
+        handleReset();
+      } else if (matched.id === 'export_logs') {
+        handleExportJson();
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [shortcuts, runWorkflow, handleReset, handleExportJson, addLog]);
+
+  const handleUpdateShortcut = (actionId: ShortcutActionId, newCombo: string) => {
+    setShortcuts((prev) =>
+      prev.map((item) => (item.id === actionId ? { ...item, combo: newCombo } : item)),
+    );
+    addLog({
+      level: 'INFO',
+      stage: 'SHORTCUT',
+      message: `Pintasan untuk aksi "${actionId}" diubah menjadi ${newCombo}.`,
+    });
+  };
+
+  const handleResetShortcuts = () => {
+    setShortcuts(DEFAULT_SHORTCUTS);
+    addLog({
+      level: 'INFO',
+      stage: 'SHORTCUT',
+      message: 'Semua pintasan keyboard dikembalikan ke bawaan.',
+    });
+  };
+
+  const cropShortcut =
+    shortcuts.find((s) => s.id === 'crop_and_describe')?.combo ?? 'Alt+Shift+C';
+
+  const navItems: Array<{ id: ActiveTab; label: string; icon: typeof Crop; count?: number }> = [
+    { id: 'simulator', label: 'Simulator Google Photos', icon: Crop },
+    { id: 'shortcuts', label: 'Pintasan Keyboard', icon: Keyboard },
+    { id: 'logs', label: 'Log Aktivitas & Debug', icon: FileText, count: logs.length },
+    { id: 'package', label: 'Paket Ekstensi Chrome/Brave', icon: FolderArchive },
+  ];
+
+  const breadcrumbMap: Record<ActiveTab, string> = {
+    simulator: 'Simulator In-Place Google Photos',
+    shortcuts: 'Pengaturan Pintasan Keyboard',
+    logs: 'Log Aktivitas & Debugging',
+    package: 'Paket Ekstensi Chrome & Brave (MV3)',
+  };
+
+  return (
+    <div className="min-h-screen flex bg-[#F8FAFC] text-slate-900">
+      {/* Desktop Sidebar */}
+      <aside className="hidden md:flex md:flex-col md:w-64 shrink-0 bg-white border-r border-slate-200">
+        <div className="h-14 px-5 flex items-center gap-2.5 border-b border-slate-200">
+          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[#1A73E8] text-white shrink-0">
+            <Crop className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <span className="font-bold text-base tracking-tight text-slate-900 whitespace-nowrap">
+            PhotoClipper
+          </span>
+        </div>
+
+        <nav aria-label="Navigasi utama" className="flex-1 p-3 space-y-1">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-xs font-medium transition-colors text-left ${
+                  isActive
+                    ? 'bg-blue-50 text-[#1558B0] font-semibold'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {typeof item.count === 'number' && (
+                  <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-slate-200 text-xs text-slate-500 space-y-1.5">
+          <div className="font-semibold text-slate-700">Format Deskripsi Otomatis</div>
+          <div className="font-mono text-[11px] text-slate-600">Instagram @username</div>
+          <div className="font-mono text-[11px] text-slate-600">Facebook: Nama Akun</div>
+        </div>
+      </aside>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-900/40"
+            onClick={() => setMobileNavOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative w-72 max-w-[85vw] bg-white h-full flex flex-col border-r border-slate-200 z-10">
+            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[#1A73E8] text-white">
+                  <Crop className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <span className="font-bold text-sm text-slate-900">PhotoClipper</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                aria-label="Tutup menu navigasi"
+                className="p-1.5 text-slate-500 hover:text-slate-900 rounded"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <nav aria-label="Navigasi seluler" className="flex-1 p-3 space-y-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileNavOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-md text-sm font-medium ${
+                      isActive
+                        ? 'bg-blue-50 text-[#1558B0] font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </span>
+                    {typeof item.count === 'number' && (
+                      <span className="font-mono tabular-nums text-xs text-slate-400">
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Clean Workspace Top Bar */}
+        <header className="h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Buka menu navigasi"
+              className="md:hidden p-1.5 text-slate-600 hover:text-slate-900 rounded-md"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+
+            <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-500 min-w-0">
+              <span className="hidden sm:inline whitespace-nowrap">Ekstensi Chrome &amp; Brave</span>
+              <span className="hidden sm:inline text-slate-300" aria-hidden="true">/</span>
+              <span className="font-semibold text-slate-900 truncate">
+                {breadcrumbMap[activeTab]}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={isDownloadingZip}
+            onClick={handleDownloadZip}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-55 rounded-md transition-colors whitespace-nowrap shrink-0"
+          >
+            {isDownloadingZip ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>Unduh Ekstensi (.zip)</span>
+          </button>
+        </header>
+
+        {downloadNotice && (
+          <div
+            role="status"
+            className="bg-blue-50 border-b border-blue-200 px-6 py-2 text-xs text-[#1558B0] flex items-center justify-between"
+          >
+            <span>{downloadNotice}</span>
+            <button
+              type="button"
+              onClick={() => setDownloadNotice(null)}
+              aria-label="Tutup pemberitahuan unduhan"
+              className="text-slate-500 hover:text-slate-900 ml-4"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        <main className="flex-1 p-4 sm:p-6 max-w-[1280px] w-full mx-auto">
+          {activeTab === 'simulator' && (
+            <GooglePhotosSimulator
+              selectedSample={selectedSample}
+              onSelectSample={handleSelectSample}
+              uploadedImageUrl={uploadedImageUrl}
+              uploadedFileName={uploadedFileName}
+              onUploadFile={handleUploadFile}
+              detectionEngine={detectionEngine}
+              onChangeEngine={setDetectionEngine}
+              failureInjection={failureInjection}
+              onChangeFailureInjection={setFailureInjection}
+              phase={phase}
+              failedStepIndex={failedStepIndex}
+              infoPanelOpen={infoPanelOpen}
+              onToggleInfoPanel={() => setInfoPanelOpen((v) => !v)}
+              editModeOpen={editModeOpen}
+              onToggleEditMode={() => setEditModeOpen((v) => !v)}
+              descriptionText={descriptionText}
+              onChangeDescriptionText={setDescriptionText}
+              activeCropBox={activeCropBox}
+              cropApplied={cropApplied}
+              onApplyCropPreview={() => setCropApplied((v) => !v)}
+              lastDetection={lastDetection}
+              lastError={lastError}
+              badge={badge}
+              cropShortcut={cropShortcut}
+              onRunWorkflow={runWorkflow}
+              onReset={handleReset}
+              onGoToLogs={() => setActiveTab('logs')}
+              onGoToShortcuts={() => setActiveTab('shortcuts')}
+              onExportLogs={handleExportJson}
+              canvasRef={canvasRef}
+            />
+          )}
+
+          {activeTab === 'shortcuts' && (
+            <ShortcutManagerView
+              shortcuts={shortcuts}
+              onUpdateShortcut={handleUpdateShortcut}
+              onResetDefaults={handleResetShortcuts}
+              lastTriggeredAction={lastTriggeredAction}
+            />
+          )}
+
+          {activeTab === 'logs' && (
+            <DebugLogView
+              logs={logs}
+              onExportJson={handleExportJson}
+              onExportText={handleExportText}
+              onCopyLogs={handleCopyLogs}
+              onClearLogs={handleClearLogs}
+              onImportLogsJson={handleImportLogsJson}
+            />
+          )}
+
+          {activeTab === 'package' && (
+            <ExtensionPackageView
+              shortcuts={shortcuts}
+              isDownloading={isDownloadingZip}
+              onDownloadZip={handleDownloadZip}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

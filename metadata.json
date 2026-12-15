@@ -1,0 +1,6 @@
+{
+  "name": "PhotoCropper GP",
+  "description": "Ekstensi Chrome & Brave untuk crop otomatis screenshot Instagram/Facebook langsung di Google Photos serta mengisi deskripsi akun secara otomatis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
