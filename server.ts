@@ -107,53 +107,97 @@ async function startServer() {
         return;
       }
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: safeMime,
-                data: cleanBase64,
-              },
-            },
-            {
-              text:
-                'Analisis gambar ini. Tentukan apakah ini screenshot postingan Instagram atau Facebook (atau bukan keduanya). ' +
-                'Jika ini screenshot postingan Instagram atau Facebook:\n' +
-                '1. Identifikasi platform ("instagram" atau "facebook"). Jika bukan screenshot sosmed (misalnya foto kamera biasa tanpa UI aplikasi), isi "unknown".\n' +
-                '2. Baca persis username (untuk Instagram, tanpa @) atau nama akun/halaman (untuk Facebook) dari header postingan.\n' +
-                '3. Deteksi kotak batas (bounding box) tepat di sekeliling area FOTO utama saja (buang status bar, header akun, tombol like/komentar, caption, dan bilah navigasi bawah). ' +
-                'Berikan koordinat ternormalisasi 0.0 sampai 1.0: x (tepi kiri), y (tepi atas), width (lebar), height (tinggi).\n' +
-                'Berikan alasan singkat dalam Bahasa Indonesia.',
-            },
-          ],
-        },
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              platform: {
-                type: Type.STRING,
-                description: 'instagram, facebook, or unknown',
-              },
-              accountName: {
-                type: Type.STRING,
-                description: 'Instagram username (without @) or Facebook account/page name, empty string if unknown',
-              },
-              x: { type: Type.NUMBER, description: 'Normalized left coordinate 0..1' },
-              y: { type: Type.NUMBER, description: 'Normalized top coordinate 0..1' },
-              width: { type: Type.NUMBER, description: 'Normalized width 0..1' },
-              height: { type: Type.NUMBER, description: 'Normalized height 0..1' },
-              confidence: { type: Type.NUMBER, description: 'Confidence 0..1' },
-              reasoning: { type: Type.STRING, description: 'Short explanation in Bahasa Indonesia' },
-            },
-            required: ['platform', 'accountName', 'x', 'y', 'width', 'height', 'confidence', 'reasoning'],
+      const visionModels = [
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, retries: 2 },
+        { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1 },
+      ];
+
+      const isTransientError = (err: unknown): boolean => {
+        const text = err instanceof Error ? err.message : String(err ?? '');
+        const status = (err as { status?: number; code?: number })?.status ??
+          (err as { status?: number; code?: number })?.code;
+        return (
+          status === 503 ||
+          status === 429 ||
+          status === 500 ||
+          /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|try again later/i.test(text)
+        );
+      };
+
+      const promptText =
+        'Analisis gambar ini. Tentukan apakah ini screenshot postingan Instagram atau Facebook (atau bukan keduanya). ' +
+        'Jika ini screenshot postingan Instagram atau Facebook:\n' +
+        '1. Identifikasi platform ("instagram" atau "facebook"). Jika bukan screenshot sosmed (misalnya foto kamera biasa tanpa UI aplikasi), isi "unknown".\n' +
+        '2. Baca persis username (untuk Instagram, tanpa @) atau nama akun/halaman (untuk Facebook) dari header postingan.\n' +
+        '3. Deteksi kotak batas (bounding box) tepat di sekeliling area FOTO utama saja (buang status bar, header akun, tombol like/komentar, caption, dan bilah navigasi bawah). ' +
+        'Berikan koordinat ternormalisasi 0.0 sampai 1.0: x (tepi kiri), y (tepi atas), width (lebar), height (tinggi).\n' +
+        'Berikan alasan singkat dalam Bahasa Indonesia.';
+
+      const responseSchema = {
+        type: Type.OBJECT,
+        properties: {
+          platform: {
+            type: Type.STRING,
+            description: 'instagram, facebook, or unknown',
           },
+          accountName: {
+            type: Type.STRING,
+            description: 'Instagram username (without @) or Facebook account/page name, empty string if unknown',
+          },
+          x: { type: Type.NUMBER, description: 'Normalized left coordinate 0..1' },
+          y: { type: Type.NUMBER, description: 'Normalized top coordinate 0..1' },
+          width: { type: Type.NUMBER, description: 'Normalized width 0..1' },
+          height: { type: Type.NUMBER, description: 'Normalized height 0..1' },
+          confidence: { type: Type.NUMBER, description: 'Confidence 0..1' },
+          reasoning: { type: Type.STRING, description: 'Short explanation in Bahasa Indonesia' },
         },
-      });
+        required: ['platform', 'accountName', 'x', 'y', 'width', 'height', 'confidence', 'reasoning'],
+      };
+
+      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
+      let modelUsed = visionModels[0].model;
+      let lastUpstreamErr: unknown = null;
+
+      for (const candidate of visionModels) {
+        for (let attempt = 1; attempt <= candidate.retries; attempt++) {
+          try {
+            response = await ai.models.generateContent({
+              model: candidate.model,
+              contents: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: safeMime,
+                      data: cleanBase64,
+                    },
+                  },
+                  { text: promptText },
+                ],
+              },
+              config: {
+                thinkingConfig: { thinkingLevel: candidate.thinkingLevel },
+                responseMimeType: 'application/json',
+                responseSchema,
+              },
+            });
+            modelUsed = candidate.model;
+            break;
+          } catch (err) {
+            lastUpstreamErr = err;
+            if (!isTransientError(err)) {
+              throw err;
+            }
+            if (attempt < candidate.retries) {
+              await new Promise((r) => setTimeout(r, 1100 * attempt));
+            }
+          }
+        }
+        if (response) break;
+      }
+
+      if (!response) {
+        throw lastUpstreamErr ?? new Error('Model Vision sedang sibuk sementara (503).');
+      }
 
       const rawText = (response.text ?? '').trim();
       if (!rawText) {
@@ -195,6 +239,7 @@ async function startServer() {
           cropBox,
           confidence: Number(parsed.confidence ?? 0.1),
           engineUsed: 'gemini',
+          modelUsed,
           reasoning: parsed.reasoning || 'Gambar tidak terdeteksi sebagai screenshot Instagram atau Facebook.',
         });
         return;
@@ -218,13 +263,23 @@ async function startServer() {
         cropBox: boxCheck.clamped,
         confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.9))),
         engineUsed: 'gemini',
+        modelUsed,
         reasoning: parsed.reasoning || 'Analisis Gemini Vision berhasil.',
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Terjadi kesalahan saat menganalisis screenshot.';
-      res.status(500).json({
+      const rawMsg = err instanceof Error ? err.message : 'Terjadi kesalahan saat menganalisis screenshot.';
+      const isOverloaded = /503|UNAVAILABLE|high demand|overloaded/i.test(rawMsg);
+      const isRateLimited = /429|RESOURCE_EXHAUSTED/i.test(rawMsg);
+      const statusCode = isOverloaded ? 503 : isRateLimited ? 429 : 500;
+      const friendlyMsg = isOverloaded
+        ? 'Server AI Google sedang mengalami lonjakan trafik sementara (HTTP 503). Silakan coba klik ulang dalam beberapa detik.'
+        : isRateLimited
+          ? 'Batas kuota permintaan AI sementara tercapai (HTTP 429). Tunggu sebentar lalu coba lagi.'
+          : rawMsg;
+
+      res.status(statusCode).json({
         code: 'ERR_NETWORK_API',
-        error: msg,
+        error: friendlyMsg,
       });
     }
   });
