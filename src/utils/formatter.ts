@@ -5,7 +5,7 @@ import type {
   ExtensionBadgeState,
   Platform,
   StructuredError,
-} from '../types';
+} from '../types.ts';
 
 /**
  * Clean raw account identifier extracted from Instagram or Facebook screenshot headers.

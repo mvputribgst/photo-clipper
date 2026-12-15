@@ -1,5 +1,5 @@
-import type { ShortcutBinding } from '../types';
-import { DEFAULT_SHORTCUTS, toChromeManifestShortcut } from './shortcuts';
+import type { ShortcutBinding } from '../types.ts';
+import { DEFAULT_SHORTCUTS, toChromeManifestShortcut } from './shortcuts.ts';
 
 export interface ExtensionFileEntry {
   path: string;

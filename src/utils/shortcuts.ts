@@ -1,4 +1,4 @@
-import type { ShortcutActionId, ShortcutBinding } from '../types';
+import type { ShortcutActionId, ShortcutBinding } from '../types.ts';
 
 export const SHORTCUT_STORAGE_KEY = 'photocropper_gp_shortcuts_v1';
 
