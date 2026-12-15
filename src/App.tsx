@@ -20,6 +20,7 @@ import type {
   ShortcutBinding,
   SimulationPhase,
   StructuredError,
+  WorkflowMode,
 } from './types';
 import { SAMPLE_SCREENSHOTS } from './data/samples';
 import { detectPhotoBoundsFromRGBA } from './utils/cropEngine';
@@ -306,7 +307,7 @@ export default function App() {
    * live extension icon badge status, and clear structured failure handling).
    */
   const runWorkflow = useCallback(
-    async (mode: 'crop_and_describe' | 'describe_only', canvas: HTMLCanvasElement | null) => {
+    async (mode: WorkflowMode, canvas: HTMLCanvasElement | null) => {
       const runId = ++runCounterRef.current;
       const startedAt = performance.now();
 
@@ -341,10 +342,17 @@ export default function App() {
       setPhase('capturing');
       setBadge(getBadgeState('scanning', 'Menangkap gambar dari viewport Google Photos...'));
 
+      const modeLabel =
+        mode === 'crop_and_describe'
+          ? 'Crop & Deskripsi Otomatis'
+          : mode === 'crop_only'
+            ? 'Crop Saja (Semua Aplikasi)'
+            : 'Isi Deskripsi Saja';
+
       addLog({
         level: 'STEP',
         stage: 'CAPTURE',
-        message: `Memulai alur ${mode === 'crop_and_describe' ? 'Crop & Deskripsi Otomatis' : 'Isi Deskripsi Saja'} (mesin: ${detectionEngine}).`,
+        message: `Memulai alur ${modeLabel} (mesin: ${detectionEngine}).`,
       });
 
       if (!canvas || canvas.width < 40 || canvas.height < 40) {
@@ -360,6 +368,15 @@ export default function App() {
       const detectStart = performance.now();
       let detection: DetectionResult | null = null;
 
+      const runLocalPixelFallback = (): CropBox | null => {
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return null;
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const scan = detectPhotoBoundsFromRGBA(imgData.data, canvas.width, canvas.height);
+        const check = validateCropBox(scan.cropBox);
+        return check.valid ? check.clamped : null;
+      };
+
       if (detectionEngine === 'gemini') {
         try {
           const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
@@ -367,7 +384,7 @@ export default function App() {
           const resp = await fetch('/api/analyze-screenshot', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ imageBase64: base64, mimeType: 'image/jpeg' }),
+            body: JSON.stringify({ imageBase64: base64, mimeType: 'image/jpeg', mode }),
           });
           const json = await resp.json();
           if (!resp.ok) {
@@ -381,7 +398,7 @@ export default function App() {
             return;
           }
 
-          if (json.platform === 'unknown') {
+          if (mode !== 'crop_only' && json.platform === 'unknown') {
             failWith(
               createStructuredError('ERR_NOT_SOCIAL_SCREENSHOT', json.reasoning),
               'DETECT',
@@ -389,23 +406,42 @@ export default function App() {
             return;
           }
 
-          const descCheck = formatPhotoDescription(json.platform, json.accountName ?? '');
-          if (!descCheck.ok) {
-            failWith(descCheck.error, 'DETECT');
-            return;
+          let formattedDescription = '';
+          let cleanAccount = json.accountName ?? '';
+          if (mode !== 'crop_only') {
+            const descCheck = formatPhotoDescription(json.platform, json.accountName ?? '');
+            if (!descCheck.ok) {
+              failWith(descCheck.error, 'DETECT');
+              return;
+            }
+            formattedDescription = descCheck.text;
+            cleanAccount = descCheck.cleanAccount;
           }
 
-          const boxCheck = validateCropBox(json.cropBox);
-          if (!boxCheck.valid) {
-            failWith(boxCheck.error, 'DETECT');
+          let resolvedBox: CropBox | null = null;
+          if (json.cropBox) {
+            const boxCheck = validateCropBox(json.cropBox);
+            if (boxCheck.valid) resolvedBox = boxCheck.clamped;
+          }
+          if (!resolvedBox && mode !== 'describe_only') {
+            resolvedBox = runLocalPixelFallback();
+          }
+          if (!resolvedBox && mode !== 'describe_only') {
+            failWith(
+              createStructuredError(
+                'ERR_CROP_BOUNDS_INVALID',
+                json.cropBoxError || 'Koordinat area foto tidak dapat dideteksi secara akurat.',
+              ),
+              'DETECT',
+            );
             return;
           }
 
           detection = {
-            platform: json.platform,
-            accountName: descCheck.cleanAccount,
-            formattedDescription: descCheck.text,
-            cropBox: boxCheck.clamped,
+            platform: json.platform === 'instagram' || json.platform === 'facebook' ? json.platform : 'unknown',
+            accountName: cleanAccount || '(tanpa deskripsi)',
+            formattedDescription,
+            cropBox: resolvedBox ?? FULL_FRAME_BOX,
             confidence: json.confidence ?? 0.92,
             engineUsed: 'gemini',
             reasoning: json.reasoning ?? 'Terdeteksi akurat melalui Gemini Vision.',
@@ -433,7 +469,7 @@ export default function App() {
         await sleep(260);
         if (runCounterRef.current !== runId) return;
 
-        if (!localScan.isSocialScreenshot) {
+        if (mode !== 'crop_only' && !localScan.isSocialScreenshot) {
           failWith(
             createStructuredError('ERR_NOT_SOCIAL_SCREENSHOT', localScan.reasoning),
             'DETECT',
@@ -447,34 +483,46 @@ export default function App() {
           return;
         }
 
-        if (uploadedImageUrl) {
-          // Real user uploaded image in offline local mode cannot OCR username without Vision
-          failWith(
-            createStructuredError(
-              'ERR_USERNAME_NOT_FOUND',
-              'Koordinat crop terdeteksi secara lokal, namun pembacaan teks username pada gambar unggahan memerlukan mesin Gemini Vision.',
-            ),
-            'DETECT',
-          );
-          return;
-        }
+        if (mode === 'crop_only') {
+          detection = {
+            platform: uploadedImageUrl ? 'unknown' : selectedSample.platform,
+            accountName: '(mode crop saja)',
+            formattedDescription: '',
+            cropBox: boxCheck.clamped,
+            confidence: localScan.confidence,
+            engineUsed: 'local',
+            theme: localScan.theme,
+            reasoning: localScan.reasoning,
+          };
+        } else {
+          if (uploadedImageUrl) {
+            failWith(
+              createStructuredError(
+                'ERR_USERNAME_NOT_FOUND',
+                'Koordinat crop terdeteksi secara lokal, namun pembacaan teks username pada gambar unggahan memerlukan mesin Gemini Vision (atau pilih mode Crop Saja).',
+              ),
+              'DETECT',
+            );
+            return;
+          }
 
-        const descCheck = formatPhotoDescription(selectedSample.platform, selectedSample.accountName);
-        if (!descCheck.ok) {
-          failWith(descCheck.error, 'DETECT');
-          return;
-        }
+          const descCheck = formatPhotoDescription(selectedSample.platform, selectedSample.accountName);
+          if (!descCheck.ok) {
+            failWith(descCheck.error, 'DETECT');
+            return;
+          }
 
-        detection = {
-          platform: selectedSample.platform,
-          accountName: descCheck.cleanAccount,
-          formattedDescription: descCheck.text,
-          cropBox: boxCheck.clamped,
-          confidence: localScan.confidence,
-          engineUsed: 'local',
-          theme: localScan.theme,
-          reasoning: localScan.reasoning,
-        };
+          detection = {
+            platform: selectedSample.platform,
+            accountName: descCheck.cleanAccount,
+            formattedDescription: descCheck.text,
+            cropBox: boxCheck.clamped,
+            confidence: localScan.confidence,
+            engineUsed: 'local',
+            theme: localScan.theme,
+            reasoning: localScan.reasoning,
+          };
+        }
       }
 
       if (runCounterRef.current !== runId || !detection) return;
@@ -483,58 +531,63 @@ export default function App() {
         level: 'STEP',
         stage: 'DETECT',
         durationMs: Math.round(performance.now() - detectStart),
-        message: `Terdeteksi ${detection.platform.toUpperCase()} — "${detection.formattedDescription}"`,
+        message:
+          mode === 'crop_only'
+            ? `Area foto terdeteksi (mode Crop Saja — tanpa isi deskripsi)`
+            : `Terdeteksi ${detection.platform.toUpperCase()} — "${detection.formattedDescription}"`,
         details: {
           engine: detection.engineUsed,
+          mode,
           cropBox: detection.cropBox,
           confidence: detection.confidence,
         },
       });
 
-      // Step 3: Open Google Photos Info Panel
-      setPhase('opening_info');
-      setBadge(getBadgeState('running', 'Membuka panel Info Google Photos...'));
-      await sleep(240);
-      if (runCounterRef.current !== runId) return;
-
-      if (failureInjection === 'info_timeout') {
-        failWith(createStructuredError('ERR_INFO_PANEL_TIMEOUT'), 'INFO_PANEL');
-        return;
-      }
-
-      setInfoPanelOpen(true);
-      addLog({
-        level: 'STEP',
-        stage: 'INFO_PANEL',
-        message: 'Panel Info Google Photos terbuka; kolom "Tambahkan deskripsi" ditemukan.',
-      });
-
-      // Step 4: Type description into "Tambahkan deskripsi" character-by-character
-      setPhase('typing_description');
-      await sleep(160);
-      if (runCounterRef.current !== runId) return;
-
-      if (failureInjection === 'desc_locked') {
-        failWith(createStructuredError('ERR_DESCRIPTION_INPUT_MISSING'), 'DESCRIPTION');
-        return;
-      }
-
-      setDescriptionText('');
-      const targetText = detection.formattedDescription;
-      for (let i = 1; i <= targetText.length; i++) {
+      // Step 3 & 4: Open Google Photos Info Panel & type description (skipped in crop_only mode)
+      if (mode !== 'crop_only') {
+        setPhase('opening_info');
+        setBadge(getBadgeState('running', 'Membuka panel Info Google Photos...'));
+        await sleep(240);
         if (runCounterRef.current !== runId) return;
-        setDescriptionText(targetText.slice(0, i));
-        await sleep(18);
-      }
 
-      addLog({
-        level: 'SUCCESS',
-        stage: 'DESCRIPTION',
-        message: `Kolom "Tambahkan deskripsi" diisi otomatis: "${targetText}"`,
-      });
+        if (failureInjection === 'info_timeout') {
+          failWith(createStructuredError('ERR_INFO_PANEL_TIMEOUT'), 'INFO_PANEL');
+          return;
+        }
+
+        setInfoPanelOpen(true);
+        addLog({
+          level: 'STEP',
+          stage: 'INFO_PANEL',
+          message: 'Panel Info Google Photos terbuka; kolom "Tambahkan deskripsi" ditemukan.',
+        });
+
+        setPhase('typing_description');
+        await sleep(160);
+        if (runCounterRef.current !== runId) return;
+
+        if (failureInjection === 'desc_locked') {
+          failWith(createStructuredError('ERR_DESCRIPTION_INPUT_MISSING'), 'DESCRIPTION');
+          return;
+        }
+
+        setDescriptionText('');
+        const targetText = detection.formattedDescription;
+        for (let i = 1; i <= targetText.length; i++) {
+          if (runCounterRef.current !== runId) return;
+          setDescriptionText(targetText.slice(0, i));
+          await sleep(18);
+        }
+
+        addLog({
+          level: 'SUCCESS',
+          stage: 'DESCRIPTION',
+          message: `Kolom "Tambahkan deskripsi" diisi otomatis: "${targetText}"`,
+        });
+      }
 
       // Step 5 & 6: Open Edit -> Crop & drag native crop handles to detected coordinates
-      if (mode === 'crop_and_describe') {
+      if (mode === 'crop_and_describe' || mode === 'crop_only') {
         setPhase('opening_edit');
         setBadge(getBadgeState('running', 'Membuka Edit → Pangkas (Crop)...'));
         await sleep(240);
@@ -575,7 +628,9 @@ export default function App() {
       setBadge(
         getBadgeState(
           'success',
-          `Selesai: ${detection.formattedDescription}`,
+          mode === 'crop_only'
+            ? 'Selesai: Crop area foto selesai (tanpa deskripsi)'
+            : `Selesai: ${detection.formattedDescription}`,
         ),
       );
       addLog({
@@ -617,6 +672,9 @@ export default function App() {
       if (matched.id === 'crop_and_describe') {
         setActiveTab('simulator');
         runWorkflow('crop_and_describe', canvasRef.current);
+      } else if (matched.id === 'crop_only') {
+        setActiveTab('simulator');
+        runWorkflow('crop_only', canvasRef.current);
       } else if (matched.id === 'describe_only') {
         setActiveTab('simulator');
         runWorkflow('describe_only', canvasRef.current);
@@ -653,6 +711,8 @@ export default function App() {
 
   const cropShortcut =
     shortcuts.find((s) => s.id === 'crop_and_describe')?.combo ?? 'Alt+Shift+C';
+  const cropOnlyShortcut =
+    shortcuts.find((s) => s.id === 'crop_only')?.combo ?? 'Alt+Shift+P';
 
   const navItems: Array<{ id: ActiveTab; label: string; icon: typeof Crop; count?: number }> = [
     { id: 'simulator', label: 'Simulator Google Photos', icon: Crop },
@@ -861,6 +921,7 @@ export default function App() {
               lastError={lastError}
               badge={badge}
               cropShortcut={cropShortcut}
+              cropOnlyShortcut={cropOnlyShortcut}
               onRunWorkflow={runWorkflow}
               onReset={handleReset}
               onGoToLogs={() => setActiveTab('logs')}

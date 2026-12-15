@@ -20,6 +20,7 @@ import type {
   SampleScreenshot,
   SimulationPhase,
   StructuredError,
+  WorkflowMode,
 } from '../types';
 import { SAMPLE_SCREENSHOTS } from '../data/samples';
 import { renderSampleToCanvas } from '../utils/sampleRenderer';
@@ -56,7 +57,8 @@ interface GooglePhotosSimulatorProps {
   lastError: StructuredError | null;
   badge: ExtensionBadgeState;
   cropShortcut: string;
-  onRunWorkflow: (mode: 'crop_and_describe' | 'describe_only', canvas: HTMLCanvasElement | null) => void;
+  cropOnlyShortcut: string;
+  onRunWorkflow: (mode: WorkflowMode, canvas: HTMLCanvasElement | null) => void;
   onReset: () => void;
   onGoToLogs: () => void;
   onGoToShortcuts: () => void;
@@ -89,6 +91,7 @@ export function GooglePhotosSimulator({
   lastError,
   badge,
   cropShortcut,
+  cropOnlyShortcut,
   onRunWorkflow,
   onReset,
   onGoToLogs,
@@ -244,6 +247,16 @@ export function GooglePhotosSimulator({
             <button
               type="button"
               disabled={isBusy || !canvasReady}
+              onClick={() => onRunWorkflow('crop_only', canvasRef.current)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-55 rounded-md transition-colors whitespace-nowrap shrink-0"
+            >
+              <Crop className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
+              <span>Crop Saja</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy || !canvasReady}
               onClick={() => onRunWorkflow('crop_and_describe', canvasRef.current)}
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1A73E8] hover:bg-[#1558B0] disabled:opacity-55 rounded-md transition-colors whitespace-nowrap shrink-0"
             >
@@ -376,6 +389,7 @@ export function GooglePhotosSimulator({
             isPopupOpen={popupOpen}
             onTogglePopup={() => setPopupOpen((v) => !v)}
             onRunFull={() => onRunWorkflow('crop_and_describe', canvasRef.current)}
+            onRunCropOnly={() => onRunWorkflow('crop_only', canvasRef.current)}
             onRunDescribeOnly={() => onRunWorkflow('describe_only', canvasRef.current)}
             onExportLogs={onExportLogs}
             onOpenShortcuts={onGoToShortcuts}
@@ -383,6 +397,7 @@ export function GooglePhotosSimulator({
             lastDescription={descriptionText}
             lastError={lastError}
             cropShortcut={cropShortcut}
+            cropOnlyShortcut={cropOnlyShortcut}
           />
         </div>
 

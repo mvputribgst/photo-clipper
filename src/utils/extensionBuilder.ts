@@ -13,7 +13,7 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.1.1';
+export const EXTENSION_VERSION = '1.2.0';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -43,6 +43,8 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
 
   const cropShortcut =
     shortcuts.find((s) => s.id === 'crop_and_describe')?.combo ?? 'Alt+Shift+C';
+  const cropOnlyShortcut =
+    shortcuts.find((s) => s.id === 'crop_only')?.combo ?? 'Alt+Shift+P';
   const descShortcut =
     shortcuts.find((s) => s.id === 'describe_only')?.combo ?? 'Alt+Shift+D';
 
@@ -88,6 +90,12 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
           default: toChromeManifestShortcut(cropShortcut),
         },
         description: 'Crop screenshot & isi deskripsi akun otomatis di Google Photos',
+      },
+      crop_only: {
+        suggested_key: {
+          default: toChromeManifestShortcut(cropOnlyShortcut),
+        },
+        description: 'Crop area foto saja (Instagram, TikTok, Story, X, dll) tanpa deskripsi',
       },
       describe_only: {
         suggested_key: {
@@ -507,10 +515,13 @@ function validateEndpointUrl(rawBase) {
   }
 }
 
-async function fetchJsonWithDiagnostics(url, fetchOptions) {
+async function fetchJsonWithDiagnostics(url, fetchOptions, timeoutMs = 22000) {
   const startedAt = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const resp = await fetch(url, fetchOptions);
+    const resp = await fetch(url, { ...fetchOptions, signal: controller.signal });
+    clearTimeout(timer);
     const durationMs = Date.now() - startedAt;
     const contentType = resp.headers.get('content-type') || '';
     const rawBody = await resp.text();
@@ -542,7 +553,7 @@ async function fetchJsonWithDiagnostics(url, fetchOptions) {
           resp.status +
           ', redirected=' +
           resp.redirected +
-          '). URL dev AI Studio memerlukan sesi login browser atau diblokir IAP.',
+          '). Pastikan URL endpoint menunjuk ke layanan Cloud Run publik.',
         diagnostics: { ...diagnostics, bodySnippet },
       };
     }
@@ -569,12 +580,18 @@ async function fetchJsonWithDiagnostics(url, fetchOptions) {
 
     return { ok: true, data: parsed, diagnostics };
   } catch (err) {
+    clearTimeout(timer);
+    const isTimeout = err && err.name === 'AbortError';
     return {
       ok: false,
-      error: 'Gagal terhubung ke ' + url + ': ' + String(err && err.message ? err.message : err),
+      timeout: isTimeout,
+      error: isTimeout
+        ? 'Permintaan ke layanan Vision melewati batas waktu (' + Math.round(timeoutMs / 1000) + ' detik). Server mungkin sedang cold-start atau sibuk—coba ulang sebentar lagi.'
+        : 'Gagal terhubung ke ' + url + ': ' + String(err && err.message ? err.message : err),
       diagnostics: {
         requestUrl: url,
         durationMs: Date.now() - startedAt,
+        timedOut: isTimeout,
         networkError: String(err && err.stack ? err.stack : err),
       },
     };
@@ -729,12 +746,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       const targetUrl = check.origin + '/api/analyze-screenshot';
+      const reqMode = msg.mode || 'crop_and_describe';
       await appendBgLog({
         level: 'STEP',
         stage: 'DETECT',
-        message: 'Mengirim screenshot ke Gemini Vision API...',
+        message: 'Mengirim screenshot ke Gemini Vision API (mode=' + reqMode + ')...',
         details: {
           targetUrl,
+          mode: reqMode,
           mimeType: msg.mimeType || 'image/jpeg',
           base64Chars: msg.imageBase64 ? msg.imageBase64.length : 0,
         },
@@ -747,8 +766,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         body: JSON.stringify({
           imageBase64: msg.imageBase64,
           mimeType: msg.mimeType || 'image/jpeg',
+          mode: reqMode,
         }),
-      });
+      }, 24000);
 
       await appendBgLog({
         level: result.ok ? 'SUCCESS' : 'ERROR',
@@ -756,7 +776,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         durationMs: result.diagnostics && result.diagnostics.durationMs,
         errorCode: result.ok ? undefined : (result.code || 'ERR_NETWORK_API'),
         message: result.ok
-          ? 'Respons Gemini Vision diterima: platform=' + (result.data && result.data.platform) + ', desc=' + (result.data && result.data.formattedDescription)
+          ? 'Respons Gemini Vision diterima: platform=' + (result.data && result.data.platform) + ', cropValid=' + (result.data && result.data.cropBoxValid) + ', desc=' + ((result.data && result.data.formattedDescription) || '(kosong)')
           : 'Gemini Vision API gagal: ' + result.error,
         details: { ...result.diagnostics, responseData: result.data },
       });
@@ -764,6 +784,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse(result);
     })();
     return true;
+  }
+
+  if (msg.type === 'OPEN_OPTIONS_PAGE') {
+    chrome.runtime.openOptionsPage();
+    sendResponse({ ok: true });
+    return false;
   }
 
   return false;
@@ -868,25 +894,108 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   /**
+   * Checks whether an element or any ancestor (up to 10 levels) is hidden/invisible/aria-hidden.
+   */
+  function getVisibilityInfo(el) {
+    let cur = el;
+    let depth = 0;
+    let minOpacity = 1;
+    let ariaHidden = false;
+    let hiddenReason = null;
+    while (cur && cur.nodeType === 1 && depth < 10) {
+      if (cur.getAttribute && cur.getAttribute('aria-hidden') === 'true') {
+        ariaHidden = true;
+      }
+      const cs = window.getComputedStyle(cur);
+      if (cs) {
+        if (cs.display === 'none') {
+          hiddenReason = 'display:none@depth' + depth;
+          break;
+        }
+        if (cs.visibility === 'hidden' || cs.visibility === 'collapse') {
+          hiddenReason = 'visibility:' + cs.visibility + '@depth' + depth;
+          break;
+        }
+        const op = parseFloat(cs.opacity);
+        if (!Number.isNaN(op)) {
+          minOpacity = Math.min(minOpacity, op);
+          if (op < 0.15) {
+            hiddenReason = 'opacity:' + op + '@depth' + depth;
+            break;
+          }
+        }
+      }
+      cur = cur.parentElement;
+      depth++;
+    }
+    return {
+      visible: !hiddenReason && !ariaHidden,
+      ariaHidden,
+      minOpacity: Number(minOpacity.toFixed(2)),
+      hiddenReason,
+    };
+  }
+
+  /**
    * Finds ALL visible large photo surfaces (<img> in viewer mode and <canvas> in Edit mode)
-   * and returns the best active target along with full diagnostic candidates.
+   * and returns the best ACTIVE centered slide (filtering out preloaded hidden carousel slides).
    */
   function inspectMediaTargets() {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    // If Google Photos Info sidebar is open on the right (~360px), the photo stage center shifts left
+    const hasOpenInfoPanel = Boolean(
+      document.querySelector('button[aria-label*="Tutup info" i], button[aria-label*="Close info" i]')
+    );
+    const stageCenterX = (hasOpenInfoPanel ? vw - 360 : vw) / 2;
+    const stageCenterY = vh / 2;
+
     const imgCandidates = [];
     const canvasCandidates = [];
 
     for (const img of Array.from(document.querySelectorAll('img'))) {
       const rect = img.getBoundingClientRect();
       if (rect.width < 120 || rect.height < 120) continue;
-      if (rect.right < 0 || rect.left > vw || rect.bottom < 0 || rect.top > vh) continue;
+      if (rect.right <= 8 || rect.left >= vw - 8 || rect.bottom <= 8 || rect.top >= vh - 8) continue;
+
+      const vis = getVisibilityInfo(img);
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const centerDist = Math.round(Math.hypot(cx - stageCenterX, cy - stageCenterY));
+
+      // Probe the DOM stack at the image center to see if this slide is actually on top
+      let inTopStack = false;
+      try {
+        const stack = document.elementsFromPoint(
+          Math.max(1, Math.min(vw - 2, cx)),
+          Math.max(1, Math.min(vh - 2, cy))
+        );
+        inTopStack = stack.slice(0, 8).some((node) => node === img || node.contains(img));
+      } catch {}
+
       let srcHost = '';
       try { srcHost = new URL(img.currentSrc || img.src || '').host; } catch {}
+
+      const area = rect.width * rect.height;
+      // Score strongly prefers visible, non-aria-hidden, topmost, centered active lightbox photo
+      let score = area;
+      if (!vis.visible) score -= 10_000_000;
+      if (vis.ariaHidden) score -= 5_000_000;
+      if (!img.complete || img.naturalWidth < 120) score -= 2_000_000;
+      if (inTopStack) score += 2_000_000;
+      score -= centerDist * 3500;
+
       imgCandidates.push({
         el: img,
         kind: 'img',
-        area: rect.width * rect.height,
+        score: Math.round(score),
+        visible: vis.visible,
+        ariaHidden: vis.ariaHidden,
+        minOpacity: vis.minOpacity,
+        hiddenReason: vis.hiddenReason || undefined,
+        inTopStack,
+        centerDist,
+        area: Math.round(area),
         complete: img.complete,
         naturalWidth: img.naturalWidth,
         naturalHeight: img.naturalHeight,
@@ -899,11 +1008,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     for (const cv of Array.from(document.querySelectorAll('canvas'))) {
       const rect = cv.getBoundingClientRect();
       if (rect.width < 140 || rect.height < 140) continue;
-      if (rect.right < 0 || rect.left > vw || rect.bottom < 0 || rect.top > vh) continue;
+      if (rect.right <= 8 || rect.left >= vw - 8 || rect.bottom <= 8 || rect.top >= vh - 8) continue;
+      const vis = getVisibilityInfo(cv);
+      if (!vis.visible) continue;
       canvasCandidates.push({
         el: cv,
         kind: 'canvas',
-        area: rect.width * rect.height,
+        area: Math.round(rect.width * rect.height),
         canvasSize: { w: cv.width, h: cv.height },
         rect: roundRect(rect),
         ariaLabel: cv.getAttribute('aria-label') || undefined,
@@ -911,17 +1022,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       });
     }
 
-    imgCandidates.sort((a, b) => b.area - a.area);
+    imgCandidates.sort((a, b) => b.score - a.score);
     canvasCandidates.sort((a, b) => b.area - a.area);
 
     const bestCanvas = canvasCandidates[0] || null;
-    const bestImg = imgCandidates.find((c) => c.complete && c.naturalWidth >= 180) || imgCandidates[0] || null;
+    const bestImg = imgCandidates.find((c) => c.visible && c.complete && c.naturalWidth >= 140) || imgCandidates[0] || null;
     // In Google Photos Edit mode, a full-stage <canvas> is visible over/instead of <img>
     const best = bestCanvas || bestImg;
 
     return {
       best,
       isInEditCanvas: Boolean(bestCanvas),
+      stageCenterX: Math.round(stageCenterX),
       imgSummary: imgCandidates.slice(0, 6).map(({ el, ...rest }) => rest),
       canvasSummary: canvasCandidates.slice(0, 6).map(({ el, ...rest }) => rest),
     };
@@ -1055,7 +1167,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   async function captureRectCanvas(rect) {
-    const resp = await chrome.runtime.sendMessage({ type: 'CAPTURE_VISIBLE_PHOTO' });
+    // Temporarily hide PhotoClipper floating UI & toast so they never contaminate the screenshot or visual diff
+    const badgeHost = document.getElementById('photoclipper-floating-host');
+    const toastHost = document.getElementById('pcgp-toast-root');
+    const prevBadgeVis = badgeHost ? badgeHost.style.visibility : '';
+    const prevToastVis = toastHost ? toastHost.style.visibility : '';
+    if (badgeHost) badgeHost.style.visibility = 'hidden';
+    if (toastHost) toastHost.style.visibility = 'hidden';
+
+    let resp;
+    try {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      resp = await chrome.runtime.sendMessage({ type: 'CAPTURE_VISIBLE_PHOTO' });
+    } finally {
+      if (badgeHost) badgeHost.style.visibility = prevBadgeVis;
+      if (toastHost) toastHost.style.visibility = prevToastVis;
+    }
+
     if (!resp || !resp.ok || !resp.dataUrl) {
       throw {
         code: 'ERR_NO_PHOTO_ELEMENT',
@@ -1199,66 +1327,158 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     });
   }
 
-  async function simulatePointerDrag(startX, startY, endX, endY, explicitTarget, steps = 16) {
-    const hitEl = explicitTarget || document.elementFromPoint(startX, startY) || document.body;
+  function probePointStack(x, y) {
+    try {
+      const cx = Math.max(1, Math.min(window.innerWidth - 2, x));
+      const cy = Math.max(1, Math.min(window.innerHeight - 2, y));
+      return document.elementsFromPoint(cx, cy).slice(0, 6).map((el) => describeEl(el));
+    } catch {
+      return [];
+    }
+  }
+
+  function inspectGrabHandles() {
+    const findOne = (jsname, ariaPatterns) => {
+      const byJs = document.querySelector('[jsname="' + jsname + '"]');
+      if (byJs) return byJs;
+      const sliders = Array.from(document.querySelectorAll('[role="slider"], .q6t6Se'));
+      return sliders.find((el) => {
+        const lbl = (el.getAttribute('aria-label') || '').trim();
+        return ariaPatterns.some((re) => re.test(lbl));
+      }) || null;
+    };
+
+    const tl = findOne('GSHKke', [/kiri atas/i, /top[- ]?left/i]);
+    const tr = findOne('yr37Fe', [/kanan atas/i, /top[- ]?right/i]);
+    const bl = findOne('cYB6Fd', [/kiri bawah/i, /bottom[- ]?left/i]);
+    const br = findOne('ZESFgd', [/kanan bawah/i, /bottom[- ]?right/i]);
+
+    const detail = (el) => {
+      if (!el) return null;
+      const cs = window.getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const pr = el.parentElement ? el.parentElement.getBoundingClientRect() : null;
+      return {
+        ...describeEl(el),
+        ariaValueNow: el.getAttribute('aria-valuenow'),
+        ariaValueMin: el.getAttribute('aria-valuemin'),
+        ariaValueMax: el.getAttribute('aria-valuemax'),
+        tabIndex: el.tabIndex,
+        transform: cs ? cs.transform : undefined,
+        position: cs ? cs.position : undefined,
+        offsetLeft: el.offsetLeft,
+        offsetTop: el.offsetTop,
+        parentRect: pr ? roundRect(pr) : undefined,
+        center: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) },
+      };
+    };
+
+    return {
+      elements: { tl, tr, bl, br },
+      info: {
+        tl: detail(tl),
+        tr: detail(tr),
+        bl: detail(bl),
+        br: detail(br),
+      },
+    };
+  }
+
+  async function simulatePointerDrag(startX, startY, endX, endY, explicitTarget, steps = 18) {
+    const clampedStartX = Math.max(1, Math.min(window.innerWidth - 2, startX));
+    const clampedStartY = Math.max(1, Math.min(window.innerHeight - 2, startY));
+    const clampedEndX = Math.max(1, Math.min(window.innerWidth - 2, endX));
+    const clampedEndY = Math.max(1, Math.min(window.innerHeight - 2, endY));
+
+    const stack = probePointStack(clampedStartX, clampedStartY);
+    const hitEl = explicitTarget || document.elementFromPoint(clampedStartX, clampedStartY) || document.body;
     const hitInfo = describeEl(hitEl);
+
+    const makeCoords = (x, y) => ({
+      clientX: x,
+      clientY: y,
+      pageX: x + window.scrollX,
+      pageY: y + window.scrollY,
+      screenX: window.screenX + x,
+      screenY: window.screenY + y,
+    });
+
     const common = {
       bubbles: true,
       cancelable: true,
       composed: true,
+      view: window,
       pointerId: 1,
       pointerType: 'mouse',
       isPrimary: true,
+      width: 1,
+      height: 1,
       button: 0,
       pressure: 0.5,
     };
 
-    hitEl.dispatchEvent(new PointerEvent('pointerover', { ...common, clientX: startX, clientY: startY, buttons: 0 }));
-    hitEl.dispatchEvent(new PointerEvent('pointerenter', { ...common, bubbles: false, clientX: startX, clientY: startY, buttons: 0 }));
-    hitEl.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: startX, clientY: startY }));
-    hitEl.dispatchEvent(new PointerEvent('pointermove', { ...common, clientX: startX, clientY: startY, buttons: 0 }));
+    const startCoords = makeCoords(clampedStartX, clampedStartY);
+    hitEl.dispatchEvent(new PointerEvent('pointerover', { ...common, ...startCoords, buttons: 0, pressure: 0 }));
+    hitEl.dispatchEvent(new PointerEvent('pointerenter', { ...common, bubbles: false, ...startCoords, buttons: 0, pressure: 0 }));
+    hitEl.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, view: window, ...startCoords }));
+    hitEl.dispatchEvent(new PointerEvent('pointermove', { ...common, ...startCoords, buttons: 0, pressure: 0 }));
+    await sleep(40);
+
+    hitEl.dispatchEvent(new PointerEvent('pointerdown', { ...common, ...startCoords, buttons: 1 }));
+    hitEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true, view: window, ...startCoords, button: 0, buttons: 1 }));
     await sleep(30);
 
-    hitEl.dispatchEvent(new PointerEvent('pointerdown', { ...common, clientX: startX, clientY: startY, buttons: 1 }));
-    hitEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: startX, clientY: startY, button: 0, buttons: 1 }));
-
+    let prevX = clampedStartX;
+    let prevY = clampedStartY;
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      const cx = startX + (endX - startX) * t;
-      const cy = startY + (endY - startY) * t;
-      hitEl.dispatchEvent(new PointerEvent('pointermove', { ...common, clientX: cx, clientY: cy, buttons: 1 }));
-      document.dispatchEvent(new PointerEvent('pointermove', { ...common, clientX: cx, clientY: cy, buttons: 1 }));
-      window.dispatchEvent(new PointerEvent('pointermove', { ...common, clientX: cx, clientY: cy, buttons: 1 }));
-      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, button: 0, buttons: 1 }));
-      await sleep(22);
+      const cx = clampedStartX + (clampedEndX - clampedStartX) * t;
+      const cy = clampedStartY + (clampedEndY - clampedStartY) * t;
+      const coords = makeCoords(cx, cy);
+      const moveExtras = {
+        movementX: Math.round(cx - prevX),
+        movementY: Math.round(cy - prevY),
+      };
+      prevX = cx;
+      prevY = cy;
+      hitEl.dispatchEvent(new PointerEvent('pointermove', { ...common, ...coords, ...moveExtras, buttons: 1 }));
+      document.dispatchEvent(new PointerEvent('pointermove', { ...common, ...coords, ...moveExtras, buttons: 1 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { ...common, ...coords, ...moveExtras, buttons: 1 }));
+      hitEl.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, composed: true, view: window, ...coords, ...moveExtras, button: 0, buttons: 1 }));
+      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, composed: true, view: window, ...coords, ...moveExtras, button: 0, buttons: 1 }));
+      await sleep(24);
     }
 
-    hitEl.dispatchEvent(new PointerEvent('pointerup', { ...common, clientX: endX, clientY: endY, buttons: 0, pressure: 0 }));
-    document.dispatchEvent(new PointerEvent('pointerup', { ...common, clientX: endX, clientY: endY, buttons: 0, pressure: 0 }));
-    window.dispatchEvent(new PointerEvent('pointerup', { ...common, clientX: endX, clientY: endY, buttons: 0, pressure: 0 }));
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: endX, clientY: endY, button: 0, buttons: 0 }));
+    const endCoords = makeCoords(clampedEndX, clampedEndY);
+    hitEl.dispatchEvent(new PointerEvent('pointerup', { ...common, ...endCoords, buttons: 0, pressure: 0 }));
+    document.dispatchEvent(new PointerEvent('pointerup', { ...common, ...endCoords, buttons: 0, pressure: 0 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { ...common, ...endCoords, buttons: 0, pressure: 0 }));
+    hitEl.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, composed: true, view: window, ...endCoords, button: 0, buttons: 0 }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, composed: true, view: window, ...endCoords, button: 0, buttons: 0 }));
 
     return {
       targetElement: hitInfo,
-      from: { x: Math.round(startX), y: Math.round(startY) },
-      to: { x: Math.round(endX), y: Math.round(endY) },
+      pointStack: stack,
+      from: { x: Math.round(clampedStartX), y: Math.round(clampedStartY) },
+      to: { x: Math.round(clampedEndX), y: Math.round(clampedEndY) },
     };
   }
 
-  function computeCanvasSampleDiff(canvasA, canvasB) {
+  function computeCanvasSampleDiff(canvasA, canvasB, maxRowRatio = 1) {
     if (!canvasA || !canvasB || canvasA.width !== canvasB.width || canvasA.height !== canvasB.height) {
       return -1;
     }
+    const maxY = Math.max(1, Math.floor(canvasA.height * Math.min(1, Math.max(0.1, maxRowRatio))));
     const ctxA = canvasA.getContext('2d', { willReadFrequently: true });
     const ctxB = canvasB.getContext('2d', { willReadFrequently: true });
-    const a = ctxA.getImageData(0, 0, canvasA.width, canvasA.height).data;
-    const b = ctxB.getImageData(0, 0, canvasB.width, canvasB.height).data;
+    const a = ctxA.getImageData(0, 0, canvasA.width, maxY).data;
+    const b = ctxB.getImageData(0, 0, canvasB.width, maxY).data;
     let changed = 0;
     let sampled = 0;
-    const step = Math.max(4, Math.floor((canvasA.width * canvasA.height) / 4000)) * 4;
+    const step = Math.max(4, Math.floor((canvasA.width * maxY) / 5000)) * 4;
     for (let i = 0; i < a.length; i += step) {
       const diff = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
-      if (diff > 24) changed++;
+      if (diff > 20) changed++;
       sampled++;
     }
     return Number((changed / Math.max(1, sampled)).toFixed(4));
@@ -1284,7 +1504,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         };
       }
       editBtn.click();
-      await sleep(450);
+      await sleep(500);
     } else {
       await window.PhotoClipperLogger.appendLog({
         level: 'INFO',
@@ -1295,7 +1515,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     const cropTabBtn = await waitForElement(
       () => findButtonByLabels([/^crop$/i, /^pangkas$/i, /crop & rotate/i, /potong & putar/i, /pangkas & putar/i, /pangkas/i, /crop/i]),
-      4500
+      5000
     );
     await window.PhotoClipperLogger.appendLog({
       level: 'STEP',
@@ -1315,13 +1535,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       throw {
         code: 'ERR_CROP_EDITOR_UNAVAILABLE',
         title: 'Alat Pangkas (Crop) Tidak Ditemukan',
-        detail: 'Tab Crop & Rotate tidak muncul dalam 4.5 detik setelah membuka Edit.',
+        detail: 'Tab Crop & Rotate tidak muncul dalam 5 detik setelah membuka Edit.',
         recovery: 'Klik tombol Edit secara manual lalu buka tab Pangkas (Crop) untuk memverifikasi akses.',
       };
     }
 
     cropTabBtn.click();
-    await sleep(750);
+    // Wait up to 2.2s for crop grab handles (GSHKke/ZESFgd) to move off (0,0) or settle after tab animation
+    await sleep(600);
+    await waitForElement(() => {
+      const h = inspectGrabHandles();
+      if (h.info.tl && h.info.br) {
+        const dx = h.info.br.center.x - h.info.tl.center.x;
+        const dy = h.info.br.center.y - h.info.tl.center.y;
+        if (dx > 80 && dy > 80) return h.elements.tl;
+      }
+      return null;
+    }, 1800, 150);
 
     const mediaAfterCropTab = inspectMediaTargets();
     const stageEl = mediaAfterCropTab.best && mediaAfterCropTab.best.el;
@@ -1335,56 +1565,114 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     const stageRect = stageEl.getBoundingClientRect();
+    const grabHandlesBefore = inspectGrabHandles();
 
-    // Capture editor stage BEFORE drag to:
-    // (1) Find the EXACT inner rendered photo rect inside the pillarboxed 1006x623 editor canvas!
-    // (2) Verify visually after dragging whether the crop frame actually moved!
-    const beforeCapture = await captureRectCanvas(stageRect);
-    const beforeCtx = beforeCapture.canvas.getContext('2d', { willReadFrequently: true });
-    const beforeData = beforeCtx.getImageData(0, 0, beforeCapture.canvas.width, beforeCapture.canvas.height);
-    const innerFrame = window.PhotoClipperEngine.detectRenderedFrameInViewportRGBA(
-      beforeData.data,
-      beforeCapture.canvas.width,
-      beforeCapture.canvas.height
+    // Locate the bottom rotation slider ("Sudut rotasi" / "Rotation") so pixel scan NEVER includes it!
+    const rotationSliderEl = document.querySelector(
+      '[aria-label*="rotasi" i], [aria-label*="rotation" i], .SyBlvb'
+    );
+    const rotRect = rotationSliderEl ? rotationSliderEl.getBoundingClientRect() : null;
+    const safeBottomLimitY =
+      rotRect && rotRect.top > stageRect.top + 180
+        ? rotRect.top - 10
+        : stageRect.top + stageRect.height * 0.80;
+    const safeHeightRatio = Math.max(
+      0.45,
+      Math.min(0.95, (safeBottomLimitY - stageRect.top) / Math.max(1, stageRect.height))
     );
 
-    // Compute exact screen-pixel bounding box of the rendered photo inside the editor stage
+    // Capture full editor stage BEFORE drag
+    const beforeCapture = await captureRectCanvas(stageRect);
+
+    // Scan ONLY the safe vertical zone above the rotation dial (excluding top 8px & bottom dial!)
+    const safeScanH = Math.max(40, Math.floor(beforeCapture.canvas.height * safeHeightRatio));
+    const safeCanvas = document.createElement('canvas');
+    safeCanvas.width = beforeCapture.canvas.width;
+    safeCanvas.height = safeScanH;
+    safeCanvas.getContext('2d', { willReadFrequently: true }).drawImage(
+      beforeCapture.canvas,
+      0,
+      0,
+      beforeCapture.canvas.width,
+      safeScanH,
+      0,
+      0,
+      beforeCapture.canvas.width,
+      safeScanH
+    );
+    const safeData = safeCanvas
+      .getContext('2d', { willReadFrequently: true })
+      .getImageData(0, 0, safeCanvas.width, safeCanvas.height);
+
+    const innerFrame = window.PhotoClipperEngine.detectRenderedFrameInViewportRGBA(
+      safeData.data,
+      safeCanvas.width,
+      safeCanvas.height
+    );
+
+    // Determine exact screen bounding box of the photo inside the Crop Editor
     let photoScreenRect;
-    let rectMethod = 'stage_full';
-    if (innerFrame.found) {
-      rectMethod = 'pixel_pillarbox_scan';
+    let rectMethod = 'stage_safe_fallback';
+    let rawSafeScanRect = null;
+
+    const tlInfo = grabHandlesBefore.info.tl;
+    const brInfo = grabHandlesBefore.info.br;
+    const handlesHaveRealRect =
+      tlInfo &&
+      brInfo &&
+      brInfo.center.x - tlInfo.center.x > 80 &&
+      brInfo.center.y - tlInfo.center.y > 80;
+
+    if (handlesHaveRealRect) {
+      rectMethod = 'dom_handles_exact';
       photoScreenRect = {
-        left: stageRect.left + innerFrame.normalized.x * stageRect.width,
-        top: stageRect.top + innerFrame.normalized.y * stageRect.height,
-        width: innerFrame.normalized.width * stageRect.width,
-        height: innerFrame.normalized.height * stageRect.height,
+        left: tlInfo.center.x,
+        top: tlInfo.center.y,
+        width: brInfo.center.x - tlInfo.center.x,
+        height: brInfo.center.y - tlInfo.center.y,
       };
-    } else if (preEditAspectRatio && preEditAspectRatio > 0.2 && preEditAspectRatio < 5) {
-      rectMethod = 'aspect_ratio_fit';
-      const stageRatio = stageRect.width / Math.max(1, stageRect.height);
-      if (preEditAspectRatio < stageRatio) {
-        const pw = stageRect.height * preEditAspectRatio;
-        photoScreenRect = {
-          left: stageRect.left + (stageRect.width - pw) / 2,
-          top: stageRect.top,
-          width: pw,
-          height: stageRect.height,
-        };
-      } else {
-        const ph = stageRect.width / preEditAspectRatio;
-        photoScreenRect = {
-          left: stageRect.left,
-          top: stageRect.top + (stageRect.height - ph) / 2,
-          width: stageRect.width,
-          height: ph,
-        };
+    } else if (innerFrame.found) {
+      rectMethod = 'rotation_safe_pixel_scan';
+      const safeCssHeight = safeBottomLimitY - stageRect.top;
+      rawSafeScanRect = {
+        left: stageRect.left + innerFrame.normalized.x * stageRect.width,
+        top: stageRect.top + innerFrame.normalized.y * safeCssHeight,
+        width: innerFrame.normalized.width * stageRect.width,
+        height: innerFrame.normalized.height * safeCssHeight,
+      };
+      photoScreenRect = { ...rawSafeScanRect };
+
+      // Cross-check scanned width against true photo aspect ratio to eliminate side toolbar/UI artifacts
+      if (preEditAspectRatio && preEditAspectRatio > 0.2 && preEditAspectRatio < 4) {
+        const expectedW = photoScreenRect.height * preEditAspectRatio;
+        const ratioErr = Math.abs(photoScreenRect.width - expectedW) / Math.max(1, expectedW);
+        if (ratioErr > 0.12 && expectedW >= 80 && expectedW <= stageRect.width * 0.96) {
+          rectMethod = 'rotation_safe_aspect_refined';
+          const stageCenterX = stageRect.left + stageRect.width / 2;
+          const scanCenterX = photoScreenRect.left + photoScreenRect.width / 2;
+          // Use scanCenterX if reasonably near stage center, otherwise stageCenterX
+          const useCenterX = Math.abs(scanCenterX - stageCenterX) < stageRect.width * 0.18 ? scanCenterX : stageCenterX;
+          photoScreenRect.width = expectedW;
+          photoScreenRect.left = useCenterX - expectedW / 2;
+        }
       }
+    } else if (preEditAspectRatio && preEditAspectRatio > 0.2 && preEditAspectRatio < 4) {
+      rectMethod = 'aspect_ratio_above_dial';
+      const availH = Math.max(160, safeBottomLimitY - stageRect.top - 24);
+      const pw = Math.min(stageRect.width * 0.92, availH * preEditAspectRatio);
+      const ph = pw / preEditAspectRatio;
+      photoScreenRect = {
+        left: stageRect.left + (stageRect.width - pw) / 2,
+        top: stageRect.top + 14 + Math.max(0, (availH - ph) / 2),
+        width: pw,
+        height: ph,
+      };
     } else {
       photoScreenRect = {
-        left: stageRect.left,
-        top: stageRect.top,
-        width: stageRect.width,
-        height: stageRect.height,
+        left: stageRect.left + stageRect.width * 0.15,
+        top: stageRect.top + 16,
+        width: stageRect.width * 0.7,
+        height: Math.max(200, safeBottomLimitY - stageRect.top - 24),
       };
     }
 
@@ -1396,78 +1684,184 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const targetRight = photoScreenRect.left + (cropBox.x + cropBox.width) * photoScreenRect.width;
     const targetBottom = photoScreenRect.top + (cropBox.y + cropBox.height) * photoScreenRect.height;
 
-    // Inspect DOM handles & what element sits at each photo corner right now
-    const domHandles = findCropHandleElements();
-    const cornerProbes = {
-      topLeft: describeEl(document.elementFromPoint(photoScreenRect.left + 2, photoScreenRect.top + 2)),
-      topRight: describeEl(document.elementFromPoint(photoRight - 2, photoScreenRect.top + 2)),
-      bottomLeft: describeEl(document.elementFromPoint(photoScreenRect.left + 2, photoBottom - 2)),
-      bottomRight: describeEl(document.elementFromPoint(photoRight - 2, photoBottom - 2)),
-      topEdgeCenter: describeEl(document.elementFromPoint((photoScreenRect.left + photoRight) / 2, photoScreenRect.top + 2)),
-      bottomEdgeCenter: describeEl(document.elementFromPoint((photoScreenRect.left + photoRight) / 2, photoBottom - 2)),
+    const cornerStacks = {
+      topLeft: probePointStack(photoScreenRect.left, photoScreenRect.top),
+      bottomRight: probePointStack(photoRight, photoBottom),
+      topEdgeCenter: probePointStack((photoScreenRect.left + photoRight) / 2, photoScreenRect.top),
+      bottomEdgeCenter: probePointStack((photoScreenRect.left + photoRight) / 2, photoBottom),
     };
 
     await window.PhotoClipperLogger.appendLog({
       level: 'STEP',
       stage: 'CROP_DRAG',
-      message: 'Koordinat bingkai foto dalam editor terdeteksi (' + rectMethod + '). Menggeser handle crop...',
+      message: 'Koordinat foto di editor terdeteksi (' + rectMethod + '). Memulai strategi geser bingkai crop...',
       details: {
         rectMethod,
+        preEditAspectRatio: Number((preEditAspectRatio || 0).toFixed(4)),
         stageRect: roundRect(stageRect),
-        innerFrameNormalized: innerFrame.normalized,
+        rotationSliderRect: rotRect ? roundRect(rotRect) : null,
+        safeBottomLimitY: Math.round(safeBottomLimitY),
+        rawSafeScanRect: rawSafeScanRect
+          ? {
+              left: Math.round(rawSafeScanRect.left),
+              top: Math.round(rawSafeScanRect.top),
+              width: Math.round(rawSafeScanRect.width),
+              height: Math.round(rawSafeScanRect.height),
+            }
+          : null,
         photoScreenRect: {
           left: Math.round(photoScreenRect.left),
           top: Math.round(photoScreenRect.top),
           width: Math.round(photoScreenRect.width),
           height: Math.round(photoScreenRect.height),
         },
+        targetScreenRect: {
+          left: Math.round(targetLeft),
+          top: Math.round(targetTop),
+          right: Math.round(targetRight),
+          bottom: Math.round(targetBottom),
+        },
         cropBox,
-        domHandlesFound: domHandles.length,
-        domHandlesSample: domHandles.slice(0, 10).map((h) => ({ reason: h.reason, ...describeEl(h.el) })),
-        cornerProbes,
+        grabHandlesBefore: grabHandlesBefore.info,
+        cornerStacks,
       },
     });
 
-    // Helper: pick closest real DOM handle near a corner if Google Photos exposed one
-    const findClosestHandle = (cx, cy) => {
-      let best = null;
-      let bestDist = 48;
-      for (const h of domHandles) {
-        const hx = h.rect.left + h.rect.width / 2;
-        const hy = h.rect.top + h.rect.height / 2;
-        const d = Math.hypot(hx - cx, hy - cy);
-        if (d < bestDist) {
-          bestDist = d;
-          best = { el: h.el, x: hx, y: hy };
-        }
-      }
-      return best;
-    };
+    const strategiesTried = [];
 
-    const tlHandle = findClosestHandle(photoScreenRect.left, photoScreenRect.top);
-    const brHandle = findClosestHandle(photoRight, photoBottom);
+    // --- STRATEGY A: Exact Corner Drag (DOM handle if positioned, else gesture overlay at exact photo corners) ---
+    const tlTargetEl = handlesHaveRealRect ? grabHandlesBefore.elements.tl : null;
+    const brTargetEl = handlesHaveRealRect ? grabHandlesBefore.elements.br : null;
 
-    const tlTrace = await simulatePointerDrag(
-      tlHandle ? tlHandle.x : photoScreenRect.left + 2,
-      tlHandle ? tlHandle.y : photoScreenRect.top + 2,
+    const tlTraceA = await simulatePointerDrag(
+      photoScreenRect.left,
+      photoScreenRect.top,
       targetLeft,
       targetTop,
-      tlHandle ? tlHandle.el : null
+      tlTargetEl
     );
     await sleep(220);
 
-    const brTrace = await simulatePointerDrag(
-      brHandle ? brHandle.x : photoRight - 2,
-      brHandle ? brHandle.y : photoBottom - 2,
+    const brTraceA = await simulatePointerDrag(
+      photoRight,
+      photoBottom,
       targetRight,
       targetBottom,
-      brHandle ? brHandle.el : null
+      brTargetEl
     );
-    await sleep(260);
+    await sleep(280);
 
-    // Visual verification: compare editor canvas before vs after dragging!
-    const afterCapture = await captureRectCanvas(stageRect);
-    const visualChangeRatio = computeCanvasSampleDiff(beforeCapture.canvas, afterCapture.canvas);
+    let afterCapture = await captureRectCanvas(stageRect);
+    let visualChangeRatio = computeCanvasSampleDiff(beforeCapture.canvas, afterCapture.canvas, safeHeightRatio);
+    strategiesTried.push({
+      strategy: 'A_corner_pointer_drag',
+      visualChangeRatio,
+      tlTrace: tlTraceA,
+      brTrace: brTraceA,
+    });
+
+    // --- STRATEGY B: Edge-Center Drag directly on <canvas> / overlay (if Strategy A didn't move the frame) ---
+    if (visualChangeRatio < 0.002) {
+      const midX = (photoScreenRect.left + photoRight) / 2;
+      const overlayEl = document.querySelector('.IiQozc') || stageEl;
+
+      const topEdgeTrace = await simulatePointerDrag(
+        midX,
+        photoScreenRect.top + 3,
+        midX,
+        targetTop,
+        stageEl
+      );
+      await sleep(220);
+
+      const bottomEdgeTrace = await simulatePointerDrag(
+        midX,
+        photoBottom - 3,
+        midX,
+        targetBottom,
+        stageEl
+      );
+      await sleep(240);
+
+      // Also attempt left/right inset corners on overlayEl if horizontal crop is requested
+      let overlayTlTrace = null;
+      let overlayBrTrace = null;
+      afterCapture = await captureRectCanvas(stageRect);
+      visualChangeRatio = computeCanvasSampleDiff(beforeCapture.canvas, afterCapture.canvas, safeHeightRatio);
+
+      if (visualChangeRatio < 0.002 && overlayEl && overlayEl !== stageEl) {
+        overlayTlTrace = await simulatePointerDrag(
+          photoScreenRect.left + 4,
+          photoScreenRect.top + 4,
+          targetLeft,
+          targetTop,
+          overlayEl
+        );
+        await sleep(200);
+        overlayBrTrace = await simulatePointerDrag(
+          photoRight - 4,
+          photoBottom - 4,
+          targetRight,
+          targetBottom,
+          overlayEl
+        );
+        await sleep(260);
+        afterCapture = await captureRectCanvas(stageRect);
+        visualChangeRatio = computeCanvasSampleDiff(beforeCapture.canvas, afterCapture.canvas, safeHeightRatio);
+      }
+
+      strategiesTried.push({
+        strategy: 'B_edge_and_canvas_drag',
+        visualChangeRatio,
+        topEdgeTrace,
+        bottomEdgeTrace,
+        overlayTlTrace,
+        overlayBrTrace,
+      });
+    }
+
+    // --- STRATEGY C: Accessible role="slider" keyboard nudging on GSHKke / ZESFgd ---
+    if (visualChangeRatio < 0.002 && (grabHandlesBefore.elements.tl || grabHandlesBefore.elements.br)) {
+      const sendKeyNudge = async (el, key, count) => {
+        if (!el || count <= 0) return 0;
+        el.focus();
+        await sleep(40);
+        const keyCodeMap = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39 };
+        const code = keyCodeMap[key] || 0;
+        for (let i = 0; i < count; i++) {
+          el.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, keyCode: code, which: code, bubbles: true, cancelable: true, shiftKey: true }));
+          el.dispatchEvent(new KeyboardEvent('keyup', { key, code: key, keyCode: code, which: code, bubbles: true, cancelable: true, shiftKey: true }));
+          await sleep(18);
+        }
+        return count;
+      };
+
+      // Probe 6 nudges first to see if Google Photos moves handles via keyboard
+      const tlEl = grabHandlesBefore.elements.tl;
+      const brEl = grabHandlesBefore.elements.br;
+      const topRatio = Math.max(0, Math.min(0.45, cropBox.y));
+      const bottomRatio = Math.max(0, Math.min(0.45, 1 - (cropBox.y + cropBox.height)));
+      const tlSteps = Math.max(4, Math.min(35, Math.round(topRatio * 60)));
+      const brSteps = Math.max(4, Math.min(35, Math.round(bottomRatio * 60)));
+
+      const tlNudged = await sendKeyNudge(tlEl, 'ArrowDown', tlSteps);
+      await sleep(120);
+      const brNudged = await sendKeyNudge(brEl, 'ArrowUp', brSteps);
+      await sleep(260);
+
+      afterCapture = await captureRectCanvas(stageRect);
+      visualChangeRatio = computeCanvasSampleDiff(beforeCapture.canvas, afterCapture.canvas, safeHeightRatio);
+
+      strategiesTried.push({
+        strategy: 'C_slider_keyboard_nudge',
+        visualChangeRatio,
+        tlNudged,
+        brNudged,
+        handlesAfterKeyboard: inspectGrabHandles().info,
+      });
+    }
+
+    const grabHandlesAfter = inspectGrabHandles().info;
 
     await window.PhotoClipperLogger.appendLog({
       level: visualChangeRatio >= 0.002 ? 'SUCCESS' : 'WARN',
@@ -1475,21 +1869,37 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       message:
         visualChangeRatio >= 0.002
           ? 'Pergeseran bingkai crop terverifikasi secara visual (perubahan piksel ' + Math.round(visualChangeRatio * 100) + '%).'
-          : 'Drag selesai dijalankan tetapi perubahan visual editor sangat kecil (' + Math.round(visualChangeRatio * 1000) / 10 + '%). Ekspor log ini agar selector handle Google Photos bisa disesuaikan.',
+          : 'Semua strategi drag (' + strategiesTried.length + ') telah dicoba tetapi perubahan visual editor masih kecil (' + Math.round(visualChangeRatio * 1000) / 10 + '%).',
       details: {
         visualChangeRatio,
-        tlTrace,
-        brTrace,
+        strategiesTried,
+        grabHandlesAfter,
       },
     });
 
-    return { visualChangeRatio, tlTrace, brTrace };
+    return { visualChangeRatio, strategiesTried, grabHandlesAfter };
   }
 
+  // Reference to floating badge updater (set when badge mounts)
+  let updateFloatingBadgeState = () => {};
+
   async function runWorkflow(mode = 'crop_and_describe') {
-    if (isRunning) return { ok: false, error: { code: 'ERR_ABORTED', title: 'Proses Sedang Berjalan', detail: 'Tunggu proses sebelumnya selesai.' } };
+    if (isRunning) {
+      return {
+        ok: false,
+        error: {
+          code: 'ERR_ABORTED',
+          title: 'Proses Sedang Berjalan',
+          detail: 'Tunggu proses PhotoClipper sebelumnya selesai terlebih dahulu.',
+        },
+      };
+    }
     isRunning = true;
     const startedAt = Date.now();
+    const isCropOnly = mode === 'crop_only';
+    const isDescribeOnly = mode === 'describe_only';
+    const needsCrop = mode === 'crop_and_describe' || isCropOnly;
+    const needsDesc = mode === 'crop_and_describe' || isDescribeOnly;
 
     try {
       const preSnap = collectDomDiagnosticSnapshot('workflow_start_' + mode);
@@ -1510,7 +1920,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       await chrome.runtime.sendMessage({ type: 'SET_BADGE', status: 'scanning' });
-      showToast('info', 'PhotoClipper — Menganalisis...', 'Memindai screenshot & membaca nama akun...');
+      updateFloatingBadgeState('scanning', isCropOnly ? 'Memindai area foto...' : 'Memindai screenshot...');
+      showToast(
+        'info',
+        'PhotoClipper — Menganalisis...',
+        isCropOnly
+          ? 'Mendeteksi batas foto utama (mode Crop Saja)...'
+          : isDescribeOnly
+            ? 'Membaca platform & nama akun dari screenshot...'
+            : 'Memindai area foto & membaca nama akun...'
+      );
 
       const media = inspectMediaTargets();
       if (!media.best) {
@@ -1540,9 +1959,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await window.PhotoClipperLogger.appendLog({
         level: 'STEP',
         stage: 'DETECT',
-        message: 'Hasil pemindaian lokal selesai (isSocial=' + localResult.isSocialScreenshot + ', tema=' + localResult.theme + ').',
+        message: 'Pemindaian lokal selesai (isSocial=' + localResult.isSocialScreenshot + ', tema=' + localResult.theme + ', rasio=' + preEditAspectRatio.toFixed(3) + ').',
         details: {
-          mediaKind: media.best.kind,
+          selectedMedia: {
+            kind: media.best.kind,
+            ariaLabel: media.best.ariaLabel,
+            rect: media.best.rect,
+            score: media.best.score,
+            inTopStack: media.best.inTopStack,
+            centerDist: media.best.centerDist,
+          },
           capturedSize: { w: rawCapture.canvas.width, h: rawCapture.canvas.height },
           pillarboxStripped: stripped,
           editorFrameRect: frameInfo.normalized,
@@ -1555,6 +1981,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       let finalPlatform = (pageHint && pageHint.platformHint) || 'unknown';
       let finalDescription = null;
       let finalCropBox = localResult.cropBox;
+      let cropBoxSource = 'local_pixel_detector';
       let apiErrorSummary = null;
 
       const base64 = photoCanvas.toDataURL('image/jpeg', 0.88).split(',')[1];
@@ -1562,118 +1989,172 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         type: 'ANALYZE_SCREENSHOT_API',
         imageBase64: base64,
         mimeType: 'image/jpeg',
+        mode,
       });
 
       if (apiResp && apiResp.ok && apiResp.data) {
         finalPlatform = apiResp.data.platform || finalPlatform;
-        finalDescription = apiResp.data.formattedDescription || null;
-        if (apiResp.data.cropBox && apiResp.data.platform !== 'unknown') {
+        if (needsDesc && apiResp.data.formattedDescription) {
+          finalDescription = apiResp.data.formattedDescription;
+        }
+        if (apiResp.data.cropBox && apiResp.data.cropBoxValid !== false) {
           finalCropBox = apiResp.data.cropBox;
+          cropBoxSource = 'gemini_vision_' + (apiResp.data.modelUsed || 'api');
+        } else if (apiResp.data.cropBoxError) {
+          await window.PhotoClipperLogger.appendLog({
+            level: 'WARN',
+            stage: 'DETECT',
+            message: 'Koordinat crop dari Vision tidak valid (' + apiResp.data.cropBoxError + '); memakai deteksi piksel lokal.',
+            details: { rawVisionBox: apiResp.data.rawVisionBox, fallbackCropBox: localResult.cropBox },
+          });
         }
       } else {
         apiErrorSummary = (apiResp && apiResp.error) || 'API Vision tidak mengembalikan data.';
-        if (!localResult.isSocialScreenshot) {
+        // In crop_only mode we allow proceeding with local border detection if it found any valid crop region
+        const hasUsableLocalBox =
+          localResult &&
+          localResult.cropBox &&
+          localResult.cropBox.width >= 0.2 &&
+          localResult.cropBox.height >= 0.2 &&
+          localResult.cropBox.width * localResult.cropBox.height < 0.96;
+
+        if (!isCropOnly && !localResult.isSocialScreenshot) {
           throw {
             code: apiResp && apiResp.authBlocked ? 'ERR_NETWORK_API' : 'ERR_NOT_SOCIAL_SCREENSHOT',
             title: apiResp && apiResp.authBlocked
               ? 'Layanan Analisis Vision Memerlukan Akses'
               : 'Bukan Screenshot Postingan Instagram / Facebook',
             detail: apiErrorSummary + ' | Lokal: ' + localResult.reasoning,
-            recovery: 'Periksa URL endpoint di Opsi Ekstensi (klik Uji Koneksi) atau pastikan foto adalah screenshot penuh IG/FB.',
+            recovery: 'Gunakan pilihan "Crop Saja (Semua Aplikasi)" untuk screenshot non-IG/FB, atau cek koneksi endpoint di Opsi.',
+          };
+        }
+        if (isCropOnly && !hasUsableLocalBox) {
+          throw {
+            code: 'ERR_CROP_BOUNDS_INVALID',
+            title: 'Batas Foto Tidak Terdeteksi',
+            detail: 'Vision API gagal (' + apiErrorSummary + ') dan pemindai lokal tidak menemukan tepi UI yang jelas.',
+            recovery: 'Pastikan screenshot memiliki area bingkai/header aplikasi di sekitar foto lalu coba ulang.',
           };
         }
       }
 
-      await chrome.runtime.sendMessage({ type: 'SET_BADGE', status: 'running' });
-
-      if (finalDescription) {
-        await fillGooglePhotosDescription(finalDescription);
-      } else if (mode === 'describe_only') {
+      // Guard: in crop_only mode, ensure we actually have a cropped region (not full 100%x100%)
+      if (needsCrop && (!finalCropBox || finalCropBox.width < 0.15 || finalCropBox.height < 0.15)) {
         throw {
-          code: 'ERR_USERNAME_NOT_FOUND',
-          title: 'Username / Nama Akun Tidak Terbaca',
-          detail: apiErrorSummary || 'Layanan analisis Vision tidak mengembalikan username/nama akun.',
-          recovery: 'Buka Opsi Ekstensi lalu klik "Uji Koneksi Endpoint" dan ekspor log debug untuk melihat penyebab koneksi API.',
+          code: 'ERR_CROP_BOUNDS_INVALID',
+          title: 'Area Foto Terlalu Kecil atau Tidak Valid',
+          detail: 'Koordinat crop yang terdeteksi berada di luar batas aman.',
+          recovery: 'Coba lagi pada screenshot yang menampilkan foto utama secara jelas.',
         };
-      } else {
-        await window.PhotoClipperLogger.appendLog({
-          level: 'WARN',
-          stage: 'DESCRIPTION',
-          errorCode: 'ERR_USERNAME_NOT_FOUND',
-          message: 'Deskripsi dilewati karena Vision API gagal membaca nama akun: ' + (apiErrorSummary || 'tidak diketahui'),
-        });
+      }
+
+      await chrome.runtime.sendMessage({ type: 'SET_BADGE', status: 'running' });
+      updateFloatingBadgeState('running', isCropOnly ? 'Menggeser bingkai crop...' : 'Menerapkan ke Google Photos...');
+
+      if (needsDesc) {
+        if (finalDescription) {
+          await fillGooglePhotosDescription(finalDescription);
+        } else if (isDescribeOnly) {
+          throw {
+            code: 'ERR_USERNAME_NOT_FOUND',
+            title: 'Username / Nama Akun Tidak Terbaca',
+            detail: apiErrorSummary || 'Screenshot ini tidak menampilkan username Instagram atau nama akun Facebook yang jelas.',
+            recovery: 'Untuk screenshot tanpa username (misalnya TikTok/Story), gunakan pilihan "Crop Saja (Semua Aplikasi)".',
+          };
+        } else {
+          await window.PhotoClipperLogger.appendLog({
+            level: 'WARN',
+            stage: 'DESCRIPTION',
+            errorCode: 'ERR_USERNAME_NOT_FOUND',
+            message: 'Deskripsi dilewati karena nama akun tidak terbaca: ' + (apiErrorSummary || 'platform=' + finalPlatform),
+          });
+        }
       }
 
       let dragResult = null;
-      if (mode === 'crop_and_describe') {
+      if (needsCrop) {
         dragResult = await applyInPlaceGooglePhotosCrop(finalCropBox, preEditAspectRatio);
       }
 
       const elapsed = Date.now() - startedAt;
-      const hadCropWarning = dragResult && dragResult.visualChangeRatio < 0.002;
-      const hadDescWarning = !finalDescription;
+      const hadCropWarning = needsCrop && dragResult && dragResult.visualChangeRatio < 0.002;
+      const hadDescWarning = needsDesc && !finalDescription;
 
       if (hadCropWarning || hadDescWarning) {
         const warnParts = [];
-        if (hadDescWarning) warnParts.push('Deskripsi gagal dibaca (' + (apiErrorSummary || 'Vision API tidak aktif') + ')');
+        if (hadDescWarning) warnParts.push('Deskripsi belum terbaca (' + (apiErrorSummary || 'akun tidak terlihat') + ')');
         if (hadCropWarning) warnParts.push('Bingkai crop belum terdeteksi bergeser di kanvas Google Photos');
         const warnSummary = warnParts.join(' · ');
 
         await chrome.runtime.sendMessage({ type: 'SET_BADGE', status: 'error', title: 'Perhatian: ' + warnSummary });
+        updateFloatingBadgeState('error', warnSummary);
         await window.PhotoClipperLogger.appendLog({
           level: 'WARN',
           stage: 'BADGE',
           durationMs: elapsed,
           message: 'Proses selesai dengan peringatan (' + elapsed + 'ms): ' + warnSummary,
-          details: { platform: finalPlatform, description: finalDescription, cropBox: finalCropBox, dragResult },
+          details: { mode, cropBoxSource, platform: finalPlatform, description: finalDescription, cropBox: finalCropBox, dragResult },
         });
         showToast(
           'warn',
           'PhotoClipper — Perlu Pemeriksaan',
           warnSummary,
-          'Klik ikon ekstensi → Ekspor Log Debug (.json) untuk melihat detail DOM & API lengkap.'
+          'Klik Ekspor Log (.json) di badge melayang atau popup untuk melihat detail diagnosa lengkap.'
         );
-        return { ok: false, warning: true, error: { code: 'ERR_CROP_EDITOR_UNAVAILABLE', title: 'Selesai dengan Peringatan', detail: warnSummary } };
+        return {
+          ok: false,
+          warning: true,
+          error: {
+            code: hadCropWarning ? 'ERR_CROP_EDITOR_UNAVAILABLE' : 'ERR_USERNAME_NOT_FOUND',
+            title: 'Selesai dengan Peringatan',
+            detail: warnSummary,
+          },
+        };
       }
+
+      const successSummary = isCropOnly
+        ? 'Bingkai crop berhasil disesuaikan (' + cropBoxSource + ').'
+        : isDescribeOnly
+          ? 'Deskripsi "' + finalDescription + '" berhasil ditulis.'
+          : 'Deskripsi "' + finalDescription + '" ditulis & bingkai crop disesuaikan.';
 
       await chrome.runtime.sendMessage({
         type: 'SET_BADGE',
         status: 'success',
-        title: 'Selesai: ' + finalDescription,
+        title: 'Selesai: ' + successSummary,
       });
+      updateFloatingBadgeState('success', successSummary);
       await window.PhotoClipperLogger.appendLog({
         level: 'SUCCESS',
         stage: 'BADGE',
         durationMs: elapsed,
-        message: 'Alur In-Place Google Photos berhasil penuh (' + elapsed + 'ms).',
-        details: { platform: finalPlatform, description: finalDescription, cropBox: finalCropBox, dragResult },
+        message: 'Alur "' + mode + '" berhasil penuh (' + elapsed + 'ms).',
+        details: { mode, cropBoxSource, platform: finalPlatform, description: finalDescription, cropBox: finalCropBox, dragResult },
       });
 
-      showToast(
-        'success',
-        'PhotoClipper — Selesai',
-        'Deskripsi "' + finalDescription + '" ditulis & bingkai crop telah disesuaikan.'
-      );
+      showToast('success', 'PhotoClipper — Selesai', successSummary);
 
       setTimeout(() => {
         chrome.runtime.sendMessage({ type: 'SET_BADGE', status: 'idle' });
+        updateFloatingBadgeState('idle', 'Siap di Google Photos');
       }, 6500);
 
-      return { ok: true, description: finalDescription, cropBox: finalCropBox };
+      return { ok: true, mode, description: finalDescription, cropBox: finalCropBox };
     } catch (err) {
       const code = (err && err.code) || 'ERR_CROP_EDITOR_UNAVAILABLE';
       const title = (err && err.title) || 'Proses Gagal';
-      const detail = (err && err.detail) || String(err);
-      const recovery = (err && err.recovery) || 'Ekspor log debug di popup ekstensi untuk analisis detail.';
+      const detail = (err && err.detail) || (err && err.message) || String(err);
+      const recovery = (err && err.recovery) || 'Ekspor log debug untuk melihat rincian kegagalan.';
 
       await chrome.runtime.sendMessage({ type: 'SET_BADGE', status: 'error', title: title + ': ' + detail });
+      updateFloatingBadgeState('error', title + ' — ' + detail);
       await window.PhotoClipperLogger.appendLog({
         level: 'ERROR',
         stage: 'CROP_EDITOR',
         errorCode: code,
         durationMs: Date.now() - startedAt,
         message: title + ' — ' + detail,
-        details: { recovery },
+        details: { mode, recovery },
       });
       showToast('error', 'Gagal [' + code + '] — ' + title, detail, recovery);
       return { ok: false, error: { code, title, detail, recovery } };
@@ -1681,6 +2162,390 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       isRunning = false;
     }
   }
+
+  async function exportLogsDirectly() {
+    const store = await chrome.storage.local.get(['photocropper_gp_logs', 'photocropper_gp_settings']);
+    const logs = store.photocropper_gp_logs || [];
+    const settings = store.photocropper_gp_settings || {};
+    const payload = {
+      extension: 'PhotoClipper',
+      version: ${JSON.stringify(EXTENSION_VERSION)},
+      exportedAt: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      settings,
+      totalEntries: logs.length,
+      logs,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'photoclipper-debug-logs.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('info', 'PhotoClipper — Log Diekspor', logs.length + ' entri log debug diunduh ke photoclipper-debug-logs.json.');
+  }
+
+  /**
+   * Draggable Floating Lightbox Badge (Shadow DOM)
+   * Automatically visible whenever Google Photos photo lightbox (/photo/...) is open.
+   * Hover reveals action options (Crop & Deskripsi, Crop Saja, Deskripsi Saja, Diagnosa, Log, Opsi).
+   * Drag anywhere on the badge pill to reposition (persisted in chrome.storage.local).
+   */
+  function initFloatingLightboxBadge() {
+    const HOST_ID = 'photoclipper-floating-host';
+    const POS_KEY = 'photoclipper_floating_badge_pos';
+    let host = document.getElementById(HOST_ID);
+    if (host) host.remove();
+
+    host = document.createElement('div');
+    host.id = HOST_ID;
+    host.style.cssText = 'position:fixed;z-index:2147483646;top:76px;left:auto;right:20px;display:none;user-select:none;touch-action:none;';
+    document.documentElement.appendChild(host);
+
+    const shadow = host.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = [
+      ':host { all: initial; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }',
+      '.wrap { position: relative; display: inline-flex; flex-direction: column; align-items: flex-end; }',
+      '.wrap.align-left { align-items: flex-start; }',
+      '.pill {',
+      '  display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px 7px 9px;',
+      '  background: rgba(15, 23, 42, 0.92); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.32);',
+      '  border-radius: 999px; cursor: grab; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);',
+      '  backdrop-filter: blur(10px); transition: border-color 140ms ease, background 140ms ease, transform 120ms ease;',
+      '  font-size: 12px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap;',
+      '}',
+      '.pill:hover { border-color: rgba(59, 130, 246, 0.75); background: rgba(15, 23, 42, 0.98); }',
+      '.pill.dragging { cursor: grabbing; transform: scale(1.03); border-color: #3b82f6; }',
+      '.emblem {',
+      '  width: 22px; height: 22px; border-radius: 6px; background: #1a73e8; color: #fff;',
+      '  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;',
+      '}',
+      '.dot { width: 7px; height: 7px; border-radius: 999px; background: #38bdf8; flex-shrink: 0; }',
+      '.dot.scanning, .dot.running { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.25); }',
+      '.dot.success { background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25); }',
+      '.dot.error { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.28); }',
+      '.status-tag { font-size: 11px; font-weight: 500; color: #cbd5e1; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }',
+      '.menu {',
+      '  position: absolute; top: calc(100% + 8px); right: 0; width: 256px;',
+      '  background: rgba(15, 23, 42, 0.97); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.26);',
+      '  border-radius: 12px; padding: 8px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52);',
+      '  backdrop-filter: blur(12px); opacity: 0; pointer-events: none; transform: translateY(-4px);',
+      '  transition: opacity 150ms ease, transform 150ms ease;',
+      '}',
+      '.wrap.align-left .menu { right: auto; left: 0; }',
+      '.wrap.open-up .menu { top: auto; bottom: calc(100% + 8px); transform: translateY(4px); }',
+      '.wrap.open .menu { opacity: 1; pointer-events: auto; transform: translateY(0); }',
+      '.menu-head {',
+      '  display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 8px;',
+      '  border-bottom: 1px solid rgba(148, 163, 184, 0.16); margin-bottom: 6px; font-size: 11px; color: #94a3b8;',
+      '}',
+      '.action-btn {',
+      '  width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 2px;',
+      '  padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent;',
+      '  color: #f8fafc; cursor: pointer; text-align: left; transition: background 120ms ease, border-color 120ms ease;',
+      '}',
+      '.action-btn:hover { background: rgba(59, 130, 246, 0.16); border-color: rgba(59, 130, 246, 0.35); }',
+      '.action-btn.primary { background: #1a73e8; margin-bottom: 4px; }',
+      '.action-btn.primary:hover { background: #1558b0; border-color: #60a5fa; }',
+      '.action-btn:disabled { opacity: 0.5; cursor: not-allowed; }',
+      '.action-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }',
+      '.action-title { font-size: 12px; font-weight: 600; color: #fff; }',
+      '.action-kbd { font-size: 10px; font-family: ui-monospace, SFMono-Regular, monospace; color: rgba(255,255,255,0.75); background: rgba(255,255,255,0.12); padding: 1px 5px; border-radius: 4px; }',
+      '.action-sub { font-size: 11px; color: #cbd5e1; line-height: 1.3; }',
+      '.action-btn.primary .action-sub { color: rgba(255,255,255,0.85); }',
+      '.msg-box {',
+      '  margin-top: 6px; padding: 7px 9px; border-radius: 8px; font-size: 11px; line-height: 1.4;',
+      '  display: none; word-break: break-word;',
+      '}',
+      '.msg-box.show { display: block; }',
+      '.msg-box.error { background: rgba(220, 38, 38, 0.18); border: 1px solid rgba(248, 113, 113, 0.45); color: #fecaca; }',
+      '.msg-box.success { background: rgba(22, 163, 74, 0.18); border: 1px solid rgba(74, 222, 128, 0.45); color: #bbf7d0; }',
+      '.msg-box.info { background: rgba(59, 130, 246, 0.16); border: 1px solid rgba(96, 165, 250, 0.4); color: #bfdbfe; }',
+      '.tools {',
+      '  display: flex; align-items: center; justify-content: space-between; gap: 4px;',
+      '  margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(148, 163, 184, 0.16);',
+      '}',
+      '.tool-link {',
+      '  background: none; border: none; color: #94a3b8; font-size: 11px; cursor: pointer;',
+      '  padding: 3px 6px; border-radius: 5px; transition: color 120ms ease, background 120ms ease;',
+      '}',
+      '.tool-link:hover { color: #f8fafc; background: rgba(148, 163, 184, 0.14); }',
+    ].join('\\n');
+    shadow.appendChild(style);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'wrap';
+
+    const pill = document.createElement('div');
+    pill.className = 'pill';
+    pill.title = 'PhotoClipper — Arahkan kursor untuk opsi, seret untuk memindahkan posisi';
+
+    const emblem = document.createElement('span');
+    emblem.className = 'emblem';
+    emblem.textContent = '✂';
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = 'PhotoClipper';
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    const statusTag = document.createElement('span');
+    statusTag.className = 'status-tag';
+    statusTag.textContent = 'Siap';
+
+    pill.append(emblem, labelSpan, dot, statusTag);
+
+    const menu = document.createElement('div');
+    menu.className = 'menu';
+
+    const head = document.createElement('div');
+    head.className = 'menu-head';
+    const headLeft = document.createElement('span');
+    headLeft.textContent = 'PhotoClipper v' + ${JSON.stringify(EXTENSION_VERSION)};
+    const headRight = document.createElement('span');
+    headRight.textContent = 'Geser untuk pindah';
+    head.append(headLeft, headRight);
+    menu.appendChild(head);
+
+    const createActionBtn = (title, sub, kbd, isPrimary, onClick) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = isPrimary ? 'action-btn primary' : 'action-btn';
+      const row = document.createElement('div');
+      row.className = 'action-row';
+      const t = document.createElement('span');
+      t.className = 'action-title';
+      t.textContent = title;
+      const k = document.createElement('span');
+      k.className = 'action-kbd';
+      k.textContent = kbd;
+      row.append(t, k);
+      const s = document.createElement('span');
+      s.className = 'action-sub';
+      s.textContent = sub;
+      btn.append(row, s);
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onClick();
+      });
+      return btn;
+    };
+
+    const btnFull = createActionBtn(
+      'Crop & Isi Deskripsi',
+      'Instagram @username / Facebook: Nama Akun',
+      activeShortcuts.crop_and_describe || 'Alt+Shift+C',
+      true,
+      () => runWorkflow('crop_and_describe')
+    );
+    const btnCropOnly = createActionBtn(
+      'Crop Saja (Semua Aplikasi)',
+      'TikTok, Story, IG, FB, X — tanpa isi deskripsi',
+      activeShortcuts.crop_only || 'Alt+Shift+P',
+      false,
+      () => runWorkflow('crop_only')
+    );
+    const btnDescOnly = createActionBtn(
+      'Isi Deskripsi Saja',
+      'Ketik sumber akun ke panel Info tanpa crop',
+      activeShortcuts.describe_only || 'Alt+Shift+D',
+      false,
+      () => runWorkflow('describe_only')
+    );
+
+    const msgBox = document.createElement('div');
+    msgBox.className = 'msg-box';
+
+    const tools = document.createElement('div');
+    tools.className = 'tools';
+    const makeTool = (text, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tool-link';
+      b.textContent = text;
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        fn();
+      });
+      return b;
+    };
+
+    tools.append(
+      makeTool('Diagnosa', async () => {
+        updateFloatingBadgeState('scanning', 'Merekam diagnosa...');
+        const apiHealth = await chrome.runtime.sendMessage({ type: 'TEST_API_HEALTH' });
+        const snap = collectDomDiagnosticSnapshot('floating_badge_diagnostic');
+        await window.PhotoClipperLogger.appendLog({
+          level: 'INFO',
+          stage: 'INIT',
+          message: 'Diagnosa dari badge melayang: ' + snap.images.length + ' img, ' + snap.canvases.length + ' canvas, ' + snap.cropHandleCandidates.length + ' handle.',
+          details: snap,
+        });
+        if (apiHealth && apiHealth.ok) {
+          updateFloatingBadgeState('success', 'API OK (HTTP ' + (apiHealth.diagnostics && apiHealth.diagnostics.httpStatus) + ') · ' + snap.images.length + ' foto terdeteksi');
+        } else {
+          updateFloatingBadgeState('error', 'API gagal: ' + ((apiHealth && apiHealth.error) || 'tidak terjangkau'));
+        }
+      }),
+      makeTool('Ekspor Log', () => exportLogsDirectly()),
+      makeTool('Opsi', () => chrome.runtime.sendMessage({ type: 'OPEN_OPTIONS_PAGE' }))
+    );
+
+    menu.append(btnFull, btnCropOnly, btnDescOnly, msgBox, tools);
+    wrap.append(pill, menu);
+    shadow.appendChild(wrap);
+
+    // Smart menu orientation based on badge screen position
+    const syncMenuAlignment = () => {
+      const r = host.getBoundingClientRect();
+      wrap.classList.toggle('align-left', r.left < window.innerWidth / 2);
+      wrap.classList.toggle('open-up', r.top > window.innerHeight - 280);
+    };
+
+    // Hover open/close with forgiving 200ms bridge so cursor never drops the menu
+    let closeTimer = null;
+    let isDragging = false;
+    const openMenu = () => {
+      if (isDragging) return;
+      if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      syncMenuAlignment();
+      wrap.classList.add('open');
+    };
+    const scheduleClose = () => {
+      if (closeTimer) clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => {
+        wrap.classList.remove('open');
+      }, 210);
+    };
+
+    wrap.addEventListener('mouseenter', openMenu);
+    wrap.addEventListener('mouseleave', scheduleClose);
+
+    // Draggable badge behavior with viewport clamping & persistent coordinates
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let origLeft = 0;
+    let origTop = 0;
+    let moved = false;
+
+    const applyClampedPosition = (left, top) => {
+      const w = host.offsetWidth || 168;
+      const h = host.offsetHeight || 38;
+      const clampedLeft = Math.max(10, Math.min(window.innerWidth - w - 10, left));
+      const clampedTop = Math.max(10, Math.min(window.innerHeight - h - 10, top));
+      host.style.left = Math.round(clampedLeft) + 'px';
+      host.style.top = Math.round(clampedTop) + 'px';
+      host.style.right = 'auto';
+      return { left: Math.round(clampedLeft), top: Math.round(clampedTop) };
+    };
+
+    chrome.storage.local.get(POS_KEY).then((res) => {
+      const savedPos = res && res[POS_KEY];
+      if (savedPos && typeof savedPos.left === 'number' && typeof savedPos.top === 'number') {
+        applyClampedPosition(savedPos.left, savedPos.top);
+      }
+    });
+
+    pill.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      isDragging = true;
+      moved = false;
+      const r = host.getBoundingClientRect();
+      origLeft = r.left;
+      origTop = r.top;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      pill.classList.add('dragging');
+      wrap.classList.remove('open');
+      try { pill.setPointerCapture(e.pointerId); } catch {}
+      e.preventDefault();
+    });
+
+    pill.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      if (!moved && Math.hypot(dx, dy) > 4) moved = true;
+      if (moved) {
+        applyClampedPosition(origLeft + dx, origTop + dy);
+      }
+    });
+
+    const finishDrag = (e) => {
+      if (!isDragging) return;
+      isDragging = false;
+      pill.classList.remove('dragging');
+      try { pill.releasePointerCapture(e.pointerId); } catch {}
+      if (moved) {
+        const r = host.getBoundingClientRect();
+        const saved = applyClampedPosition(r.left, r.top);
+        chrome.storage.local.set({ [POS_KEY]: saved });
+      } else {
+        // Click toggles menu on touch/trackpad too
+        syncMenuAlignment();
+        wrap.classList.toggle('open');
+      }
+    };
+    pill.addEventListener('pointerup', finishDrag);
+    pill.addEventListener('pointercancel', finishDrag);
+
+    window.addEventListener('resize', () => {
+      if (host.style.display !== 'none' && host.style.left !== 'auto') {
+        const r = host.getBoundingClientRect();
+        applyClampedPosition(r.left, r.top);
+      }
+    });
+
+    updateFloatingBadgeState = (status, detailText) => {
+      const statusLabels = {
+        idle: 'Siap',
+        scanning: 'Pindai...',
+        running: 'Proses...',
+        success: 'Selesai',
+        error: 'Gagal',
+      };
+      dot.className = 'dot ' + (status || 'idle');
+      statusTag.textContent = statusLabels[status] || 'Siap';
+      const busy = status === 'scanning' || status === 'running';
+      btnFull.disabled = busy;
+      btnCropOnly.disabled = busy;
+      btnDescOnly.disabled = busy;
+
+      if (detailText && status !== 'idle') {
+        msgBox.textContent = detailText;
+        msgBox.className = 'msg-box show ' + (status === 'error' ? 'error' : status === 'success' ? 'success' : 'info');
+      } else if (status === 'idle') {
+        msgBox.className = 'msg-box';
+      }
+    };
+
+    const syncVisibility = () => {
+      const show = isSinglePhotoPage();
+      host.style.display = show ? 'block' : 'none';
+      if (!show) {
+        wrap.classList.remove('open');
+      } else if (host.style.left !== 'auto') {
+        const r = host.getBoundingClientRect();
+        if (r.width > 0) applyClampedPosition(r.left, r.top);
+      }
+    };
+
+    syncVisibility();
+    window.addEventListener('popstate', syncVisibility);
+    let lastPath = window.location.pathname;
+    setInterval(() => {
+      if (window.location.pathname !== lastPath) {
+        lastPath = window.location.pathname;
+        syncVisibility();
+        updateFloatingBadgeState('idle', '');
+      }
+    }, 550);
+  }
+
+  initFloatingLightboxBadge();
 
   window.addEventListener('keydown', (e) => {
     const tag = (e.target && e.target.tagName) || '';
@@ -1699,8 +2564,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     for (const [actionId, bound] of Object.entries(activeShortcuts)) {
       if (String(bound).toLowerCase() === combo) {
         e.preventDefault();
-        if (actionId === 'crop_and_describe' || actionId === 'describe_only') {
+        if (actionId === 'crop_and_describe' || actionId === 'crop_only' || actionId === 'describe_only') {
           runWorkflow(actionId);
+        } else if (actionId === 'export_logs') {
+          exportLogsDirectly();
         }
         break;
       }
@@ -1745,7 +2612,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     <main class="main">
       <p id="tab-info" class="meta">Memeriksa tab Google Photos aktif...</p>
       <div class="actions">
-        <button id="btn-run-full" class="btn-primary">Crop &amp; Isi Deskripsi</button>
+        <button id="btn-run-full" class="btn-primary">Crop &amp; Isi Deskripsi (IG / FB)</button>
+        <button id="btn-run-crop-only" class="btn-secondary">Crop Saja (Semua Aplikasi · TikTok/Story/dll)</button>
         <button id="btn-run-desc" class="btn-secondary">Isi Deskripsi Saja</button>
         <button id="btn-run-diag" class="btn-secondary">Diagnosa DOM &amp; Uji Koneksi API</button>
       </div>
@@ -1764,7 +2632,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   const popupCss = `* { box-sizing: border-box; margin: 0; padding: 0; }
 body {
-  width: 340px;
+  width: 348px;
   font-family: system-ui, -apple-system, sans-serif;
   background: #ffffff;
   color: #0f172a;
@@ -1820,6 +2688,7 @@ body {
   const popupJs = `const statusEl = document.getElementById('status-label');
 const tabInfoEl = document.getElementById('tab-info');
 const btnFull = document.getElementById('btn-run-full');
+const btnCropOnly = document.getElementById('btn-run-crop-only');
 const btnDesc = document.getElementById('btn-run-desc');
 const btnDiag = document.getElementById('btn-run-diag');
 const resultBox = document.getElementById('result-box');
@@ -1830,10 +2699,13 @@ async function getActiveTab() {
   return tab;
 }
 
-function showError(title, detail) {
+function showError(title, detail, recovery, code) {
   resultBox.classList.add('hidden');
   errorBox.classList.remove('hidden');
-  errorBox.textContent = title + (detail ? '\\n' + detail : '');
+  const lines = [title + (code ? ' [' + code + ']' : '')];
+  if (detail) lines.push(detail);
+  if (recovery) lines.push('Solusi: ' + recovery);
+  errorBox.textContent = lines.join('\\n');
   statusEl.textContent = 'Gagal';
   statusEl.style.color = '#dc2626';
 }
@@ -1848,6 +2720,7 @@ function showSuccess(msg) {
 
 function setBusy(busy) {
   btnFull.disabled = busy;
+  btnCropOnly.disabled = busy;
   btnDesc.disabled = busy;
   btnDiag.disabled = busy;
 }
@@ -1860,9 +2733,10 @@ async function init() {
     statusEl.textContent = 'Nonaktif';
     statusEl.style.color = '#64748b';
     btnFull.disabled = true;
+    btnCropOnly.disabled = true;
     btnDesc.disabled = true;
   } else {
-    tabInfoEl.textContent = 'Terhubung ke Google Photos. Anda dapat menjalankan crop atau mengambil Diagnosa DOM + Uji API untuk debugging.';
+    tabInfoEl.textContent = 'Terhubung ke Google Photos. Badge melayang juga tampil otomatis di halaman foto (arahkan kursor untuk opsi).';
   }
 }
 
@@ -1879,18 +2753,31 @@ async function trigger(mode) {
       payload: { type: 'RUN_WORKFLOW', mode },
     });
     if (!wrapped || !wrapped.ok) {
-      showError('Gagal terhubung ke tab', (wrapped && wrapped.error) || 'Muat ulang tab Google Photos lalu coba lagi.');
+      showError(
+        'Gagal terhubung ke tab',
+        (wrapped && wrapped.error) || 'Content script belum siap di tab Google Photos ini.',
+        'Muat ulang tab Google Photos (F5) lalu coba kembali.'
+      );
       return;
     }
     const resp = wrapped.response;
     if (resp && resp.ok) {
-      showSuccess(resp.description ? 'Selesai: ' + resp.description : 'Bingkai crop berhasil disesuaikan.');
+      if (mode === 'crop_only') {
+        showSuccess('Crop selesai (tanpa deskripsi). Periksa bingkai lalu klik Selesai/Simpan di Google Photos.');
+      } else {
+        showSuccess(resp.description ? 'Selesai: ' + resp.description : 'Bingkai crop berhasil disesuaikan.');
+      }
     } else {
       const err = (resp && resp.error) || {};
-      showError(err.title || 'Proses gagal', err.detail || 'Ekspor log debug untuk detail lengkap.');
+      showError(
+        err.title || 'Proses gagal',
+        err.detail || 'Ekspor log debug untuk detail lengkap.',
+        err.recovery || 'Klik "Ekspor Log Debug (.json)" agar detail kegagalan dapat diperiksa.',
+        err.code || ''
+      );
     }
   } catch (e) {
-    showError('Tidak dapat terhubung ke halaman', String(e));
+    showError('Tidak dapat terhubung ke halaman', String(e), 'Muat ulang tab Google Photos lalu coba lagi.');
   } finally {
     setBusy(false);
   }
@@ -1930,7 +2817,7 @@ async function runDiagnostics() {
     if (apiHealth && apiHealth.ok) {
       showSuccess(apiText + '\\n' + domSummary + '\\nKlik "Ekspor Log Debug (.json)" untuk melihat detail penuh.');
     } else {
-      showError(apiText, domSummary + '\\nKlik "Ekspor Log Debug (.json)" untuk menyertakan detail lengkap.');
+      showError(apiText, domSummary, 'Periksa koneksi internet atau URL Endpoint di menu Opsi.');
     }
   } finally {
     setBusy(false);
@@ -1938,6 +2825,7 @@ async function runDiagnostics() {
 }
 
 btnFull.addEventListener('click', () => trigger('crop_and_describe'));
+btnCropOnly.addEventListener('click', () => trigger('crop_only'));
 btnDesc.addEventListener('click', () => trigger('describe_only'));
 btnDiag.addEventListener('click', runDiagnostics);
 
@@ -2001,10 +2889,17 @@ init();
     <div class="panel">
       <div class="row">
         <div>
-          <strong>Crop &amp; Isi Deskripsi Otomatis</strong><br />
+          <strong>Crop &amp; Isi Deskripsi Otomatis (IG / FB)</strong><br />
           <small style="color:#64748b">Gunakan kombinasi Alt/Ctrl + Shift + Huruf</small>
         </div>
         <input id="sc-crop" type="text" readonly />
+      </div>
+      <div class="row">
+        <div>
+          <strong>Crop Saja (Semua Aplikasi · TikTok/Story/X/dll)</strong><br />
+          <small style="color:#64748b">Potong area foto tanpa mengisi deskripsi akun</small>
+        </div>
+        <input id="sc-crop-only" type="text" readonly />
       </div>
       <div class="row">
         <div>
@@ -2038,6 +2933,7 @@ init();
 };
 
 const cropInput = document.getElementById('sc-crop');
+const cropOnlyInput = document.getElementById('sc-crop-only');
 const descInput = document.getElementById('sc-desc');
 const apiInput = document.getElementById('api-url');
 const msgEl = document.getElementById('msg');
@@ -2064,12 +2960,14 @@ function attachRecorder(inputEl) {
 }
 
 attachRecorder(cropInput);
+attachRecorder(cropOnlyInput);
 attachRecorder(descInput);
 
 chrome.storage.local.get('photocropper_gp_settings').then((res) => {
   const s = (res && res.photocropper_gp_settings) || DEFAULT_SETTINGS;
-  cropInput.value = (s.shortcuts && s.shortcuts.crop_and_describe) || DEFAULT_SETTINGS.shortcuts.crop_and_describe;
-  descInput.value = (s.shortcuts && s.shortcuts.describe_only) || DEFAULT_SETTINGS.shortcuts.describe_only;
+  cropInput.value = (s.shortcuts && s.shortcuts.crop_and_describe) || DEFAULT_SETTINGS.shortcuts.crop_and_describe || 'Alt+Shift+C';
+  cropOnlyInput.value = (s.shortcuts && s.shortcuts.crop_only) || DEFAULT_SETTINGS.shortcuts.crop_only || 'Alt+Shift+P';
+  descInput.value = (s.shortcuts && s.shortcuts.describe_only) || DEFAULT_SETTINGS.shortcuts.describe_only || 'Alt+Shift+D';
   apiInput.value = (s.apiBaseUrl && s.apiBaseUrl.trim()) || DEFAULT_SETTINGS.apiBaseUrl || '';
 });
 
@@ -2078,6 +2976,7 @@ document.getElementById('btn-save').addEventListener('click', async () => {
     apiBaseUrl: apiInput.value.trim(),
     shortcuts: {
       crop_and_describe: cropInput.value.trim() || 'Alt+Shift+C',
+      crop_only: cropOnlyInput.value.trim() || 'Alt+Shift+P',
       describe_only: descInput.value.trim() || 'Alt+Shift+D',
     },
   };
@@ -2117,35 +3016,39 @@ document.getElementById('btn-chrome-shortcuts').addEventListener('click', () => 
    - Jika baru pertama kali: aktifkan "Developer mode" → klik "Load unpacked" → pilih folder "photoclipper-extension".
    - Jika memperbarui dari versi lama: timpa folder lama lalu klik Reload (↻) pada kartu PhotoClipper.
 
-3. Buka satu foto screenshot Instagram/Facebook di https://photos.google.com/photo/...
-   lalu klik ikon PhotoClipper di toolbar:
-   - Klik "Diagnosa DOM & Uji Koneksi API" untuk memeriksa koneksi server & merekam struktur DOM Google Photos.
-   - Klik "Crop & Isi Deskripsi" atau tekan pintasan Anda:
-     * Crop & Isi Deskripsi : ${cropShortcut}
-     * Isi Deskripsi Saja   : ${descShortcut}
+3. Buka satu foto screenshot di https://photos.google.com/photo/...
+   - Badge melayang PhotoClipper akan otomatis muncul di halaman lightbox foto.
+   - Seret badge untuk memindahkan posisinya (tersimpan otomatis).
+   - Arahkan kursor (hover) ke badge untuk memilih aksi cepat:
+     * Crop & Isi Deskripsi (IG/FB) : ${cropShortcut}
+     * Crop Saja (Semua Aplikasi)   : ${cropOnlyShortcut}
+     * Isi Deskripsi Saja           : ${descShortcut}
 
-4. Untuk debugging lebih lanjut, klik "Ekspor Log Debug (.json)" di popup ekstensi.
-   File JSON kini mencatat: status HTTP & redirect API, dimensi kanvas editor,
-   batas foto di dalam kanvas, elemen DOM di keempat sudut crop, dan rasio perubahan visual.
+4. Mode "Crop Saja (Semua Aplikasi)" mendukung screenshot dari TikTok, Story,
+   Reels, X, WhatsApp, maupun aplikasi lain tanpa perlu username.
+
+5. Untuk debugging lebih lanjut, klik "Ekspor Log" di badge melayang atau popup.
+   File JSON mencatat status API, pemilihan slide aktif, koordinat 4 tuas ambil
+   (grab handle) Google Photos, zona aman rotasi, dan hasil verifikasi visual.
 `;
 
   return [
     {
       path: 'manifest.json',
       language: 'json',
-      summary: `Konfigurasi Manifest V3 v${EXTENSION_VERSION}, izin scripting auto-inject, & pintasan keyboard.`,
+      summary: `Konfigurasi Manifest V3 v${EXTENSION_VERSION}, izin scripting auto-inject, & pintasan keyboard termasuk Crop Saja.`,
       content: JSON.stringify(manifestObj, null, 2),
     },
     {
       path: 'background.js',
       language: 'javascript',
-      summary: 'Service worker: badge status, auto-inject content script, uji koneksi /api/health, & log HTTP API detail.',
+      summary: 'Service worker: badge status, auto-inject content script, timeout API, & log HTTP API detail.',
       content: backgroundJs,
     },
     {
       path: 'content.js',
       language: 'javascript',
-      summary: 'Otomasi In-Place Google Photos: deteksi frame foto di kanvas editor, probe sudut DOM, & verifikasi drag visual.',
+      summary: 'Otomasi In-Place Google Photos + badge melayang lightbox (drag & hover) + strategi multi-handle crop.',
       content: contentJs,
     },
     {
@@ -2163,7 +3066,7 @@ document.getElementById('btn-chrome-shortcuts').addEventListener('click', () => 
     {
       path: 'popup.html',
       language: 'html',
-      summary: 'Popup ekstensi dengan tombol Diagnosa DOM & Uji Koneksi API serta ekspor log lengkap.',
+      summary: 'Popup ekstensi dengan Crop & Deskripsi, Crop Saja (Semua Aplikasi), Diagnosa DOM, dan ekspor log.',
       content: popupHtml,
     },
     {
@@ -2175,13 +3078,13 @@ document.getElementById('btn-chrome-shortcuts').addEventListener('click', () => 
     {
       path: 'popup.js',
       language: 'javascript',
-      summary: 'Kontrol popup, pemicu auto-inject, diagnosa DOM/API, dan ekspor paket debug JSON.',
+      summary: 'Kontrol popup, pemicu auto-inject, error handling terstruktur, diagnosa DOM/API, & ekspor JSON.',
       content: popupJs,
     },
     {
       path: 'options.html',
       language: 'html',
-      summary: 'Halaman opsi pintasan keyboard kustom dan tombol Uji Koneksi Endpoint.',
+      summary: 'Halaman opsi pintasan keyboard kustom (termasuk Crop Saja) dan Uji Koneksi Endpoint.',
       content: optionsHtml,
     },
     {
@@ -2193,7 +3096,7 @@ document.getElementById('btn-chrome-shortcuts').addEventListener('click', () => 
     {
       path: 'README-INSTALASI.txt',
       language: 'text',
-      summary: 'Panduan instalasi, pembaruan ekstensi, dan debugging di Chrome/Brave.',
+      summary: 'Panduan instalasi, badge melayang lightbox, mode Crop Saja, dan debugging di Chrome/Brave.',
       content: readmeTxt,
     },
   ];

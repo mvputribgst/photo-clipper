@@ -1,0 +1,1992 @@
+{
+  "extension": "PhotoClipper",
+  "version": "1.1.1",
+  "exportedAt": "2026-12-15T18:14:07.604Z",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+  "settings": {
+    "apiBaseUrl": "https://photoclipper-739795916310.asia-south1.run.app",
+    "shortcuts": {
+      "crop_and_describe": "Alt+Shift+C",
+      "describe_only": "Alt+Shift+D",
+      "export_logs": "Alt+Shift+L",
+      "reset_crop": "Alt+Shift+R"
+    }
+  },
+  "totalEntries": 20,
+  "logs": [
+    {
+      "details": {
+        "base64Chars": 42716,
+        "mimeType": "image/jpeg",
+        "targetUrl": "https://photoclipper-739795916310.asia-south1.run.app/api/analyze-screenshot"
+      },
+      "id": "log_1797358387633_t56y5",
+      "level": "STEP",
+      "message": "Mengirim screenshot ke Gemini Vision API...",
+      "stage": "DETECT",
+      "timestamp": "2026-12-15T18:13:07.633Z"
+    },
+    {
+      "details": {
+        "analyzedPhotoSize": {
+          "h": 623,
+          "w": 280
+        },
+        "capturedSize": {
+          "h": 623,
+          "w": 280
+        },
+        "editorFrameRect": {
+          "height": 1,
+          "width": 1,
+          "x": 0,
+          "y": 0
+        },
+        "localResult": {
+          "bgRgb": [
+            5,
+            6,
+            8
+          ],
+          "borderUniformity": 0.988,
+          "bottomBarRatio": 0.2376,
+          "confidence": 0.92,
+          "cropBox": {
+            "height": 0.6003,
+            "width": 0.6,
+            "x": 0.4,
+            "y": 0.1621
+          },
+          "isSocialScreenshot": true,
+          "reasoning": "Terdeteksi bingkai UI screenshot tema gelap.",
+          "theme": "dark",
+          "topBarRatio": 0.1621
+        },
+        "mediaKind": "img",
+        "pageHint": {
+          "fileName": "Screenshot_20261207_072908_Instagram.jpg",
+          "platformHint": "instagram"
+        },
+        "pillarboxStripped": false
+      },
+      "id": "log_1797358387615_a7ksj",
+      "level": "STEP",
+      "message": "Hasil pemindaian lokal selesai (isSocial=true, tema=dark).",
+      "stage": "DETECT",
+      "timestamp": "2026-12-15T18:13:07.615Z"
+    },
+    {
+      "details": {
+        "canvases": [],
+        "cropHandleCandidates": [],
+        "images": [
+          {
+            "area": 174440,
+            "ariaLabel": "Foto - Potret - 7 Des 2026, 07.29.43",
+            "complete": true,
+            "kind": "img",
+            "naturalHeight": 623,
+            "naturalWidth": 280,
+            "rect": {
+              "h": 623,
+              "w": 280,
+              "x": 212,
+              "y": 0
+            },
+            "srcHost": "photos.fife.usercontent.google.com"
+          },
+          {
+            "area": 174440,
+            "ariaLabel": "Foto - Potret - 7 Des 2026, 07.29.08",
+            "complete": true,
+            "kind": "img",
+            "naturalHeight": 623,
+            "naturalWidth": 280,
+            "rect": {
+              "h": 623,
+              "w": 280,
+              "x": 363,
+              "y": 0
+            },
+            "srcHost": "photos.fife.usercontent.google.com"
+          },
+          {
+            "area": 174440,
+            "ariaLabel": "Foto - Potret - 7 Des 2026, 07.29.05",
+            "complete": true,
+            "kind": "img",
+            "naturalHeight": 623,
+            "naturalWidth": 280,
+            "rect": {
+              "h": 623,
+              "w": 280,
+              "x": 363,
+              "y": 0
+            },
+            "srcHost": "photos.fife.usercontent.google.com"
+          }
+        ],
+        "isInEditCanvas": false,
+        "isSinglePhotoPage": true,
+        "label": "workflow_start_describe_only",
+        "pathname": "/photo/AF1QipPbRjyIvTzh6U0jeEqHH5KNeBVweuNLIeOCsl0H",
+        "textInputs": [
+          {
+            "ariaLabel": "Telusuri foto dan album",
+            "rect": {
+              "h": 48,
+              "w": 627,
+              "x": 312,
+              "y": 8
+            },
+            "tag": "INPUT",
+            "visible": true
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 0,
+              "w": 0,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "TEXTAREA",
+            "visible": false
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 25,
+              "w": 297,
+              "x": 1030,
+              "y": 76
+            },
+            "tag": "TEXTAREA",
+            "visible": true
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 0,
+              "w": 0,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "TEXTAREA",
+            "visible": false
+          }
+        ],
+        "version": "1.1.1",
+        "viewport": {
+          "dpr": 1,
+          "h": 623,
+          "w": 1366
+        },
+        "visibleButtons": [
+          {
+            "ariaLabel": "Buat dan tambahkan foto",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1134,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Bantuan & Masukan",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1174,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Aplikasi Google",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1254,
+              "y": 12
+            },
+            "role": "button",
+            "tag": "A"
+          },
+          {
+            "ariaLabel": "Akun Google: Putri Bangsat  \n(mvputribgst@gmail.com), Langganan Google",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1302,
+              "y": 12
+            },
+            "role": "button",
+            "tag": "A"
+          },
+          {
+            "ariaLabel": "Semua foto",
+            "ariaSelected": "true",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 88
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Foto"
+          },
+          {
+            "ariaLabel": "Pembaruan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 136
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Pembaruan"
+          },
+          {
+            "ariaLabel": "Luaskan daftar album",
+            "rect": {
+              "h": 48,
+              "w": 24,
+              "x": 12,
+              "y": 248
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Album",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 248
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Album"
+          },
+          {
+            "ariaLabel": "Luaskan daftar dokumen",
+            "rect": {
+              "h": 48,
+              "w": 24,
+              "x": 12,
+              "y": 296
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Dokumen",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 296
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Dokumen"
+          },
+          {
+            "ariaLabel": "Screenshot & rekaman",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 344
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Screenshot & rekaman"
+          },
+          {
+            "ariaLabel": "Favorit",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 392
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Favorit"
+          },
+          {
+            "ariaLabel": "Orang & hewan peliharaan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 440
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Orang & hewan peliharaan"
+          },
+          {
+            "ariaLabel": "Tempat",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 488
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Tempat"
+          },
+          {
+            "ariaLabel": "Video",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 536
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Video"
+          },
+          {
+            "ariaLabel": "Baru ditambahkan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 584
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Baru ditambahkan"
+          },
+          {
+            "rect": {
+              "h": 32,
+              "w": 191,
+              "x": 16,
+              "y": 64
+            },
+            "role": "button",
+            "tag": "C-WIZ",
+            "text": "Screenshot & rekaman"
+          },
+          {
+            "ariaLabel": "Bagikan",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 714,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Edit",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 754,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Perbesar",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 794,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Buka info",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 834,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Favorit",
+            "ariaPressed": "false",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 874,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Pindahkan ke sampah",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 914,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Opsi lainnya",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 954,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Lihat foto sebelumnya",
+            "rect": {
+              "h": 56,
+              "w": 56,
+              "x": 28,
+              "y": 284
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Lihat foto berikutnya",
+            "rect": {
+              "h": 56,
+              "w": 56,
+              "x": 922,
+              "y": 284
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Tutup info",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1014,
+              "y": 8
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Edit wajah",
+            "rect": {
+              "h": 44,
+              "w": 345,
+              "x": 1006,
+              "y": 121
+            },
+            "role": "button",
+            "tag": "DIV",
+            "text": "Orang"
+          },
+          {
+            "rect": {
+              "h": 80,
+              "w": 345,
+              "x": 1006,
+              "y": 336
+            },
+            "role": "button",
+            "tag": "DIV",
+            "text": "7 DesSen, 07.29GMT+07:00"
+          }
+        ],
+        "visibleButtonsCount": 29
+      },
+      "id": "log_1797358387499_xuw68",
+      "level": "INFO",
+      "message": "Memulai alur \"describe_only\" pada /photo/AF1QipPbRjyIvTzh6U0jeEqHH5KNeBVweuNLIeOCsl0H",
+      "stage": "CAPTURE",
+      "timestamp": "2026-12-15T18:13:07.499Z"
+    },
+    {
+      "details": {
+        "bodyLength": 99,
+        "contentType": "application/json; charset=utf-8",
+        "data": {
+          "geminiConfigured": true,
+          "ok": true,
+          "service": "PhotoClipper",
+          "timestamp": "2026-12-15T18:12:41.544Z"
+        },
+        "durationMs": 177,
+        "finalUrl": "https://photoclipper-739795916310.asia-south1.run.app/api/health",
+        "httpStatus": 200,
+        "redirected": false,
+        "requestUrl": "https://photoclipper-739795916310.asia-south1.run.app/api/health",
+        "statusText": ""
+      },
+      "id": "log_1797358361736_lwvd6",
+      "level": "SUCCESS",
+      "message": "Uji koneksi API berhasil (https://photoclipper-739795916310.asia-south1.run.app/api/health).",
+      "stage": "DETECT",
+      "timestamp": "2026-12-15T18:12:41.736Z"
+    },
+    {
+      "details": {
+        "cropBox": {
+          "height": 0.6051,
+          "width": 1,
+          "x": 0,
+          "y": 0.1605
+        },
+        "description": null,
+        "dragResult": {
+          "brTrace": {
+            "from": {
+              "x": 865,
+              "y": 580
+            },
+            "targetElement": {
+              "className": "IiQozc kSyF5e pfQMMc HmCKCe qs41qe",
+              "cursor": "auto",
+              "pointerEvents": "all",
+              "rect": {
+                "h": 623,
+                "w": 1366,
+                "x": 0,
+                "y": 0
+              },
+              "tag": "DIV"
+            },
+            "to": {
+              "x": 867,
+              "y": 448
+            }
+          },
+          "tlTrace": {
+            "from": {
+              "x": 365,
+              "y": 14
+            },
+            "targetElement": {
+              "className": "IiQozc kSyF5e pfQMMc HmCKCe qs41qe",
+              "cursor": "auto",
+              "pointerEvents": "all",
+              "rect": {
+                "h": 623,
+                "w": 1366,
+                "x": 0,
+                "y": 0
+              },
+              "tag": "DIV"
+            },
+            "to": {
+              "x": 363,
+              "y": 104
+            }
+          },
+          "visualChangeRatio": 0.0002
+        },
+        "platform": "instagram"
+      },
+      "durationMs": 10345,
+      "id": "log_1797358339027_by1uy",
+      "level": "WARN",
+      "message": "Proses selesai dengan peringatan (10345ms): Deskripsi gagal dibaca (Area foto terlalu kecil (100% x 0%). Minimal 15% x 15% dari layar. (Batas foto yang terdeteksi berada di luar rentang aman untuk menggeser bingkai crop.)) · Bingkai crop belum terdeteksi bergeser di kanvas Google Photos",
+      "stage": "BADGE",
+      "timestamp": "2026-12-15T18:12:19.027Z"
+    },
+    {
+      "details": {
+        "brTrace": {
+          "from": {
+            "x": 865,
+            "y": 580
+          },
+          "targetElement": {
+            "className": "IiQozc kSyF5e pfQMMc HmCKCe qs41qe",
+            "cursor": "auto",
+            "pointerEvents": "all",
+            "rect": {
+              "h": 623,
+              "w": 1366,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "DIV"
+          },
+          "to": {
+            "x": 867,
+            "y": 448
+          }
+        },
+        "tlTrace": {
+          "from": {
+            "x": 365,
+            "y": 14
+          },
+          "targetElement": {
+            "className": "IiQozc kSyF5e pfQMMc HmCKCe qs41qe",
+            "cursor": "auto",
+            "pointerEvents": "all",
+            "rect": {
+              "h": 623,
+              "w": 1366,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "DIV"
+          },
+          "to": {
+            "x": 363,
+            "y": 104
+          }
+        },
+        "visualChangeRatio": 0.0002
+      },
+      "id": "log_1797358339013_mvzdo",
+      "level": "WARN",
+      "message": "Drag selesai dijalankan tetapi perubahan visual editor sangat kecil (0%). Ekspor log ini agar selector handle Google Photos bisa disesuaikan.",
+      "stage": "CROP_DRAG",
+      "timestamp": "2026-12-15T18:12:19.013Z"
+    },
+    {
+      "details": {
+        "cornerProbes": {
+          "bottomEdgeCenter": {
+            "className": "IiQozc kSyF5e pfQMMc HmCKCe qs41qe",
+            "cursor": "auto",
+            "pointerEvents": "all",
+            "rect": {
+              "h": 623,
+              "w": 1366,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "DIV"
+          },
+          "bottomLeft": {
+            "className": "IiQozc kSyF5e pfQMMc HmCKCe qs41qe",
+            "cursor": "auto",
+            "pointerEvents": "all",
+            "rect": {
+              "h": 623,
+              "w": 1366,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "DIV"
+          },
+          "bottomRight": {
+            "className": "IiQozc kSyF5e pfQMMc HmCKCe qs41qe",
+            "cursor": "auto",
+            "pointerEvents": "all",
+            "rect": {
+              "h": 623,
+              "w": 1366,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "DIV"
+          },
+          "topEdgeCenter": {
+            "className": "IiQozc kSyF5e pfQMMc HmCKCe qs41qe",
+            "cursor": "auto",
+            "pointerEvents": "all",
+            "rect": {
+              "h": 623,
+              "w": 1366,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "DIV"
+          },
+          "topLeft": {
+            "className": "IiQozc kSyF5e pfQMMc HmCKCe qs41qe",
+            "cursor": "auto",
+            "pointerEvents": "all",
+            "rect": {
+              "h": 623,
+              "w": 1366,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "DIV"
+          },
+          "topRight": {
+            "className": "IiQozc kSyF5e pfQMMc HmCKCe qs41qe",
+            "cursor": "auto",
+            "pointerEvents": "all",
+            "rect": {
+              "h": 623,
+              "w": 1366,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "DIV"
+          }
+        },
+        "cropBox": {
+          "height": 0.6051,
+          "width": 1,
+          "x": 0,
+          "y": 0.1605
+        },
+        "domHandlesFound": 6,
+        "domHandlesSample": [
+          {
+            "ariaLabel": "Tuas ambil kiri atas",
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "GSHKke",
+            "pointerEvents": "all",
+            "reason": "aria/role",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 0,
+              "y": 0
+            },
+            "role": "slider",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Tuas ambil kanan atas",
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "yr37Fe",
+            "pointerEvents": "all",
+            "reason": "aria/role",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 0,
+              "y": 0
+            },
+            "role": "slider",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Tuas ambil kiri bawah",
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "cYB6Fd",
+            "pointerEvents": "all",
+            "reason": "aria/role",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 0,
+              "y": 0
+            },
+            "role": "slider",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Tuas ambil kanan bawah",
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "ZESFgd",
+            "pointerEvents": "all",
+            "reason": "aria/role",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 0,
+              "y": 0
+            },
+            "role": "slider",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Sudut rotasi",
+            "className": "SyBlvb",
+            "cursor": "pointer",
+            "pointerEvents": "all",
+            "reason": "aria/role",
+            "rect": {
+              "h": 80,
+              "w": 500,
+              "x": 192,
+              "y": 522
+            },
+            "role": "slider",
+            "tag": "DIV",
+            "text": "-90°-75°-60°-45°-30°-15°0°15°30°45°60°75°90°0°"
+          },
+          {
+            "ariaLabel": "Pangkas",
+            "className": "LXTxRc-AznF2e LXTxRc-AznF2e-OWXEXe-auswjd",
+            "cursor": "pointer",
+            "id": "editor-tab-id--2",
+            "pointerEvents": "auto",
+            "reason": "aria/role",
+            "rect": {
+              "h": 47,
+              "w": 60,
+              "x": 1066,
+              "y": 0
+            },
+            "role": "tab",
+            "tag": "BUTTON"
+          }
+        ],
+        "innerFrameNormalized": {
+          "height": 0.9149,
+          "width": 0.501,
+          "x": 0.3608,
+          "y": 0.0193
+        },
+        "photoScreenRect": {
+          "height": 570,
+          "left": 363,
+          "top": 12,
+          "width": 504
+        },
+        "rectMethod": "pixel_pillarbox_scan",
+        "stageRect": {
+          "h": 623,
+          "w": 1006,
+          "x": 0,
+          "y": 0
+        }
+      },
+      "id": "log_1797358337599_9xzfo",
+      "level": "STEP",
+      "message": "Koordinat bingkai foto dalam editor terdeteksi (pixel_pillarbox_scan). Menggeser handle crop...",
+      "stage": "CROP_DRAG",
+      "timestamp": "2026-12-15T18:12:17.599Z"
+    },
+    {
+      "details": {
+        "cropTabBtn": {
+          "ariaLabel": "Pangkas",
+          "className": "LXTxRc-AznF2e",
+          "cursor": "pointer",
+          "id": "editor-tab-id--2",
+          "pointerEvents": "auto",
+          "rect": {
+            "h": 47,
+            "w": 60,
+            "x": 1066,
+            "y": 0
+          },
+          "role": "tab",
+          "tag": "BUTTON"
+        }
+      },
+      "id": "log_1797358336740_zi2wh",
+      "level": "STEP",
+      "message": "Mengklik tab Pangkas / Crop...",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-15T18:12:16.740Z"
+    },
+    {
+      "details": {
+        "editBtn": {
+          "ariaLabel": "Edit",
+          "className": "pYTkkf-Bz112c-LgbsSe pYTkkf-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc O8EXO  cx6Jyd",
+          "cursor": "pointer",
+          "jsname": "LgbsSe",
+          "pointerEvents": "auto",
+          "rect": {
+            "h": 40,
+            "w": 40,
+            "x": 754,
+            "y": 12
+          },
+          "tag": "BUTTON"
+        }
+      },
+      "id": "log_1797358336282_ddzne",
+      "level": "STEP",
+      "message": "Mengklik tombol Edit Google Photos...",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-15T18:12:16.282Z"
+    },
+    {
+      "errorCode": "ERR_USERNAME_NOT_FOUND",
+      "id": "log_1797358336276_v3f7e",
+      "level": "WARN",
+      "message": "Deskripsi dilewati karena Vision API gagal membaca nama akun: Area foto terlalu kecil (100% x 0%). Minimal 15% x 15% dari layar. (Batas foto yang terdeteksi berada di luar rentang aman untuk menggeser bingkai crop.)",
+      "stage": "DESCRIPTION",
+      "timestamp": "2026-12-15T18:12:16.276Z"
+    },
+    {
+      "details": {
+        "bodyLength": 198,
+        "bodySnippet": "{\"code\":\"ERR_CROP_BOUNDS_INVALID\",\"error\":\"Area foto terlalu kecil (100% x 0%). Minimal 15% x 15% dari layar. (Batas foto yang terdeteksi berada di luar rentang aman untuk menggeser bingkai crop.)\"}",
+        "contentType": "application/json; charset=utf-8",
+        "durationMs": 7372,
+        "finalUrl": "https://photoclipper-739795916310.asia-south1.run.app/api/analyze-screenshot",
+        "httpStatus": 422,
+        "redirected": false,
+        "requestUrl": "https://photoclipper-739795916310.asia-south1.run.app/api/analyze-screenshot",
+        "statusText": ""
+      },
+      "durationMs": 7372,
+      "errorCode": "ERR_CROP_BOUNDS_INVALID",
+      "id": "log_1797358336270_fzbxm",
+      "level": "ERROR",
+      "message": "Gemini Vision API gagal: Area foto terlalu kecil (100% x 0%). Minimal 15% x 15% dari layar. (Batas foto yang terdeteksi berada di luar rentang aman untuk menggeser bingkai crop.)",
+      "stage": "DETECT",
+      "timestamp": "2026-12-15T18:12:16.270Z"
+    },
+    {
+      "details": {
+        "base64Chars": 55592,
+        "mimeType": "image/jpeg",
+        "targetUrl": "https://photoclipper-739795916310.asia-south1.run.app/api/analyze-screenshot"
+      },
+      "id": "log_1797358328894_rexbn",
+      "level": "STEP",
+      "message": "Mengirim screenshot ke Gemini Vision API...",
+      "stage": "DETECT",
+      "timestamp": "2026-12-15T18:12:08.894Z"
+    },
+    {
+      "details": {
+        "analyzedPhotoSize": {
+          "h": 623,
+          "w": 280
+        },
+        "capturedSize": {
+          "h": 623,
+          "w": 353
+        },
+        "editorFrameRect": {
+          "height": 1,
+          "width": 0.7932,
+          "x": 0.102,
+          "y": 0
+        },
+        "localResult": {
+          "bgRgb": [
+            17,
+            20,
+            25
+          ],
+          "borderUniformity": 0.96,
+          "bottomBarRatio": 0.2343,
+          "confidence": 0.91,
+          "cropBox": {
+            "height": 0.6051,
+            "width": 1,
+            "x": 0,
+            "y": 0.1605
+          },
+          "isSocialScreenshot": true,
+          "reasoning": "Terdeteksi bingkai UI screenshot tema gelap.",
+          "theme": "dark",
+          "topBarRatio": 0.1605
+        },
+        "mediaKind": "img",
+        "pageHint": {
+          "fileName": "Screenshot_20261207_072943_Instagram.jpg",
+          "platformHint": "instagram"
+        },
+        "pillarboxStripped": true
+      },
+      "id": "log_1797358328881_pen6v",
+      "level": "STEP",
+      "message": "Hasil pemindaian lokal selesai (isSocial=true, tema=dark).",
+      "stage": "DETECT",
+      "timestamp": "2026-12-15T18:12:08.881Z"
+    },
+    {
+      "details": {
+        "canvases": [],
+        "cropHandleCandidates": [],
+        "images": [
+          {
+            "area": 219919,
+            "ariaLabel": "Foto - Potret - 7 Des 2026, 09.45.18",
+            "complete": true,
+            "kind": "img",
+            "naturalHeight": 623,
+            "naturalWidth": 353,
+            "rect": {
+              "h": 623,
+              "w": 353,
+              "x": 327,
+              "y": 0
+            },
+            "srcHost": "photos.fife.usercontent.google.com"
+          },
+          {
+            "area": 174440,
+            "ariaLabel": "Foto - Potret - 7 Des 2026, 07.29.43",
+            "complete": true,
+            "kind": "img",
+            "naturalHeight": 623,
+            "naturalWidth": 280,
+            "rect": {
+              "h": 623,
+              "w": 280,
+              "x": 363,
+              "y": 0
+            },
+            "srcHost": "photos.fife.usercontent.google.com"
+          },
+          {
+            "area": 174440,
+            "ariaLabel": "Foto - Potret - 7 Des 2026, 07.29.08",
+            "complete": true,
+            "kind": "img",
+            "naturalHeight": 623,
+            "naturalWidth": 280,
+            "rect": {
+              "h": 623,
+              "w": 280,
+              "x": 363,
+              "y": 0
+            },
+            "srcHost": "photos.fife.usercontent.google.com"
+          }
+        ],
+        "isInEditCanvas": false,
+        "isSinglePhotoPage": true,
+        "label": "workflow_start_crop_and_describe",
+        "pathname": "/photo/AF1QipNZBMQ_MCRlelr50M9s1iaHykO_ZQ3KuIUh_0Ve",
+        "textInputs": [
+          {
+            "ariaLabel": "Telusuri foto dan album",
+            "rect": {
+              "h": 48,
+              "w": 627,
+              "x": 312,
+              "y": 8
+            },
+            "tag": "INPUT",
+            "visible": true
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 25,
+              "w": 297,
+              "x": 1030,
+              "y": 76
+            },
+            "tag": "TEXTAREA",
+            "visible": true
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 0,
+              "w": 0,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "TEXTAREA",
+            "visible": false
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 0,
+              "w": 0,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "TEXTAREA",
+            "visible": false
+          }
+        ],
+        "version": "1.1.1",
+        "viewport": {
+          "dpr": 1,
+          "h": 623,
+          "w": 1366
+        },
+        "visibleButtons": [
+          {
+            "ariaLabel": "Buat dan tambahkan foto",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1134,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Bantuan & Masukan",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1174,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Aplikasi Google",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1254,
+              "y": 12
+            },
+            "role": "button",
+            "tag": "A"
+          },
+          {
+            "ariaLabel": "Akun Google: Putri Bangsat  \n(mvputribgst@gmail.com), Langganan Google",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1302,
+              "y": 12
+            },
+            "role": "button",
+            "tag": "A"
+          },
+          {
+            "ariaLabel": "Semua foto",
+            "ariaSelected": "true",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 88
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Foto"
+          },
+          {
+            "ariaLabel": "Pembaruan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 136
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Pembaruan"
+          },
+          {
+            "ariaLabel": "Luaskan daftar album",
+            "rect": {
+              "h": 48,
+              "w": 24,
+              "x": 12,
+              "y": 248
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Album",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 248
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Album"
+          },
+          {
+            "ariaLabel": "Luaskan daftar dokumen",
+            "rect": {
+              "h": 48,
+              "w": 24,
+              "x": 12,
+              "y": 296
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Dokumen",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 296
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Dokumen"
+          },
+          {
+            "ariaLabel": "Screenshot & rekaman",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 344
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Screenshot & rekaman"
+          },
+          {
+            "ariaLabel": "Favorit",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 392
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Favorit"
+          },
+          {
+            "ariaLabel": "Orang & hewan peliharaan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 440
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Orang & hewan peliharaan"
+          },
+          {
+            "ariaLabel": "Tempat",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 488
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Tempat"
+          },
+          {
+            "ariaLabel": "Video",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 536
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Video"
+          },
+          {
+            "ariaLabel": "Baru ditambahkan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 584
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Baru ditambahkan"
+          },
+          {
+            "rect": {
+              "h": 32,
+              "w": 191,
+              "x": 16,
+              "y": 64
+            },
+            "role": "button",
+            "tag": "C-WIZ",
+            "text": "Screenshot & rekaman"
+          },
+          {
+            "ariaLabel": "Bagikan",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 714,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Edit",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 754,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Perbesar",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 794,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Buka info",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 834,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Favorit",
+            "ariaPressed": "false",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 874,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Pindahkan ke sampah",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 914,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Opsi lainnya",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 954,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Lihat foto sebelumnya",
+            "rect": {
+              "h": 56,
+              "w": 56,
+              "x": 28,
+              "y": 284
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Lihat foto berikutnya",
+            "rect": {
+              "h": 56,
+              "w": 56,
+              "x": 922,
+              "y": 284
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Tutup info",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1014,
+              "y": 8
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Edit wajah",
+            "rect": {
+              "h": 44,
+              "w": 345,
+              "x": 1006,
+              "y": 121
+            },
+            "role": "button",
+            "tag": "DIV",
+            "text": "Orang"
+          },
+          {
+            "rect": {
+              "h": 80,
+              "w": 345,
+              "x": 1006,
+              "y": 336
+            },
+            "role": "button",
+            "tag": "DIV",
+            "text": "7 DesSen, 07.29GMT+07:00"
+          }
+        ],
+        "visibleButtonsCount": 29
+      },
+      "id": "log_1797358328682_dusv0",
+      "level": "INFO",
+      "message": "Memulai alur \"crop_and_describe\" pada /photo/AF1QipNZBMQ_MCRlelr50M9s1iaHykO_ZQ3KuIUh_0Ve",
+      "stage": "CAPTURE",
+      "timestamp": "2026-12-15T18:12:08.682Z"
+    },
+    {
+      "details": {
+        "canvases": [],
+        "cropHandleCandidates": [],
+        "images": [
+          {
+            "area": 219919,
+            "ariaLabel": "Foto - Potret - 7 Des 2026, 09.45.18",
+            "complete": true,
+            "kind": "img",
+            "naturalHeight": 623,
+            "naturalWidth": 353,
+            "rect": {
+              "h": 623,
+              "w": 353,
+              "x": 327,
+              "y": 0
+            },
+            "srcHost": "photos.fife.usercontent.google.com"
+          },
+          {
+            "area": 174440,
+            "ariaLabel": "Foto - Potret - 7 Des 2026, 07.29.43",
+            "complete": true,
+            "kind": "img",
+            "naturalHeight": 623,
+            "naturalWidth": 280,
+            "rect": {
+              "h": 623,
+              "w": 280,
+              "x": 363,
+              "y": 0
+            },
+            "srcHost": "photos.fife.usercontent.google.com"
+          },
+          {
+            "area": 174440,
+            "ariaLabel": "Foto - Potret - 7 Des 2026, 07.29.08",
+            "complete": true,
+            "kind": "img",
+            "naturalHeight": 623,
+            "naturalWidth": 280,
+            "rect": {
+              "h": 623,
+              "w": 280,
+              "x": 363,
+              "y": 0
+            },
+            "srcHost": "photos.fife.usercontent.google.com"
+          }
+        ],
+        "isInEditCanvas": false,
+        "isSinglePhotoPage": true,
+        "label": "manual_diagnostic_dump",
+        "pathname": "/photo/AF1QipNZBMQ_MCRlelr50M9s1iaHykO_ZQ3KuIUh_0Ve",
+        "textInputs": [
+          {
+            "ariaLabel": "Telusuri foto dan album",
+            "rect": {
+              "h": 48,
+              "w": 627,
+              "x": 312,
+              "y": 8
+            },
+            "tag": "INPUT",
+            "visible": true
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 25,
+              "w": 297,
+              "x": 1030,
+              "y": 76
+            },
+            "tag": "TEXTAREA",
+            "visible": true
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 0,
+              "w": 0,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "TEXTAREA",
+            "visible": false
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 0,
+              "w": 0,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "TEXTAREA",
+            "visible": false
+          }
+        ],
+        "version": "1.1.1",
+        "viewport": {
+          "dpr": 1,
+          "h": 623,
+          "w": 1366
+        },
+        "visibleButtons": [
+          {
+            "ariaLabel": "Buat dan tambahkan foto",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1134,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Bantuan & Masukan",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1174,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Aplikasi Google",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1254,
+              "y": 12
+            },
+            "role": "button",
+            "tag": "A"
+          },
+          {
+            "ariaLabel": "Akun Google: Putri Bangsat  \n(mvputribgst@gmail.com), Langganan Google",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1302,
+              "y": 12
+            },
+            "role": "button",
+            "tag": "A"
+          },
+          {
+            "ariaLabel": "Semua foto",
+            "ariaSelected": "true",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 88
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Foto"
+          },
+          {
+            "ariaLabel": "Pembaruan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 136
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Pembaruan"
+          },
+          {
+            "ariaLabel": "Luaskan daftar album",
+            "rect": {
+              "h": 48,
+              "w": 24,
+              "x": 12,
+              "y": 248
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Album",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 248
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Album"
+          },
+          {
+            "ariaLabel": "Luaskan daftar dokumen",
+            "rect": {
+              "h": 48,
+              "w": 24,
+              "x": 12,
+              "y": 296
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Dokumen",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 296
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Dokumen"
+          },
+          {
+            "ariaLabel": "Screenshot & rekaman",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 344
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Screenshot & rekaman"
+          },
+          {
+            "ariaLabel": "Favorit",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 392
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Favorit"
+          },
+          {
+            "ariaLabel": "Orang & hewan peliharaan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 440
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Orang & hewan peliharaan"
+          },
+          {
+            "ariaLabel": "Tempat",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 488
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Tempat"
+          },
+          {
+            "ariaLabel": "Video",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 536
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Video"
+          },
+          {
+            "ariaLabel": "Baru ditambahkan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 584
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Baru ditambahkan"
+          },
+          {
+            "rect": {
+              "h": 32,
+              "w": 191,
+              "x": 16,
+              "y": 64
+            },
+            "role": "button",
+            "tag": "C-WIZ",
+            "text": "Screenshot & rekaman"
+          },
+          {
+            "ariaLabel": "Bagikan",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 714,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Edit",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 754,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Perbesar",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 794,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Buka info",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 834,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Favorit",
+            "ariaPressed": "false",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 874,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Pindahkan ke sampah",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 914,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Opsi lainnya",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 954,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Lihat foto sebelumnya",
+            "rect": {
+              "h": 56,
+              "w": 56,
+              "x": 28,
+              "y": 284
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Lihat foto berikutnya",
+            "rect": {
+              "h": 56,
+              "w": 56,
+              "x": 922,
+              "y": 284
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Tutup info",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1014,
+              "y": 8
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Edit wajah",
+            "rect": {
+              "h": 44,
+              "w": 345,
+              "x": 1006,
+              "y": 121
+            },
+            "role": "button",
+            "tag": "DIV",
+            "text": "Orang"
+          },
+          {
+            "rect": {
+              "h": 80,
+              "w": 345,
+              "x": 1006,
+              "y": 336
+            },
+            "role": "button",
+            "tag": "DIV",
+            "text": "7 DesSen, 07.29GMT+07:00"
+          }
+        ],
+        "visibleButtonsCount": 29
+      },
+      "id": "log_1797358319995_kusyn",
+      "level": "INFO",
+      "message": "Diagnosa DOM Google Photos berhasil direkam (29 tombol, 0 kandidat handle crop).",
+      "stage": "INIT",
+      "timestamp": "2026-12-15T18:11:59.995Z"
+    },
+    {
+      "details": {
+        "bodyLength": 99,
+        "contentType": "application/json; charset=utf-8",
+        "data": {
+          "geminiConfigured": true,
+          "ok": true,
+          "service": "PhotoClipper",
+          "timestamp": "2026-12-15T18:11:59.813Z"
+        },
+        "durationMs": 323,
+        "finalUrl": "https://photoclipper-739795916310.asia-south1.run.app/api/health",
+        "httpStatus": 200,
+        "redirected": false,
+        "requestUrl": "https://photoclipper-739795916310.asia-south1.run.app/api/health",
+        "statusText": ""
+      },
+      "id": "log_1797358319987_8w4oc",
+      "level": "SUCCESS",
+      "message": "Uji koneksi API berhasil (https://photoclipper-739795916310.asia-south1.run.app/api/health).",
+      "stage": "DETECT",
+      "timestamp": "2026-12-15T18:11:59.987Z"
+    },
+    {
+      "details": {
+        "apiBaseUrl": "https://photoclipper-739795916310.asia-south1.run.app",
+        "shortcuts": {
+          "crop_and_describe": "Alt+Shift+C",
+          "describe_only": "Alt+Shift+D",
+          "export_logs": "Alt+Shift+L",
+          "reset_crop": "Alt+Shift+R"
+        }
+      },
+      "id": "log_1797358276430_z3btj",
+      "level": "INFO",
+      "message": "Ekstensi PhotoClipper v1.1.1 terpasang (update).",
+      "stage": "INIT",
+      "timestamp": "2026-12-15T18:11:16.430Z"
+    },
+    {
+      "details": {
+        "apiBaseUrl": "(kosong)"
+      },
+      "id": "log_1797357083612_isifv",
+      "level": "WARN",
+      "message": "Uji koneksi API dilewati: URL endpoint layanan analisis Vision kosong di pengaturan ekstensi.",
+      "stage": "DETECT",
+      "timestamp": "2026-12-15T17:51:23.612Z"
+    },
+    {
+      "details": {
+        "apiBaseUrl": "(kosong)"
+      },
+      "id": "log_1797357037558_hzius",
+      "level": "WARN",
+      "message": "Uji koneksi API dilewati: URL endpoint layanan analisis Vision kosong di pengaturan ekstensi.",
+      "stage": "DETECT",
+      "timestamp": "2026-12-15T17:50:37.558Z"
+    },
+    {
+      "details": {
+        "apiBaseUrl": "(kosong)",
+        "shortcuts": {
+          "crop_and_describe": "Alt+Shift+C",
+          "describe_only": "Alt+Shift+D",
+          "export_logs": "Alt+Shift+L",
+          "reset_crop": "Alt+Shift+R"
+        }
+      },
+      "id": "log_1797357015345_wqtow",
+      "level": "INFO",
+      "message": "Ekstensi PhotoClipper v1.1.0 terpasang (install).",
+      "stage": "INIT",
+      "timestamp": "2026-12-15T17:50:15.345Z"
+    }
+  ]
+}

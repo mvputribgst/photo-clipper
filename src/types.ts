@@ -77,8 +77,11 @@ export interface ActivityLogEntry {
   details?: Record<string, unknown>;
 }
 
+export type WorkflowMode = 'crop_and_describe' | 'crop_only' | 'describe_only';
+
 export type ShortcutActionId =
   | 'crop_and_describe'
+  | 'crop_only'
   | 'describe_only'
   | 'reset_crop'
   | 'export_logs';

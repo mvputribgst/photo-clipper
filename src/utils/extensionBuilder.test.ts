@@ -13,7 +13,7 @@ import { generateExtensionIconPng } from './pngIcon';
 import { DEFAULT_SHORTCUTS } from './shortcuts';
 import { parseImportedLogsJson } from './logger';
 
-test('generateExtensionFiles outputs valid MV3 v1.1.0 manifest with scripting permission and custom shortcuts', () => {
+test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting permission, crop_only, and custom shortcuts', () => {
   const customShortcuts = DEFAULT_SHORTCUTS.map((s) =>
     s.id === 'crop_and_describe' ? { ...s, combo: 'Alt+Shift+X' } : s,
   );
@@ -28,10 +28,23 @@ test('generateExtensionFiles outputs valid MV3 v1.1.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
+  assert.equal(EXTENSION_VERSION, '1.2.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.equal(manifest.commands.crop_and_describe.suggested_key.default, 'Alt+Shift+X');
+  assert.equal(manifest.commands.crop_only.suggested_key.default, 'Alt+Shift+P');
   assert.ok(manifest.host_permissions.includes('https://photos.google.com/*'));
   assert.ok(manifest.host_permissions.includes('https://example.run.app/*'));
+
+  const contentJs = files.find((f) => f.path === 'content.js')?.content ?? '';
+  assert.ok(contentJs.includes('initFloatingLightboxBadge'), 'content.js must include floating lightbox badge');
+  assert.ok(contentJs.includes('inspectGrabHandles'), 'content.js must inspect Google Photos grab handles');
+  assert.ok(contentJs.includes('crop_only'), 'content.js must support crop_only mode');
+
+  const popupHtml = files.find((f) => f.path === 'popup.html')?.content ?? '';
+  assert.ok(popupHtml.includes('btn-run-crop-only'), 'popup.html must include Crop Saja button');
+
+  const optionsHtml = files.find((f) => f.path === 'options.html')?.content ?? '';
+  assert.ok(optionsHtml.includes('sc-crop-only'), 'options.html must include Crop Saja shortcut input');
 
   const requiredPaths = [
     'background.js',

@@ -7,6 +7,7 @@ interface ExtensionIconBadgeProps {
   isPopupOpen: boolean;
   onTogglePopup: () => void;
   onRunFull: () => void;
+  onRunCropOnly: () => void;
   onRunDescribeOnly: () => void;
   onExportLogs: () => void;
   onOpenShortcuts: () => void;
@@ -14,6 +15,7 @@ interface ExtensionIconBadgeProps {
   lastDescription: string;
   lastError: StructuredError | null;
   cropShortcut: string;
+  cropOnlyShortcut: string;
 }
 
 export function ExtensionIconBadge({
@@ -21,6 +23,7 @@ export function ExtensionIconBadge({
   isPopupOpen,
   onTogglePopup,
   onRunFull,
+  onRunCropOnly,
   onRunDescribeOnly,
   onExportLogs,
   onOpenShortcuts,
@@ -28,6 +31,7 @@ export function ExtensionIconBadge({
   lastDescription,
   lastError,
   cropShortcut,
+  cropOnlyShortcut,
 }: ExtensionIconBadgeProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -128,6 +132,19 @@ export function ExtensionIconBadge({
               >
                 <span>Crop &amp; Isi Deskripsi</span>
                 <kbd className="font-mono text-[11px] opacity-90">{cropShortcut}</kbd>
+              </button>
+
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  onTogglePopup();
+                  onRunCropOnly();
+                }}
+                className="w-full flex items-center justify-between px-3.5 py-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-xs font-medium transition-colors text-left whitespace-nowrap"
+              >
+                <span>Crop Saja (Semua Aplikasi)</span>
+                <kbd className="font-mono text-[11px] text-slate-500">{cropOnlyShortcut}</kbd>
               </button>
 
               <button

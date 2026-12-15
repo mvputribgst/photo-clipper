@@ -77,7 +77,10 @@ async function startServer() {
    */
   app.post('/api/analyze-screenshot', async (req, res) => {
     try {
-      const { imageBase64, mimeType } = req.body ?? {};
+      const { imageBase64, mimeType, mode } = req.body ?? {};
+      const safeMode: 'crop_and_describe' | 'crop_only' | 'describe_only' =
+        mode === 'crop_only' || mode === 'describe_only' ? mode : 'crop_and_describe';
+
       if (typeof imageBase64 !== 'string' || imageBase64.length < 64) {
         res.status(400).json({
           code: 'ERR_NO_PHOTO_ELEMENT',
@@ -126,33 +129,51 @@ async function startServer() {
       };
 
       const promptText =
-        'Analisis gambar ini. Tentukan apakah ini screenshot postingan Instagram atau Facebook (atau bukan keduanya). ' +
-        'Jika ini screenshot postingan Instagram atau Facebook:\n' +
-        '1. Identifikasi platform ("instagram" atau "facebook"). Jika bukan screenshot sosmed (misalnya foto kamera biasa tanpa UI aplikasi), isi "unknown".\n' +
-        '2. Baca persis username (untuk Instagram, tanpa @) atau nama akun/halaman (untuk Facebook) dari header postingan.\n' +
-        '3. Deteksi kotak batas (bounding box) tepat di sekeliling area FOTO utama saja (buang status bar, header akun, tombol like/komentar, caption, dan bilah navigasi bawah). ' +
-        'Berikan koordinat ternormalisasi 0.0 sampai 1.0: x (tepi kiri), y (tepi atas), width (lebar), height (tinggi).\n' +
-        'Berikan alasan singkat dalam Bahasa Indonesia.';
+        safeMode === 'crop_only'
+          ? 'Analisis screenshot ini (bisa dari aplikasi apa saja: Instagram, Facebook, TikTok, Story, Reels, X/Twitter, Threads, WhatsApp, Pinterest, galeri, atau web). ' +
+            'Tugas utama Anda: deteksi kotak batas (bounding box) tepat di sekeliling area FOTO/GAMBAR utama saja — buang status bar HP, header aplikasi, tombol reaksi/like/komentar, teks caption, dan bilah navigasi bawah.\n' +
+            'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
+            '- ymin (tepi atas foto, 0..1000)\n' +
+            '- xmin (tepi kiri foto, 0..1000)\n' +
+            '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
+            '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
+            'Contoh: jika foto berada di tengah layar dengan header atas 16% dan footer bawah 24%, maka ymin=160, xmin=0, ymax=760, xmax=1000.\n' +
+            'Isi juga platform ("instagram", "facebook", atau "other"), sourceApp (nama aplikasi seperti "tiktok", "instagram_story", "x", "whatsapp", dll), accountName jika terlihat (boleh kosong), dan alasan singkat dalam Bahasa Indonesia.'
+          : 'Analisis gambar ini. Tentukan apakah ini screenshot postingan Instagram atau Facebook (atau aplikasi lain / bukan screenshot).\n' +
+            '1. Identifikasi platform ("instagram", "facebook", atau "unknown"). Jika bukan screenshot sosmed IG/FB, isi "unknown".\n' +
+            '2. Baca persis username (untuk Instagram, tanpa @) atau nama akun/halaman (untuk Facebook) dari header postingan.\n' +
+            '3. Deteksi kotak batas (bounding box) tepat di sekeliling area FOTO utama saja (buang status bar, header akun, tombol like/komentar, caption, dan bilah navigasi bawah).\n' +
+            'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
+            '- ymin (tepi atas foto, 0..1000)\n' +
+            '- xmin (tepi kiri foto, 0..1000)\n' +
+            '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
+            '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
+            'Contoh: jika foto berada di tengah layar dengan header atas 16% dan footer bawah 24%, maka ymin=160, xmin=0, ymax=760, xmax=1000.\n' +
+            'Berikan alasan singkat dalam Bahasa Indonesia.';
 
       const responseSchema = {
         type: Type.OBJECT,
         properties: {
           platform: {
             type: Type.STRING,
-            description: 'instagram, facebook, or unknown',
+            description: 'instagram, facebook, other, or unknown',
+          },
+          sourceApp: {
+            type: Type.STRING,
+            description: 'Detected app name e.g. instagram, facebook, tiktok, instagram_story, x, whatsapp, gallery',
           },
           accountName: {
             type: Type.STRING,
-            description: 'Instagram username (without @) or Facebook account/page name, empty string if unknown',
+            description: 'Instagram username (without @) or Facebook account/page name, empty string if none',
           },
-          x: { type: Type.NUMBER, description: 'Normalized left coordinate 0..1' },
-          y: { type: Type.NUMBER, description: 'Normalized top coordinate 0..1' },
-          width: { type: Type.NUMBER, description: 'Normalized width 0..1' },
-          height: { type: Type.NUMBER, description: 'Normalized height 0..1' },
+          ymin: { type: Type.NUMBER, description: 'Top edge of photo in 0..1000 scale' },
+          xmin: { type: Type.NUMBER, description: 'Left edge of photo in 0..1000 scale' },
+          ymax: { type: Type.NUMBER, description: 'Bottom edge of photo in 0..1000 scale (must be > ymin)' },
+          xmax: { type: Type.NUMBER, description: 'Right edge of photo in 0..1000 scale (must be > xmin)' },
           confidence: { type: Type.NUMBER, description: 'Confidence 0..1' },
           reasoning: { type: Type.STRING, description: 'Short explanation in Bahasa Indonesia' },
         },
-        required: ['platform', 'accountName', 'x', 'y', 'width', 'height', 'confidence', 'reasoning'],
+        required: ['platform', 'accountName', 'ymin', 'xmin', 'ymax', 'xmax', 'confidence', 'reasoning'],
       };
 
       let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
@@ -211,33 +232,89 @@ async function startServer() {
 
       const parsed = JSON.parse(rawText) as {
         platform?: string;
+        sourceApp?: string;
         accountName?: string;
-        x?: number;
-        y?: number;
-        width?: number;
-        height?: number;
+        ymin?: number;
+        xmin?: number;
+        ymax?: number;
+        xmax?: number;
         confidence?: number;
         reasoning?: string;
       };
+
+      // Convert Gemini 0..1000 (or accidental 0..1) [ymin, xmin, ymax, xmax] cleanly into normalized 0..1 CropBox
+      const rawYmin = Number(parsed.ymin ?? 0);
+      const rawXmin = Number(parsed.xmin ?? 0);
+      const rawYmax = Number(parsed.ymax ?? 1000);
+      const rawXmax = Number(parsed.xmax ?? 1000);
+      const isUnitScale = Math.max(rawYmin, rawXmin, rawYmax, rawXmax) <= 1.05;
+      const scale = isUnitScale ? 1 : 1000;
+
+      const y1 = Math.max(0, Math.min(1, rawYmin / scale));
+      const x1 = Math.max(0, Math.min(1, rawXmin / scale));
+      const y2 = Math.max(0, Math.min(1, rawYmax / scale));
+      const x2 = Math.max(0, Math.min(1, rawXmax / scale));
+
+      const cropBox: CropBox = {
+        x: Number(Math.min(x1, x2).toFixed(4)),
+        y: Number(Math.min(y1, y2).toFixed(4)),
+        width: Number(Math.abs(x2 - x1).toFixed(4)),
+        height: Number(Math.abs(y2 - y1).toFixed(4)),
+      };
+      const rawVisionBox = { ymin: rawYmin, xmin: rawXmin, ymax: rawYmax, xmax: rawXmax, scale };
 
       const platform: Platform =
         parsed.platform === 'instagram' || parsed.platform === 'facebook'
           ? parsed.platform
           : 'unknown';
 
-      const cropBox: CropBox = {
-        x: Number(parsed.x ?? 0),
-        y: Number(parsed.y ?? 0),
-        width: Number(parsed.width ?? 1),
-        height: Number(parsed.height ?? 1),
-      };
+      const boxCheck = validateCropBox(cropBox);
+
+      // In crop_only mode, ANY app screenshot is accepted as long as we have a valid photo cropBox
+      if (safeMode === 'crop_only') {
+        if (!boxCheck.valid) {
+          res.status(200).json({
+            platform,
+            sourceApp: parsed.sourceApp || parsed.platform || 'other',
+            accountName: '',
+            formattedDescription: '',
+            cropBox: null,
+            cropBoxValid: false,
+            cropBoxError: boxCheck.error.detail,
+            rawVisionBox,
+            confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.5))),
+            engineUsed: 'gemini',
+            modelUsed,
+            reasoning: parsed.reasoning || 'Batas foto tidak valid dari Vision; akan memakai deteksi lokal.',
+          });
+          return;
+        }
+
+        res.status(200).json({
+          platform,
+          sourceApp: parsed.sourceApp || parsed.platform || 'other',
+          accountName: '',
+          formattedDescription: '',
+          cropBox: boxCheck.clamped,
+          cropBoxValid: true,
+          rawVisionBox,
+          confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.9))),
+          engineUsed: 'gemini',
+          modelUsed,
+          reasoning: parsed.reasoning || 'Area foto berhasil dideteksi untuk mode Crop Saja.',
+        });
+        return;
+      }
 
       if (platform === 'unknown') {
         res.status(200).json({
           platform: 'unknown',
+          sourceApp: parsed.sourceApp || 'unknown',
           accountName: '',
           formattedDescription: '',
-          cropBox,
+          cropBox: boxCheck.valid ? boxCheck.clamped : null,
+          cropBoxValid: boxCheck.valid,
+          rawVisionBox,
           confidence: Number(parsed.confidence ?? 0.1),
           engineUsed: 'gemini',
           modelUsed,
@@ -247,21 +324,18 @@ async function startServer() {
       }
 
       const descCheck = formatPhotoDescription(platform, parsed.accountName ?? '');
-      const boxCheck = validateCropBox(cropBox);
 
-      if (!boxCheck.valid) {
-        res.status(422).json({
-          code: boxCheck.error.code,
-          error: boxCheck.error.detail,
-        });
-        return;
-      }
-
+      // Never discard a valid username/description just because the Vision cropBox was out of bounds!
+      // The client will write the description AND fall back to the local pixel-border cropBox.
       res.status(200).json({
         platform,
+        sourceApp: parsed.sourceApp || platform,
         accountName: descCheck.ok ? descCheck.cleanAccount : (parsed.accountName ?? ''),
         formattedDescription: descCheck.ok ? descCheck.text : '',
-        cropBox: boxCheck.clamped,
+        cropBox: boxCheck.valid ? boxCheck.clamped : null,
+        cropBoxValid: boxCheck.valid,
+        cropBoxError: boxCheck.valid ? undefined : boxCheck.error.detail,
+        rawVisionBox,
         confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.9))),
         engineUsed: 'gemini',
         modelUsed,

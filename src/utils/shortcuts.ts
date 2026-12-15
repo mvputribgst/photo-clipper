@@ -10,6 +10,12 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
     combo: 'Alt+Shift+C',
   },
   {
+    id: 'crop_only',
+    label: 'Crop Saja (Semua Aplikasi)',
+    description: 'Potong area foto dari screenshot aplikasi apa saja (TikTok, Story, IG, FB, X, dll) tanpa mengisi deskripsi.',
+    combo: 'Alt+Shift+P',
+  },
+  {
     id: 'describe_only',
     label: 'Isi Deskripsi Akun Saja',
     description: 'Buka panel Info dan ketikkan Instagram @username atau Facebook: Nama Akun tanpa crop.',
