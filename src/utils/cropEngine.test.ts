@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectPhotoBoundsFromRGBA } from './cropEngine';
+import {
+  STANDARD_ASPECT_RATIOS,
+  detectPhotoBoundsFromRGBA,
+  inspectCroppedFrameEdgesRGBA,
+  snapCropBoxToStandardAspectRatio,
+} from './cropEngine';
 
 /**
  * Helper to synthesize a realistic screenshot RGBA buffer with uniform top/bottom UI chrome
@@ -59,6 +64,7 @@ test('detects photo bounds accurately on Instagram Dark Mode screenshot', () => 
   assert.ok(Math.abs(res.cropBox.y - 0.15) < 0.02, `expected y ~0.15, got ${res.cropBox.y}`);
   assert.ok(Math.abs(res.cropBox.height - 0.6) < 0.02, `expected h ~0.60, got ${res.cropBox.height}`);
   assert.ok(res.cropBox.width > 0.95);
+  assert.equal(res.bgRgb.length, 3);
 });
 
 test('detects photo bounds accurately on Facebook Light Mode screenshot', () => {
@@ -88,3 +94,83 @@ test('rejects full-bleed non-screenshot camera photograph', () => {
   const res = detectPhotoBoundsFromRGBA(buf, width, height);
   assert.equal(res.isSocialScreenshot, false);
 });
+
+test('STANDARD_ASPECT_RATIOS includes all 9 Google Photos standard ratios', () => {
+  const ids = STANDARD_ASPECT_RATIOS.map((r) => r.id);
+  for (const expected of ['16:9', '9:16', '5:4', '4:5', '4:3', '3:4', '3:2', '2:3', '1:1']) {
+    assert.ok(ids.includes(expected), `missing standard ratio ${expected}`);
+  }
+});
+
+test('snapCropBoxToStandardAspectRatio snaps real log case (0.7331 -> 3:4) biased toward bottom overhang', () => {
+  // Real log run_mxq7s44u_l5c: Vision over-included ~1.4% dark bottom bar (y=0.16, h=0.616) while local found (y=0.1621, h=0.6019)
+  const res = snapCropBoxToStandardAspectRatio(
+    { x: 0, y: 0.16, width: 1, height: 0.616 },
+    0.4516,
+    { localCropBox: { x: 0, y: 0.1621, width: 1, height: 0.6019 } },
+  );
+  assert.equal(res.snapped, true);
+  assert.equal(res.matchedId, '3:4');
+  assert.ok(Math.abs(res.finalAspect - 0.75) < 0.002, `expected finalAspect ~0.75, got ${res.finalAspect}`);
+  // Trimmed mostly from the bottom overhang so top y stays close to 0.162
+  assert.ok(res.cropBox.y >= 0.161 && res.cropBox.y <= 0.164, `expected y ~0.162, got ${res.cropBox.y}`);
+  assert.ok(Math.abs(res.cropBox.height - 0.6021) < 0.003, `expected h ~0.6021, got ${res.cropBox.height}`);
+});
+
+test('snapCropBoxToStandardAspectRatio snaps 4:5 and 1:1 Persegi, and ignores non-standard ratios', () => {
+  // Real log run_mxq7r59u_ao9: 4:5 photo
+  const r45 = snapCropBoxToStandardAspectRatio(
+    { x: 0.003, y: 0.208, width: 0.997, height: 0.563 },
+    0.4516,
+  );
+  assert.equal(r45.snapped, true);
+  assert.equal(r45.matchedId, '4:5');
+  assert.ok(Math.abs(r45.finalAspect - 0.8) < 0.002);
+
+  // Near-square 1:1 photo (raw aspect ~0.98)
+  const r11 = snapCropBoxToStandardAspectRatio(
+    { x: 0, y: 0.25, width: 1, height: 0.4608 },
+    0.4516,
+  );
+  assert.equal(r11.snapped, true);
+  assert.equal(r11.matchedId, '1:1');
+  assert.ok(Math.abs(r11.finalAspect - 1.0) < 0.003);
+
+  // Non-standard collage ratio ~0.88 (far from both 4:5=0.80 and 1:1=1.00) must NOT snap
+  const nonStd = snapCropBoxToStandardAspectRatio(
+    { x: 0, y: 0.22, width: 1, height: 0.513 },
+    0.4516,
+  );
+  assert.equal(nonStd.snapped, false);
+  assert.equal(nonStd.matchedId, null);
+});
+
+test('inspectCroppedFrameEdgesRGBA detects residual dark UI bar on bottom and confirms clean full-bleed crops', () => {
+  // 1. Cropped frame (200x260) with a 14px (~5.4%) leftover dark bar at the bottom
+  const w = 200;
+  const h = 260;
+  const dirtyBuf = buildMockScreenshotBuffer(w, h, [14, 14, 16], {
+    yStart: 0,
+    yEnd: 245,
+  });
+  const dirtyRes = inspectCroppedFrameEdgesRGBA(dirtyBuf, w, h, { origBgRgb: [14, 14, 16] });
+  assert.equal(dirtyRes.clean, false);
+  assert.equal(dirtyRes.needsRefine, true);
+  assert.equal(dirtyRes.residual.top, 0);
+  assert.ok(dirtyRes.residual.bottom >= 0.045 && dirtyRes.residual.bottom <= 0.07, `got bottom=${dirtyRes.residual.bottom}`);
+  assert.ok(dirtyRes.trimBox.height < 0.96);
+
+  // 2. Clean edge-to-edge photo (no residual UI bars on any edge)
+  const cleanBuf = buildMockScreenshotBuffer(w, h, [14, 14, 16], {
+    yStart: 0,
+    yEnd: h - 1,
+  });
+  const cleanRes = inspectCroppedFrameEdgesRGBA(cleanBuf, w, h, { origBgRgb: [14, 14, 16] });
+  assert.equal(cleanRes.clean, true);
+  assert.equal(cleanRes.needsRefine, false);
+  assert.equal(cleanRes.residual.top, 0);
+  assert.equal(cleanRes.residual.bottom, 0);
+  assert.equal(cleanRes.residual.left, 0);
+  assert.equal(cleanRes.residual.right, 0);
+});
+

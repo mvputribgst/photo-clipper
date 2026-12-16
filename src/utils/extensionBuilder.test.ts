@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.4.0');
+  assert.equal(EXTENSION_VERSION, '1.5.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.equal(manifest.commands.crop_and_describe.suggested_key.default, 'Alt+Shift+X');
   assert.equal(manifest.commands.crop_only.suggested_key.default, 'Alt+W');
@@ -45,6 +45,10 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(contentJs.includes('findSiblingEditorTab'), 'content.js must recover frozen 0x1px crop handles via tab toggle');
   assert.ok(contentJs.includes('waitForHandlesStable'), 'content.js must wait for auto-zoom reflow between drags');
   assert.ok(contentJs.includes('closedLoopSource'), 'content.js must perform closed-loop auto-zoom calibration');
+  assert.ok(contentJs.includes('snapCropBoxToStandardAspectRatio'), 'content.js must snap crop boxes to standard ratios');
+  assert.ok(contentJs.includes('inspectCroppedFrameEdgesRGBA'), 'content.js must visually inspect post-crop frame edges');
+  assert.ok(contentJs.includes('verify_crop'), 'content.js must support Vision post-crop visual verification');
+  assert.ok(contentJs.includes('performTwoHandleCropPass'), 'content.js must run Pass 1 and Pass 2 via reusable two-handle pass');
   assert.ok(contentJs.includes('copyTextToClipboard'), 'content.js must auto-copy detected description to clipboard');
   assert.ok(contentJs.includes('getSafeHandleGrabPoint'), 'content.js must grab exposed outer handle corner');
   assert.ok(contentJs.includes('activateGooglePhotosEditMode'), 'content.js must retry opening Edit mode');
@@ -61,6 +65,8 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(optionsHtml.includes('sc-crop-only'), 'options.html must include Crop Saja shortcut input');
   assert.ok(optionsHtml.includes('detection-engine'), 'options.html must include Detection Engine selector');
   assert.ok(optionsHtml.includes('auto-copy-desc'), 'options.html must include auto-copy description toggle');
+  assert.ok(optionsHtml.includes('snap-standard-ratio'), 'options.html must include standard ratio snap toggle');
+  assert.ok(optionsHtml.includes('visual-verify-crop'), 'options.html must include post-crop visual verify toggle');
 
   const requiredPaths = [
     'background.js',
@@ -91,7 +97,7 @@ test('every generated extension JavaScript file parses cleanly with zero syntax 
   }
 });
 
-test('generated crop-engine.js strips dark pillarboxed editor canvas and detects local screenshot bounds accurately', () => {
+test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps standard ratios, and inspects cropped edges', () => {
   const files = generateExtensionFiles();
   const cropEngineFile = files.find((f) => f.path === 'crop-engine.js');
   assert.ok(cropEngineFile);
@@ -109,6 +115,17 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas and detects
       w: number,
       h: number,
     ) => { isSocialScreenshot: boolean; cropBox: { x: number; y: number; width: number; height: number } };
+    snapCropBoxToStandardAspectRatio: (
+      box: { x: number; y: number; width: number; height: number },
+      imageAspect: number,
+      opts?: { localCropBox?: { x: number; y: number; width: number; height: number } },
+    ) => { snapped: boolean; matchedId: string | null; finalAspect: number; cropBox: { x: number; y: number; width: number; height: number } };
+    inspectCroppedFrameEdgesRGBA: (
+      data: Uint8ClampedArray,
+      w: number,
+      h: number,
+      opts?: { origBgRgb?: [number, number, number] },
+    ) => { clean: boolean; needsRefine: boolean; residual: { top: number; bottom: number; left: number; right: number } };
   };
 
   // 1. Simulate 300x200 black Google Photos editor stage with 100x200 portrait screenshot centered at x=100..199
@@ -154,6 +171,38 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas and detects
   assert.equal(bounds.isSocialScreenshot, true);
   assert.ok(Math.abs(bounds.cropBox.y - 0.16) <= 0.03, `expected y ~0.16, got ${bounds.cropBox.y}`);
   assert.ok(Math.abs(bounds.cropBox.height - 0.6) <= 0.04, `expected h ~0.60, got ${bounds.cropBox.height}`);
+
+  // 3. Snap near-3:4 crop box inside generated crop-engine.js
+  const snapped = engine.snapCropBoxToStandardAspectRatio(
+    { x: 0, y: 0.16, width: 1, height: 0.616 },
+    0.4516,
+    { localCropBox: { x: 0, y: 0.1621, width: 1, height: 0.6019 } },
+  );
+  assert.equal(snapped.snapped, true);
+  assert.equal(snapped.matchedId, '3:4');
+  assert.ok(Math.abs(snapped.finalAspect - 0.75) < 0.002);
+
+  // 4. Inspect post-crop frame with leftover 12px dark top strip
+  const CW = 200;
+  const CH = 240;
+  const postCrop = new Uint8ClampedArray(CW * CH * 4);
+  for (let y = 0; y < CH; y++) {
+    for (let x = 0; x < CW; x++) {
+      const i = (y * CW + x) * 4;
+      if (y < 12) {
+        postCrop[i] = 14; postCrop[i + 1] = 14; postCrop[i + 2] = 16;
+      } else {
+        postCrop[i] = (x * 4 + y * 3) % 180 + 40;
+        postCrop[i + 1] = (x * 2 + y * 5) % 170 + 35;
+        postCrop[i + 2] = 130;
+      }
+      postCrop[i + 3] = 255;
+    }
+  }
+  const edgeRes = engine.inspectCroppedFrameEdgesRGBA(postCrop, CW, CH, { origBgRgb: [14, 14, 16] });
+  assert.equal(edgeRes.clean, false);
+  assert.equal(edgeRes.needsRefine, true);
+  assert.ok(edgeRes.residual.top >= 0.04 && edgeRes.residual.top <= 0.06);
 });
 
 test('sanitizeExtensionApiUrl blocks unsafe protocols and accepts https or localhost', () => {

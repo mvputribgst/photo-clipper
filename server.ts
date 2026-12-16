@@ -85,12 +85,15 @@ async function startServer() {
       ok: boolean;
       error?: string;
     }> = [];
-    let safeMode: 'crop_and_describe' | 'crop_only' | 'describe_only' = 'crop_and_describe';
+    let safeMode: 'crop_and_describe' | 'crop_only' | 'describe_only' | 'verify_crop' = 'crop_and_describe';
     let payloadBytes = 0;
 
     try {
       const { imageBase64, mimeType, mode } = req.body ?? {};
-      safeMode = mode === 'crop_only' || mode === 'describe_only' ? mode : 'crop_and_describe';
+      safeMode =
+        mode === 'crop_only' || mode === 'describe_only' || mode === 'verify_crop'
+          ? mode
+          : 'crop_and_describe';
 
       if (typeof imageBase64 !== 'string' || imageBase64.length < 64) {
         res.status(400).json({
@@ -161,27 +164,33 @@ async function startServer() {
         });
 
       const promptText =
-        safeMode === 'crop_only'
-          ? 'Analisis screenshot ini (bisa dari aplikasi apa saja: Instagram, Facebook, TikTok, Story, Reels, X/Twitter, Threads, WhatsApp, Pinterest, galeri, atau web). ' +
-            'Tugas utama Anda: deteksi kotak batas (bounding box) tepat di sekeliling area FOTO/GAMBAR utama saja — buang status bar HP, header aplikasi, tombol reaksi/like/komentar, teks caption, dan bilah navigasi bawah.\n' +
-            'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
-            '- ymin (tepi atas foto, 0..1000)\n' +
-            '- xmin (tepi kiri foto, 0..1000)\n' +
-            '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
-            '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
-            'Contoh: jika foto berada di tengah layar dengan header atas 16% dan footer bawah 24%, maka ymin=160, xmin=0, ymax=760, xmax=1000.\n' +
-            'Isi juga platform ("instagram", "facebook", atau "other"), sourceApp (nama aplikasi seperti "tiktok", "instagram_story", "x", "whatsapp", dll), accountName jika terlihat (boleh kosong), dan alasan singkat dalam Bahasa Indonesia.'
-          : 'Analisis gambar ini. Tentukan apakah ini screenshot postingan Instagram atau Facebook (atau aplikasi lain / bukan screenshot).\n' +
-            '1. Identifikasi platform ("instagram", "facebook", atau "unknown"). Jika bukan screenshot sosmed IG/FB, isi "unknown".\n' +
-            '2. Baca persis username (untuk Instagram, tanpa @) atau nama akun/halaman (untuk Facebook) dari header postingan.\n' +
-            '3. Deteksi kotak batas (bounding box) tepat di sekeliling area FOTO utama saja (buang status bar, header akun, tombol like/komentar, caption, dan bilah navigasi bawah).\n' +
-            'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
-            '- ymin (tepi atas foto, 0..1000)\n' +
-            '- xmin (tepi kiri foto, 0..1000)\n' +
-            '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
-            '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
-            'Contoh: jika foto berada di tengah layar dengan header atas 16% dan footer bawah 24%, maka ymin=160, xmin=0, ymax=760, xmax=1000.\n' +
-            'Berikan alasan singkat dalam Bahasa Indonesia.';
+        safeMode === 'verify_crop'
+          ? 'Gambar ini adalah HASIL CROP TAHAP 1 dari sebuah screenshot. Tugas Anda adalah VERIFIKASI VISUAL ketat pada keempat tepi gambar (atas, bawah, kiri, kanan).\n' +
+            'Periksa apakah MASIH ADA sisa antarmuka aplikasi (strip hitam/putih tipis, sisa header/username, ikon like/komentar, garis pembatas, teks caption, atau bilah hitam letterbox) yang tertinggal di tepi gambar.\n' +
+            '- Jika keempat tepi SUDAH BERSIH berisi foto utuh (jangan memotong objek atau latar alami foto!), isi cropClean=true dan ymin=0, xmin=0, ymax=1000, xmax=1000.\n' +
+            '- Jika MASIH ADA sisa bilah/UI di satu atau lebih tepi, isi cropClean=false dan berikan kotak batas ketat [ymin, xmin, ymax, xmax] dalam skala 0..1000 yang hanya menyisakan foto murni tanpa sisa UI.\n' +
+            'Isi platform="other", accountName="", confidence (0..1), dan reasoning singkat Bahasa Indonesia.'
+          : safeMode === 'crop_only'
+            ? 'Analisis screenshot ini (bisa dari aplikasi apa saja: Instagram, Facebook, TikTok, Story, Reels, X/Twitter, Threads, WhatsApp, Pinterest, galeri, atau web). ' +
+              'Tugas utama Anda: deteksi kotak batas (bounding box) tepat di sekeliling area FOTO/GAMBAR utama saja — buang status bar HP, header aplikasi, tombol reaksi/like/komentar, teks caption, dan bilah navigasi bawah. Jangan sisakan garis hitam/putih tipis di tepi atas atau bawah foto (foto umumnya berasio standar seperti 3:4, 4:5, 1:1, 4:3, 3:2, 16:9, atau 9:16).\n' +
+              'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
+              '- ymin (tepi atas foto, 0..1000)\n' +
+              '- xmin (tepi kiri foto, 0..1000)\n' +
+              '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
+              '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
+              'Contoh: jika foto berada di tengah layar dengan header atas 16% dan footer bawah 24%, maka ymin=160, xmin=0, ymax=760, xmax=1000.\n' +
+              'Isi juga platform ("instagram", "facebook", atau "other"), sourceApp (nama aplikasi seperti "tiktok", "instagram_story", "x", "whatsapp", dll), accountName jika terlihat (boleh kosong), dan alasan singkat dalam Bahasa Indonesia.'
+            : 'Analisis gambar ini. Tentukan apakah ini screenshot postingan Instagram atau Facebook (atau aplikasi lain / bukan screenshot).\n' +
+              '1. Identifikasi platform ("instagram", "facebook", atau "unknown"). Jika bukan screenshot sosmed IG/FB, isi "unknown".\n' +
+              '2. Baca persis username (untuk Instagram, tanpa @) atau nama akun/halaman (untuk Facebook) dari header postingan.\n' +
+              '3. Deteksi kotak batas (bounding box) tepat di sekeliling area FOTO utama saja (buang status bar, header akun, tombol like/komentar, caption, dan bilah navigasi bawah). Jangan sisakan strip latar gelap/terang tipis di tepi atas atau bawah foto (foto umumnya mengikuti rasio standar seperti 3:4, 4:5, 1:1, 4:3, 3:2, 16:9, atau 9:16).\n' +
+              'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
+              '- ymin (tepi atas foto, 0..1000)\n' +
+              '- xmin (tepi kiri foto, 0..1000)\n' +
+              '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
+              '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
+              'Contoh: jika foto berada di tengah layar dengan header atas 16% dan footer bawah 24%, maka ymin=160, xmin=0, ymax=760, xmax=1000.\n' +
+              'Berikan alasan singkat dalam Bahasa Indonesia.';
 
       const responseSchema = {
         type: Type.OBJECT,
@@ -197,6 +206,10 @@ async function startServer() {
           accountName: {
             type: Type.STRING,
             description: 'Instagram username (without @) or Facebook account/page name, empty string if none',
+          },
+          cropClean: {
+            type: Type.BOOLEAN,
+            description: 'Only for verify_crop mode: true if cropped image has zero leftover UI bars/margins on all 4 edges',
           },
           ymin: { type: Type.NUMBER, description: 'Top edge of photo in 0..1000 scale' },
           xmin: { type: Type.NUMBER, description: 'Left edge of photo in 0..1000 scale' },
@@ -297,6 +310,7 @@ async function startServer() {
         platform?: string;
         sourceApp?: string;
         accountName?: string;
+        cropClean?: boolean;
         ymin?: number;
         xmin?: number;
         ymax?: number;
@@ -332,6 +346,46 @@ async function startServer() {
           : 'unknown';
 
       const boxCheck = validateCropBox(cropBox);
+
+      // Post-crop visual verification mode: inspects an already-cropped image for leftover edge bars
+      if (safeMode === 'verify_crop') {
+        const trimLeft = cropBox.x;
+        const trimTop = cropBox.y;
+        const trimRight = Math.max(0, 1 - (cropBox.x + cropBox.width));
+        const trimBottom = Math.max(0, 1 - (cropBox.y + cropBox.height));
+        const maxSideTrim = Math.max(trimLeft, trimTop, trimRight, trimBottom);
+        const isVisuallyClean =
+          parsed.cropClean === true ||
+          maxSideTrim < 0.012 ||
+          (cropBox.width >= 0.985 && cropBox.height >= 0.985);
+        const safeRefinement =
+          !isVisuallyClean &&
+          boxCheck.valid &&
+          cropBox.width >= 0.68 &&
+          cropBox.height >= 0.68 &&
+          maxSideTrim <= 0.22;
+
+        res.status(200).json({
+          platform: 'unknown',
+          sourceApp: 'verify_crop',
+          accountName: '',
+          formattedDescription: '',
+          cropClean: isVisuallyClean,
+          cropBox: safeRefinement ? boxCheck.clamped : { x: 0, y: 0, width: 1, height: 1 },
+          cropBoxValid: safeRefinement,
+          rawVisionBox,
+          confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.85))),
+          engineUsed: 'gemini',
+          modelUsed,
+          serverTiming: buildServerTiming(),
+          reasoning:
+            parsed.reasoning ||
+            (isVisuallyClean
+              ? 'Verifikasi visual: hasil crop sudah bersih.'
+              : 'Verifikasi visual: ditemukan sisa tepi UI yang perlu dirapikan.'),
+        });
+        return;
+      }
 
       // In crop_only mode, ANY app screenshot is accepted as long as we have a valid photo cropBox
       if (safeMode === 'crop_only') {

@@ -13,7 +13,7 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.4.0';
+export const EXTENSION_VERSION = '1.5.0';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -419,6 +419,337 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     };
   }
 
+  const STANDARD_ASPECT_RATIOS = [
+    { id: '16:9', label: '16:9', ratio: 16 / 9 },
+    { id: '3:2', label: '3:2', ratio: 3 / 2 },
+    { id: '4:3', label: '4:3', ratio: 4 / 3 },
+    { id: '5:4', label: '5:4', ratio: 5 / 4 },
+    { id: '1:1', label: '1:1 (Persegi)', ratio: 1 },
+    { id: '4:5', label: '4:5', ratio: 4 / 5 },
+    { id: '3:4', label: '3:4', ratio: 3 / 4 },
+    { id: '2:3', label: '2:3', ratio: 2 / 3 },
+    { id: '9:16', label: '9:16', ratio: 9 / 16 },
+  ];
+
+  function snapCropBoxToStandardAspectRatio(cropBox, imageAspect, options) {
+    const opts = options || {};
+    const tolerancePct = typeof opts.tolerancePct === 'number' ? opts.tolerancePct : 0.035;
+    const safeAspect = Number.isFinite(imageAspect) && imageAspect > 0.1 ? imageAspect : 1;
+    const rawAspect = Number(((cropBox.width / Math.max(0.01, cropBox.height)) * safeAspect).toFixed(4));
+
+    const ranked = STANDARD_ASPECT_RATIOS.map((def) => ({
+      def,
+      relErr: Math.abs(rawAspect - def.ratio) / def.ratio,
+    })).sort((a, b) => a.relErr - b.relErr);
+
+    const best = ranked[0];
+    const second = ranked[1];
+    const errorBeforePct = Number((best.relErr * 100).toFixed(2));
+    const unambiguous = best.relErr <= 0.025 || (second && best.relErr < second.relErr * 0.85);
+
+    if (best.relErr > tolerancePct || !unambiguous) {
+      return {
+        snapped: false,
+        cropBox: { ...cropBox },
+        matchedLabel: null,
+        matchedId: null,
+        targetAspect: null,
+        rawAspect,
+        finalAspect: rawAspect,
+        errorBeforePct,
+        adjustedAxis: 'none',
+      };
+    }
+
+    const targetAspect = best.def.ratio;
+    if (best.relErr < 0.0015) {
+      return {
+        snapped: true,
+        cropBox: { ...cropBox },
+        matchedLabel: best.def.label,
+        matchedId: best.def.id,
+        targetAspect: Number(targetAspect.toFixed(4)),
+        rawAspect,
+        finalAspect: rawAspect,
+        errorBeforePct,
+        adjustedAxis: 'none',
+      };
+    }
+
+    const local = opts.localCropBox || null;
+    const isFullWidth = cropBox.width >= 0.96;
+    const targetH = (cropBox.width * safeAspect) / targetAspect;
+    const targetW = (cropBox.height * targetAspect) / safeAspect;
+
+    const canAdjustHeight = targetH >= 0.15 && targetH <= 1;
+    const canAdjustWidth = !isFullWidth && targetW >= 0.15 && targetW <= 1;
+
+    let adjustAxis = 'height';
+    if (!canAdjustHeight && canAdjustWidth) {
+      adjustAxis = 'width';
+    } else if (canAdjustHeight && canAdjustWidth) {
+      const relDH = Math.abs(targetH - cropBox.height) / Math.max(0.01, cropBox.height);
+      const relDW = Math.abs(targetW - cropBox.width) / Math.max(0.01, cropBox.width);
+      adjustAxis = relDW < relDH ? 'width' : 'height';
+    } else if (!canAdjustHeight && !canAdjustWidth) {
+      return {
+        snapped: false,
+        cropBox: { ...cropBox },
+        matchedLabel: null,
+        matchedId: null,
+        targetAspect: null,
+        rawAspect,
+        finalAspect: rawAspect,
+        errorBeforePct,
+        adjustedAxis: 'none',
+      };
+    }
+
+    let nextX = cropBox.x;
+    let nextY = cropBox.y;
+    let nextW = cropBox.width;
+    let nextH = cropBox.height;
+
+    if (adjustAxis === 'height') {
+      const deltaH = targetH - cropBox.height;
+      if (deltaH < 0) {
+        const trim = -deltaH;
+        let topFrac = 0.5;
+        if (local && local.height >= 0.15) {
+          const topOverhang = Math.max(0, local.y - cropBox.y);
+          const bottomOverhang = Math.max(0, (cropBox.y + cropBox.height) - (local.y + local.height));
+          const totalOverhang = topOverhang + bottomOverhang;
+          if (totalOverhang >= 0.002) topFrac = topOverhang / totalOverhang;
+        }
+        nextY = cropBox.y + trim * topFrac;
+        nextH = targetH;
+      } else {
+        nextY = cropBox.y - deltaH / 2;
+        nextH = targetH;
+        if (nextY < 0) nextY = 0;
+        if (nextY + nextH > 1) nextY = Math.max(0, 1 - nextH);
+      }
+    } else {
+      const deltaW = targetW - cropBox.width;
+      if (deltaW < 0) {
+        const trim = -deltaW;
+        let leftFrac = 0.5;
+        if (local && local.width >= 0.15) {
+          const leftOverhang = Math.max(0, local.x - cropBox.x);
+          const rightOverhang = Math.max(0, (cropBox.x + cropBox.width) - (local.x + local.width));
+          const totalOverhang = leftOverhang + rightOverhang;
+          if (totalOverhang >= 0.002) leftFrac = leftOverhang / totalOverhang;
+        }
+        nextX = cropBox.x + trim * leftFrac;
+        nextW = targetW;
+      } else {
+        nextX = cropBox.x - deltaW / 2;
+        nextW = targetW;
+        if (nextX < 0) nextX = 0;
+        if (nextX + nextW > 1) nextX = Math.max(0, 1 - nextW);
+      }
+    }
+
+    nextX = Math.max(0, Math.min(1 - nextW, nextX));
+    nextY = Math.max(0, Math.min(1 - nextH, nextY));
+
+    const snappedBox = {
+      x: Number(nextX.toFixed(4)),
+      y: Number(nextY.toFixed(4)),
+      width: Number(nextW.toFixed(4)),
+      height: Number(nextH.toFixed(4)),
+    };
+    const finalAspect = Number(((snappedBox.width / Math.max(0.01, snappedBox.height)) * safeAspect).toFixed(4));
+
+    return {
+      snapped: true,
+      cropBox: snappedBox,
+      matchedLabel: best.def.label,
+      matchedId: best.def.id,
+      targetAspect: Number(targetAspect.toFixed(4)),
+      rawAspect,
+      finalAspect,
+      errorBeforePct,
+      adjustedAxis: adjustAxis,
+    };
+  }
+
+  function inspectCroppedFrameEdgesRGBA(data, width, height, options) {
+    const opts = options || {};
+    if (width < 32 || height < 32 || data.length < width * height * 4) {
+      return {
+        clean: true,
+        needsRefine: false,
+        suspicious: false,
+        residual: { top: 0, bottom: 0, left: 0, right: 0 },
+        edgeUniformity: { top: 0, bottom: 0, left: 0, right: 0 },
+        trimBox: { x: 0, y: 0, width: 1, height: 1 },
+        reasoning: 'Ukuran pratinjau terlalu kecil untuk pemeriksaan tepi.',
+      };
+    }
+
+    const maxScanRatio = Math.min(0.22, Math.max(0.06, typeof opts.maxScanRatio === 'number' ? opts.maxScanRatio : 0.18));
+    const origBg = Array.isArray(opts.origBgRgb) && opts.origBgRgb.length >= 3 ? opts.origBgRgb : null;
+
+    const spanXStart = Math.floor(width * 0.15);
+    const spanXEnd = Math.ceil(width * 0.85);
+    const spanYStart = Math.floor(height * 0.15);
+    const spanYEnd = Math.ceil(height * 0.85);
+    const stepX = Math.max(1, Math.floor((spanXEnd - spanXStart) / 70));
+    const stepY = Math.max(1, Math.floor((spanYEnd - spanYStart) / 70));
+
+    const analyzeRow = (y) => {
+      let sumR = 0, sumG = 0, sumB = 0, n = 0;
+      for (let x = spanXStart; x < spanXEnd; x += stepX) {
+        const i = (y * width + x) * 4;
+        sumR += data[i]; sumG += data[i + 1]; sumB += data[i + 2];
+        n++;
+      }
+      const mr = sumR / Math.max(1, n);
+      const mg = sumG / Math.max(1, n);
+      const mb = sumB / Math.max(1, n);
+      const meanLuma = 0.299 * mr + 0.587 * mg + 0.114 * mb;
+
+      let uniformHits = 0, origBgHits = 0, gradSum = 0, prevL = -1;
+      for (let x = spanXStart; x < spanXEnd; x += stepX) {
+        const i = (y * width + x) * 4;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if (Math.abs(r - mr) + Math.abs(g - mg) + Math.abs(b - mb) <= 32) uniformHits++;
+        if (origBg && Math.abs(r - origBg[0]) + Math.abs(g - origBg[1]) + Math.abs(b - origBg[2]) <= 58) origBgHits++;
+        const l = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (prevL >= 0) gradSum += Math.abs(l - prevL);
+        prevL = l;
+      }
+
+      const uniformity = uniformHits / Math.max(1, n);
+      const origBgRatio = origBgHits / Math.max(1, n);
+      const avgGrad = gradSum / Math.max(1, n - 1);
+      const isSolidDarkOrLight = meanLuma < 28 || meanLuma > 235;
+      const isStrongBar =
+        (origBg && origBgRatio >= 0.74 && avgGrad < 12) ||
+        (isSolidDarkOrLight && uniformity >= 0.86 && avgGrad < 8);
+      const isModerateBar =
+        !isStrongBar &&
+        ((origBg && origBgRatio >= 0.58 && avgGrad < 16) ||
+          (isSolidDarkOrLight && uniformity >= 0.72 && avgGrad < 11));
+      return { uniformity, isStrongBar, isModerateBar };
+    };
+
+    const analyzeCol = (x) => {
+      let sumR = 0, sumG = 0, sumB = 0, n = 0;
+      for (let y = spanYStart; y < spanYEnd; y += stepY) {
+        const i = (y * width + x) * 4;
+        sumR += data[i]; sumG += data[i + 1]; sumB += data[i + 2];
+        n++;
+      }
+      const mr = sumR / Math.max(1, n);
+      const mg = sumG / Math.max(1, n);
+      const mb = sumB / Math.max(1, n);
+      const meanLuma = 0.299 * mr + 0.587 * mg + 0.114 * mb;
+
+      let uniformHits = 0, origBgHits = 0, gradSum = 0, prevL = -1;
+      for (let y = spanYStart; y < spanYEnd; y += stepY) {
+        const i = (y * width + x) * 4;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if (Math.abs(r - mr) + Math.abs(g - mg) + Math.abs(b - mb) <= 32) uniformHits++;
+        if (origBg && Math.abs(r - origBg[0]) + Math.abs(g - origBg[1]) + Math.abs(b - origBg[2]) <= 58) origBgHits++;
+        const l = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (prevL >= 0) gradSum += Math.abs(l - prevL);
+        prevL = l;
+      }
+
+      const uniformity = uniformHits / Math.max(1, n);
+      const origBgRatio = origBgHits / Math.max(1, n);
+      const avgGrad = gradSum / Math.max(1, n - 1);
+      const isSolidDarkOrLight = meanLuma < 28 || meanLuma > 235;
+      const isStrongBar =
+        (origBg && origBgRatio >= 0.74 && avgGrad < 12) ||
+        (isSolidDarkOrLight && uniformity >= 0.86 && avgGrad < 8);
+      const isModerateBar =
+        !isStrongBar &&
+        ((origBg && origBgRatio >= 0.58 && avgGrad < 16) ||
+          (isSolidDarkOrLight && uniformity >= 0.72 && avgGrad < 11));
+      return { uniformity, isStrongBar, isModerateBar };
+    };
+
+    const scanEdge = (maxPx, totalLen, sampler, idxAt) => {
+      let strongRun = 0, moderateRun = 0, firstEdgeUnif = 0;
+      for (let d = 0; d < maxPx; d++) {
+        const info = sampler(idxAt(d));
+        if (d === 0) firstEdgeUnif = info.uniformity;
+        if (info.isStrongBar) {
+          strongRun = d + 1;
+          moderateRun = d + 1;
+        } else if (info.isModerateBar && d - strongRun <= 2) {
+          moderateRun = d + 1;
+        } else {
+          break;
+        }
+      }
+      if (strongRun >= maxPx - 1) {
+        return { ratio: 0, suspicious: true, edgeUniformity: Number(firstEdgeUnif.toFixed(3)) };
+      }
+      const ratio = strongRun / Math.max(1, totalLen);
+      const modRatio = moderateRun / Math.max(1, totalLen);
+      const hasResidual = strongRun >= 3 && ratio >= 0.014;
+      const isSuspicious = !hasResidual && modRatio >= 0.014;
+      return {
+        ratio: hasResidual ? Number(ratio.toFixed(4)) : 0,
+        suspicious: isSuspicious,
+        edgeUniformity: Number(firstEdgeUnif.toFixed(3)),
+      };
+    };
+
+    const maxScanY = Math.max(6, Math.floor(height * maxScanRatio));
+    const maxScanX = Math.max(6, Math.floor(width * maxScanRatio));
+    const topScan = scanEdge(maxScanY, height, analyzeRow, (d) => d);
+    const bottomScan = scanEdge(maxScanY, height, analyzeRow, (d) => height - 1 - d);
+    const leftScan = scanEdge(maxScanX, width, analyzeCol, (d) => d);
+    const rightScan = scanEdge(maxScanX, width, analyzeCol, (d) => width - 1 - d);
+
+    const residual = {
+      top: topScan.ratio,
+      bottom: bottomScan.ratio,
+      left: leftScan.ratio,
+      right: rightScan.ratio,
+    };
+    const edgeUniformity = {
+      top: topScan.edgeUniformity,
+      bottom: bottomScan.edgeUniformity,
+      left: leftScan.edgeUniformity,
+      right: rightScan.edgeUniformity,
+    };
+
+    const needsRefine = residual.top > 0 || residual.bottom > 0 || residual.left > 0 || residual.right > 0;
+    const suspicious = topScan.suspicious || bottomScan.suspicious || leftScan.suspicious || rightScan.suspicious;
+    const trimBox = {
+      x: Number(residual.left.toFixed(4)),
+      y: Number(residual.top.toFixed(4)),
+      width: Math.max(0.5, Number((1 - residual.left - residual.right).toFixed(4))),
+      height: Math.max(0.5, Number((1 - residual.top - residual.bottom).toFixed(4))),
+    };
+
+    const parts = [];
+    if (residual.top > 0) parts.push('atas ' + Math.round(residual.top * 100) + '%');
+    if (residual.bottom > 0) parts.push('bawah ' + Math.round(residual.bottom * 100) + '%');
+    if (residual.left > 0) parts.push('kiri ' + Math.round(residual.left * 100) + '%');
+    if (residual.right > 0) parts.push('kanan ' + Math.round(residual.right * 100) + '%');
+
+    return {
+      clean: !needsRefine,
+      needsRefine,
+      suspicious,
+      residual,
+      edgeUniformity,
+      trimBox,
+      reasoning: needsRefine
+        ? 'Terdeteksi sisa tepi UI/bilah pada hasil crop (' + parts.join(', ') + ').'
+        : suspicious
+          ? 'Tepi hasil crop cukup seragam; disarankan konfirmasi visual Vision jika aktif.'
+          : 'Keempat sisi hasil crop bersih tanpa sisa bilah UI.',
+    };
+  }
+
   function formatDescription(platform, rawAccount) {
     const cleaned = String(rawAccount || '')
       .replace(/[\\r\\n\\t]+/g, ' ')
@@ -436,8 +767,11 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
   }
 
   globalScope.PhotoClipperEngine = {
+    STANDARD_ASPECT_RATIOS,
     detectPhotoBoundsFromRGBA,
     detectRenderedFrameInViewportRGBA,
+    snapCropBoxToStandardAspectRatio,
+    inspectCroppedFrameEdgesRGBA,
     formatDescription,
   };
 })(typeof self !== 'undefined' ? self : window);
@@ -451,6 +785,8 @@ const DEFAULT_SETTINGS = {
   apiBaseUrl: ${JSON.stringify(apiBaseUrl)},
   detectionEngine: 'auto',
   autoCopyDescription: true,
+  snapStandardRatio: true,
+  visualVerifyCrop: true,
   shortcuts: ${JSON.stringify(defaultShortcutMap, null, 2)},
 };
 
@@ -501,6 +837,12 @@ async function getSettings() {
     autoCopyDescription: saved && typeof saved.autoCopyDescription === 'boolean'
       ? saved.autoCopyDescription
       : DEFAULT_SETTINGS.autoCopyDescription,
+    snapStandardRatio: saved && typeof saved.snapStandardRatio === 'boolean'
+      ? saved.snapStandardRatio
+      : DEFAULT_SETTINGS.snapStandardRatio,
+    visualVerifyCrop: saved && typeof saved.visualVerifyCrop === 'boolean'
+      ? saved.visualVerifyCrop
+      : DEFAULT_SETTINGS.visualVerifyCrop,
     shortcuts: { ...DEFAULT_SETTINGS.shortcuts, ...((saved && saved.shortcuts) || {}) },
   };
 }
@@ -680,6 +1022,14 @@ chrome.runtime.onInstalled.addListener(async (details) => {
           typeof prev.autoCopyDescription === 'boolean'
             ? prev.autoCopyDescription
             : DEFAULT_SETTINGS.autoCopyDescription,
+        snapStandardRatio:
+          typeof prev.snapStandardRatio === 'boolean'
+            ? prev.snapStandardRatio
+            : DEFAULT_SETTINGS.snapStandardRatio,
+        visualVerifyCrop:
+          typeof prev.visualVerifyCrop === 'boolean'
+            ? prev.visualVerifyCrop
+            : DEFAULT_SETTINGS.visualVerifyCrop,
         shortcuts: mergedShortcuts,
       },
     });
@@ -693,6 +1043,8 @@ chrome.runtime.onInstalled.addListener(async (details) => {
       apiBaseUrl: settings.apiBaseUrl || '(kosong)',
       detectionEngine: settings.detectionEngine,
       autoCopyDescription: settings.autoCopyDescription,
+      snapStandardRatio: settings.snapStandardRatio,
+      visualVerifyCrop: settings.visualVerifyCrop,
       shortcuts: settings.shortcuts,
     },
   });
@@ -830,9 +1182,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const reqTimeoutMs =
         typeof msg.timeoutMs === 'number' && msg.timeoutMs >= 5000 && msg.timeoutMs <= 45000
           ? msg.timeoutMs
-          : reqMode === 'crop_only'
-            ? 14000
-            : 28000;
+          : reqMode === 'verify_crop'
+            ? 11000
+            : reqMode === 'crop_only'
+              ? 14000
+              : 28000;
       const base64Chars = msg.imageBase64 ? msg.imageBase64.length : 0;
       const payloadKB = Math.round(((base64Chars * 3) / 4) / 1024 * 10) / 10;
 
@@ -869,7 +1223,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         durationMs: result.diagnostics && result.diagnostics.durationMs,
         errorCode: result.ok ? undefined : (result.code || 'ERR_NETWORK_API'),
         message: result.ok
-          ? 'Respons Gemini Vision diterima (' + ((result.data && result.data.modelUsed) || 'api') + ', ' + (result.diagnostics && result.diagnostics.durationMs) + 'ms): platform=' + (result.data && result.data.platform) + ', cropValid=' + (result.data && result.data.cropBoxValid) + ', desc=' + ((result.data && result.data.formattedDescription) || '(kosong)')
+          ? reqMode === 'verify_crop'
+            ? 'Verifikasi visual Gemini diterima (' + ((result.data && result.data.modelUsed) || 'api') + ', ' + (result.diagnostics && result.diagnostics.durationMs) + 'ms): cropClean=' + (result.data && result.data.cropClean) + ', needsTrim=' + (result.data && result.data.cropBoxValid)
+            : 'Respons Gemini Vision diterima (' + ((result.data && result.data.modelUsed) || 'api') + ', ' + (result.diagnostics && result.diagnostics.durationMs) + 'ms): platform=' + (result.data && result.data.platform) + ', cropValid=' + (result.data && result.data.cropBoxValid) + ', desc=' + ((result.data && result.data.formattedDescription) || '(kosong)')
           : 'Gemini Vision API gagal (' + (result.diagnostics && result.diagnostics.durationMs) + 'ms): ' + result.error,
         details: { ...result.diagnostics, responseData: result.data },
       });
@@ -904,6 +1260,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   let activeShortcuts = { ...DEFAULT_SHORTCUTS };
   let activeEngine = 'auto';
   let autoCopyDescription = true;
+  let snapStandardRatio = true;
+  let visualVerifyCrop = true;
   let syncFloatingBadgeShortcuts = () => {};
   let syncFloatingBadgeEngine = () => {};
 
@@ -942,6 +1300,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (typeof saved.autoCopyDescription === 'boolean') {
       autoCopyDescription = saved.autoCopyDescription;
+    }
+    if (typeof saved.snapStandardRatio === 'boolean') {
+      snapStandardRatio = saved.snapStandardRatio;
+    }
+    if (typeof saved.visualVerifyCrop === 'boolean') {
+      visualVerifyCrop = saved.visualVerifyCrop;
     }
     syncFloatingBadgeShortcuts();
     syncFloatingBadgeEngine();
@@ -2239,7 +2603,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return cropTabBtn;
   }
 
-  async function applyInPlaceGooglePhotosCrop(cropBox, preEditAspectRatio, runId) {
+  async function applyInPlaceGooglePhotosCrop(cropBox, preEditAspectRatio, runId, cropOptions = {}) {
+    const engine = cropOptions.engine || activeEngine || 'auto';
+    const snappedRatioInfo = cropOptions.snappedRatioInfo || null;
+    const origBgRgb = Array.isArray(cropOptions.origBgRgb) ? cropOptions.origBgRgb : null;
+    const enableVisualVerify = cropOptions.visualVerifyCrop !== false && visualVerifyCrop !== false;
+
     const editActivation = await activateGooglePhotosEditMode(runId);
     await openCropTabReliably(runId, !editActivation.alreadyInEdit);
 
@@ -2299,14 +2668,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     const expectedAspect = Number(((cropBox.width * g1.width) / Math.max(1, cropBox.height * g1.height)).toFixed(4));
-    const tlNeededX = cropBox.x > 0.012;
-    const tlNeededY = cropBox.y > 0.012;
-    const tlNeeded = tlNeededX || tlNeededY;
-    const rightMargin = Math.max(0, 1 - (cropBox.x + cropBox.width));
-    const bottomMargin = Math.max(0, 1 - (cropBox.y + cropBox.height));
-    const brNeededX = rightMargin > 0.012;
-    const brNeededY = bottomMargin > 0.012;
-    let brActuallyNeeded = brNeededX || brNeededY;
 
     await window.PhotoClipperLogger.appendLog({
       runId,
@@ -2315,7 +2676,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       message:
         'Tuas pangkas siap (' + settleInit.reason + ', ' + settleInit.elapsedMs + 'ms, ' +
         Math.round(g1.width) + 'x' + Math.round(g1.height) + ', rasio=' + g1.aspect +
-        ' → target=' + expectedAspect + '). Memulai geser 2 tahap koordinat absolut + kalibrasi auto-zoom...',
+        ' → target=' + expectedAspect + (snappedRatioInfo && snappedRatioInfo.snapped ? ' [' + snappedRatioInfo.matchedLabel + ']' : '') +
+        '). Memulai geser koordinat absolut + kalibrasi auto-zoom...',
       details: {
         settleElapsedMs: settleInit.elapsedMs,
         settleReason: settleInit.reason,
@@ -2327,9 +2689,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         frameRectBefore: settleInit.frameRect,
         rotRect: settleInit.rotRect,
         cropBox,
+        snappedRatioInfo,
         expectedAspect,
-        tlNeeded,
-        brNeeded: brActuallyNeeded,
         grabHandlesBefore: h1.info,
       },
     });
@@ -2340,237 +2701,499 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const hDiff = Math.abs(b.height - a.height);
       const posDiff = handlesDeltaPx(a, b);
       const aspectDiff = Math.abs(b.aspect - a.aspect);
-      return wDiff >= 4 || hDiff >= 4 || posDiff >= 4 || aspectDiff >= 0.015;
+      return wDiff >= 3 || hDiff >= 3 || posDiff >= 3 || aspectDiff >= 0.01;
     };
 
-    const stepsLog = [];
-    let currentHandles = h1;
-    let currentGeom = g1;
-    let tlMoved = false;
-    let brMoved = false;
+    /**
+     * Reusable 2-handle crop pass (TL -> closed-loop auto-zoom measurement -> BR)
+     * Used for Pass 1 (initial crop) and Pass 2 (post-crop visual refinement if needed).
+     */
+    async function performTwoHandleCropPass(box, startHandles, startGeom, initialRotTop, passPrefix, minEdgeRatio = 0.012) {
+      const passSteps = [];
+      let curHandles = startHandles;
+      let curGeom = startGeom;
+      let tlMoved = false;
+      let brMoved = false;
 
-    // =========================================================================
-    // STEP 1: TOP-LEFT HANDLE (GSHKke)
-    // Start pointerdown on exposed outer quadrant (outside YGQqMe),
-    // but end pointerup at ABSOLUTE target relative to handle center (g1.left, g1.top)!
-    // =========================================================================
-    if (tlNeeded) {
-      const targetX1 = tlNeededX ? currentGeom.left + cropBox.x * currentGeom.width : currentGeom.left;
-      const targetY1 = tlNeededY ? currentGeom.top + cropBox.y * currentGeom.height : currentGeom.top;
-      const dx1 = targetX1 - currentGeom.left;
-      const dy1 = targetY1 - currentGeom.top;
-      const grab1 = getSafeHandleGrabPoint('tl', currentHandles.info.tl, rotTop, false);
-      const trace1 = await simulatePointerDrag(
-        grab1.x,
-        grab1.y,
-        targetX1,
-        targetY1,
-        currentHandles.elements.tl,
-        22
-      );
-      const after1 = await waitForHandlesStable(2200, 125);
-      tlMoved = didGeometryChange(currentGeom, after1.geom);
-      stepsLog.push({
-        step: '1A_tl_absolute_target',
-        requestedDelta: { dx: Math.round(dx1), dy: Math.round(dy1) },
-        absoluteTarget: { x: Math.round(targetX1), y: Math.round(targetY1) },
-        grabPoint: grab1,
-        trace: trace1,
-        settleMs: after1.elapsedMs,
-        geomBefore: currentGeom,
-        geomAfter: after1.geom,
-        frameRectAfter: after1.frameRect,
-        moved: tlMoved,
-      });
+      const tlNeededX = box.x > minEdgeRatio;
+      const tlNeededY = box.y > minEdgeRatio;
+      const tlNeeded = tlNeededX || tlNeededY;
+      const rightMargin = Math.max(0, 1 - (box.x + box.width));
+      const bottomMargin = Math.max(0, 1 - (box.y + box.height));
+      const brNeededX = rightMargin > minEdgeRatio;
+      const brNeededY = bottomMargin > minEdgeRatio;
+      let brActuallyNeeded = brNeededX || brNeededY;
 
-      // Retry TL once from handle center if it didn't move when >=14px was requested
-      if (!tlMoved && Math.hypot(dx1, dy1) >= 14) {
-        const freshH = after1.handles;
-        const freshG = after1.geom.valid ? after1.geom : currentGeom;
-        const retryTargetX1 = tlNeededX ? freshG.left + cropBox.x * freshG.width : freshG.left;
-        const retryTargetY1 = tlNeededY ? freshG.top + cropBox.y * freshG.height : freshG.top;
-        const grab1Retry = getSafeHandleGrabPoint('tl', freshH.info.tl, rotTop, true);
-        if (grab1Retry && freshH.elements.tl) {
-          const trace1R = await simulatePointerDrag(
-            grab1Retry.x,
-            grab1Retry.y,
-            retryTargetX1,
-            retryTargetY1,
-            freshH.elements.tl,
-            24
-          );
-          const after1R = await waitForHandlesStable(2200, 125);
-          tlMoved = didGeometryChange(freshG, after1R.geom);
-          stepsLog.push({
-            step: '1B_tl_center_retry',
-            requestedDelta: { dx: Math.round(retryTargetX1 - freshG.left), dy: Math.round(retryTargetY1 - freshG.top) },
-            absoluteTarget: { x: Math.round(retryTargetX1), y: Math.round(retryTargetY1) },
-            grabPoint: grab1Retry,
-            trace: trace1R,
-            settleMs: after1R.elapsedMs,
-            geomAfter: after1R.geom,
-            frameRectAfter: after1R.frameRect,
-            moved: tlMoved,
-          });
-          if (after1R.geom.valid) {
-            currentHandles = after1R.handles;
-            currentGeom = after1R.geom;
-          }
-        }
-      } else if (after1.geom.valid) {
-        currentHandles = after1.handles;
-        currentGeom = after1.geom;
-      }
-    }
-
-    const geomAfterTL = { ...currentGeom };
-    const handlesAfterTL = currentHandles.info;
-
-    // =========================================================================
-    // CLOSED-LOOP AUTO-ZOOM CALIBRATION AFTER STEP 1:
-    // When Google Photos auto-zooms/widens the photo after dragging TL, the aspect
-    // ratio jumps from g1.aspect to currentGeom.aspect = g1.aspect * (remW / remH).
-    // From that ratio we measure the EXACT real cut Google Photos performed!
-    // =========================================================================
-    let effX = tlNeeded && tlMoved ? cropBox.x : 0;
-    let effY = tlNeeded && tlMoved ? cropBox.y : 0;
-    let closedLoopSource = 'nominal';
-
-    if (tlNeeded && tlMoved && g1.aspect > 0 && currentGeom.aspect > 0) {
-      if (!tlNeededX && tlNeededY && currentGeom.aspect > g1.aspect) {
-        const measuredRemY = g1.aspect / currentGeom.aspect;
-        const measuredCutY = 1 - measuredRemY;
-        if (measuredCutY >= 0 && measuredCutY <= 0.85 && Math.abs(measuredCutY - cropBox.y) <= 0.18) {
-          effY = measuredCutY;
-          closedLoopSource = 'aspect_ratio_vertical';
-        }
-      } else if (tlNeededX && !tlNeededY && currentGeom.aspect < g1.aspect) {
-        const measuredRemX = currentGeom.aspect / g1.aspect;
-        const measuredCutX = 1 - measuredRemX;
-        if (measuredCutX >= 0 && measuredCutX <= 0.85 && Math.abs(measuredCutX - cropBox.x) <= 0.18) {
-          effX = measuredCutX;
-          closedLoopSource = 'aspect_ratio_horizontal';
-        }
-      }
-    }
-
-    // =========================================================================
-    // STEP 2: BOTTOM-RIGHT HANDLE (ZESFgd) — Re-measured AFTER Google Photos auto-zoom!
-    // Uses ABSOLUTE target relative to (currentGeom.left, currentGeom.top) so there
-    // is zero ±11px grab-offset error.
-    // =========================================================================
-    if (brActuallyNeeded && currentGeom.valid) {
-      const remRightFrac = Math.min(1, cropBox.width / Math.max(0.05, 1 - effX));
-      const remBottomFrac = Math.min(1, cropBox.height / Math.max(0.05, 1 - effY));
-      const targetX2 = brNeededX ? currentGeom.left + remRightFrac * currentGeom.width : currentGeom.right;
-      const targetY2 = brNeededY ? currentGeom.top + remBottomFrac * currentGeom.height : currentGeom.bottom;
-      const dx2 = targetX2 - currentGeom.right;
-      const dy2 = targetY2 - currentGeom.bottom;
-
-      if (Math.abs(dx2) < 6 && Math.abs(dy2) < 6) {
-        brActuallyNeeded = false;
-      } else {
-        const freshRot = getRotationSliderRect();
-        const freshRotTop = freshRot ? freshRot.top : rotTop;
-        const grab2 = getSafeHandleGrabPoint('br', currentHandles.info.br, freshRotTop, false);
-        const trace2 = await simulatePointerDrag(
-          grab2.x,
-          grab2.y,
-          targetX2,
-          targetY2,
-          currentHandles.elements.br,
+      if (tlNeeded) {
+        const targetX1 = tlNeededX ? curGeom.left + box.x * curGeom.width : curGeom.left;
+        const targetY1 = tlNeededY ? curGeom.top + box.y * curGeom.height : curGeom.top;
+        const dx1 = targetX1 - curGeom.left;
+        const dy1 = targetY1 - curGeom.top;
+        const grab1 = getSafeHandleGrabPoint('tl', curHandles.info.tl, initialRotTop, false);
+        const trace1 = await simulatePointerDrag(
+          grab1.x,
+          grab1.y,
+          targetX1,
+          targetY1,
+          curHandles.elements.tl,
           22
         );
-        const after2 = await waitForHandlesStable(2200, 125);
-        brMoved = didGeometryChange(currentGeom, after2.geom);
-        stepsLog.push({
-          step: '2A_br_absolute_post_zoom',
-          closedLoopSource,
-          effOrigin: { effX: Number(effX.toFixed(4)), effY: Number(effY.toFixed(4)) },
-          remainingFrac: { right: Number(remRightFrac.toFixed(4)), bottom: Number(remBottomFrac.toFixed(4)) },
-          requestedDelta: { dx: Math.round(dx2), dy: Math.round(dy2) },
-          absoluteTarget: { x: Math.round(targetX2), y: Math.round(targetY2) },
-          grabPoint: grab2,
-          rotTop: freshRotTop ? Math.round(freshRotTop) : null,
-          trace: trace2,
-          settleMs: after2.elapsedMs,
-          geomBefore: currentGeom,
-          geomAfter: after2.geom,
-          frameRectAfter: after2.frameRect,
-          moved: brMoved,
+        const after1 = await waitForHandlesStable(2200, 125);
+        tlMoved = didGeometryChange(curGeom, after1.geom);
+        passSteps.push({
+          step: passPrefix + '_1A_tl_absolute_target',
+          requestedDelta: { dx: Math.round(dx1), dy: Math.round(dy1) },
+          absoluteTarget: { x: Math.round(targetX1), y: Math.round(targetY1) },
+          grabPoint: grab1,
+          trace: trace1,
+          settleMs: after1.elapsedMs,
+          geomBefore: curGeom,
+          geomAfter: after1.geom,
+          frameRectAfter: after1.frameRect,
+          moved: tlMoved,
         });
 
-        // Retry BR once from safe center if it didn't move when >=14px was requested
-        if (!brMoved && Math.hypot(dx2, dy2) >= 14) {
-          const freshH2 = after2.handles;
-          const freshG2 = after2.geom.valid ? after2.geom : currentGeom;
-          const retryTargetX2 = brNeededX ? freshG2.left + remRightFrac * freshG2.width : freshG2.right;
-          const retryTargetY2 = brNeededY ? freshG2.top + remBottomFrac * freshG2.height : freshG2.bottom;
-          const grab2Retry = getSafeHandleGrabPoint('br', freshH2.info.br, freshRotTop, true);
-          if (grab2Retry && freshH2.elements.br) {
-            const trace2R = await simulatePointerDrag(
-              grab2Retry.x,
-              grab2Retry.y,
-              retryTargetX2,
-              retryTargetY2,
-              freshH2.elements.br,
+        if (!tlMoved && Math.hypot(dx1, dy1) >= 12) {
+          const freshH = after1.handles;
+          const freshG = after1.geom.valid ? after1.geom : curGeom;
+          const retryTargetX1 = tlNeededX ? freshG.left + box.x * freshG.width : freshG.left;
+          const retryTargetY1 = tlNeededY ? freshG.top + box.y * freshG.height : freshG.top;
+          const grab1Retry = getSafeHandleGrabPoint('tl', freshH.info.tl, initialRotTop, true);
+          if (grab1Retry && freshH.elements.tl) {
+            const trace1R = await simulatePointerDrag(
+              grab1Retry.x,
+              grab1Retry.y,
+              retryTargetX1,
+              retryTargetY1,
+              freshH.elements.tl,
               24
             );
-            const after2R = await waitForHandlesStable(2200, 125);
-            brMoved = didGeometryChange(freshG2, after2R.geom);
-            stepsLog.push({
-              step: '2B_br_center_retry',
-              requestedDelta: { dx: Math.round(retryTargetX2 - freshG2.right), dy: Math.round(retryTargetY2 - freshG2.bottom) },
-              absoluteTarget: { x: Math.round(retryTargetX2), y: Math.round(retryTargetY2) },
-              grabPoint: grab2Retry,
-              trace: trace2R,
-              settleMs: after2R.elapsedMs,
-              geomAfter: after2R.geom,
-              frameRectAfter: after2R.frameRect,
-              moved: brMoved,
+            const after1R = await waitForHandlesStable(2200, 125);
+            tlMoved = didGeometryChange(freshG, after1R.geom);
+            passSteps.push({
+              step: passPrefix + '_1B_tl_center_retry',
+              requestedDelta: { dx: Math.round(retryTargetX1 - freshG.left), dy: Math.round(retryTargetY1 - freshG.top) },
+              absoluteTarget: { x: Math.round(retryTargetX1), y: Math.round(retryTargetY1) },
+              grabPoint: grab1Retry,
+              trace: trace1R,
+              settleMs: after1R.elapsedMs,
+              geomAfter: after1R.geom,
+              frameRectAfter: after1R.frameRect,
+              moved: tlMoved,
             });
-            if (after2R.geom.valid) {
-              currentHandles = after2R.handles;
-              currentGeom = after2R.geom;
+            if (after1R.geom.valid) {
+              curHandles = after1R.handles;
+              curGeom = after1R.geom;
             }
           }
-        } else if (after2.geom.valid) {
-          currentHandles = after2.handles;
-          currentGeom = after2.geom;
+        } else if (after1.geom.valid) {
+          curHandles = after1.handles;
+          curGeom = after1.geom;
+        }
+      }
+
+      const geomAfterTL = { ...curGeom };
+      const handlesAfterTL = curHandles.info;
+
+      // Closed-loop auto-zoom calibration from actual post-TL aspect shift
+      let effX = tlNeeded && tlMoved ? box.x : 0;
+      let effY = tlNeeded && tlMoved ? box.y : 0;
+      let closedLoopSource = 'nominal';
+
+      if (tlNeeded && tlMoved && startGeom.aspect > 0 && curGeom.aspect > 0) {
+        if (!tlNeededX && tlNeededY && curGeom.aspect > startGeom.aspect) {
+          const measuredRemY = startGeom.aspect / curGeom.aspect;
+          const measuredCutY = 1 - measuredRemY;
+          if (measuredCutY >= 0 && measuredCutY <= 0.85 && Math.abs(measuredCutY - box.y) <= 0.18) {
+            effY = measuredCutY;
+            closedLoopSource = 'aspect_ratio_vertical';
+          }
+        } else if (tlNeededX && !tlNeededY && curGeom.aspect < startGeom.aspect) {
+          const measuredRemX = curGeom.aspect / startGeom.aspect;
+          const measuredCutX = 1 - measuredRemX;
+          if (measuredCutX >= 0 && measuredCutX <= 0.85 && Math.abs(measuredCutX - box.x) <= 0.18) {
+            effX = measuredCutX;
+            closedLoopSource = 'aspect_ratio_horizontal';
+          }
+        }
+      }
+
+      if (brActuallyNeeded && curGeom.valid) {
+        const remRightFrac = Math.min(1, box.width / Math.max(0.05, 1 - effX));
+        const remBottomFrac = Math.min(1, box.height / Math.max(0.05, 1 - effY));
+        const targetX2 = brNeededX ? curGeom.left + remRightFrac * curGeom.width : curGeom.right;
+        const targetY2 = brNeededY ? curGeom.top + remBottomFrac * curGeom.height : curGeom.bottom;
+        const dx2 = targetX2 - curGeom.right;
+        const dy2 = targetY2 - curGeom.bottom;
+
+        if (Math.abs(dx2) < 5 && Math.abs(dy2) < 5) {
+          brActuallyNeeded = false;
+        } else {
+          const freshRot = getRotationSliderRect();
+          const freshRotTop = freshRot ? freshRot.top : initialRotTop;
+          const grab2 = getSafeHandleGrabPoint('br', curHandles.info.br, freshRotTop, false);
+          const trace2 = await simulatePointerDrag(
+            grab2.x,
+            grab2.y,
+            targetX2,
+            targetY2,
+            curHandles.elements.br,
+            22
+          );
+          const after2 = await waitForHandlesStable(2200, 125);
+          brMoved = didGeometryChange(curGeom, after2.geom);
+          passSteps.push({
+            step: passPrefix + '_2A_br_absolute_post_zoom',
+            closedLoopSource,
+            effOrigin: { effX: Number(effX.toFixed(4)), effY: Number(effY.toFixed(4)) },
+            remainingFrac: { right: Number(remRightFrac.toFixed(4)), bottom: Number(remBottomFrac.toFixed(4)) },
+            requestedDelta: { dx: Math.round(dx2), dy: Math.round(dy2) },
+            absoluteTarget: { x: Math.round(targetX2), y: Math.round(targetY2) },
+            grabPoint: grab2,
+            rotTop: freshRotTop ? Math.round(freshRotTop) : null,
+            trace: trace2,
+            settleMs: after2.elapsedMs,
+            geomBefore: curGeom,
+            geomAfter: after2.geom,
+            frameRectAfter: after2.frameRect,
+            moved: brMoved,
+          });
+
+          if (!brMoved && Math.hypot(dx2, dy2) >= 12) {
+            const freshH2 = after2.handles;
+            const freshG2 = after2.geom.valid ? after2.geom : curGeom;
+            const retryTargetX2 = brNeededX ? freshG2.left + remRightFrac * freshG2.width : freshG2.right;
+            const retryTargetY2 = brNeededY ? freshG2.top + remBottomFrac * freshG2.height : freshG2.bottom;
+            const grab2Retry = getSafeHandleGrabPoint('br', freshH2.info.br, freshRotTop, true);
+            if (grab2Retry && freshH2.elements.br) {
+              const trace2R = await simulatePointerDrag(
+                grab2Retry.x,
+                grab2Retry.y,
+                retryTargetX2,
+                retryTargetY2,
+                freshH2.elements.br,
+                24
+              );
+              const after2R = await waitForHandlesStable(2200, 125);
+              brMoved = didGeometryChange(freshG2, after2R.geom);
+              passSteps.push({
+                step: passPrefix + '_2B_br_center_retry',
+                requestedDelta: { dx: Math.round(retryTargetX2 - freshG2.right), dy: Math.round(retryTargetY2 - freshG2.bottom) },
+                absoluteTarget: { x: Math.round(retryTargetX2), y: Math.round(retryTargetY2) },
+                grabPoint: grab2Retry,
+                trace: trace2R,
+                settleMs: after2R.elapsedMs,
+                geomAfter: after2R.geom,
+                frameRectAfter: after2R.frameRect,
+                moved: brMoved,
+              });
+              if (after2R.geom.valid) {
+                curHandles = after2R.handles;
+                curGeom = after2R.geom;
+              }
+            }
+          } else if (after2.geom.valid) {
+            curHandles = after2.handles;
+            curGeom = after2.geom;
+          }
+
+          if (!brMoved && Math.abs(dy2) >= 12 && Math.abs(dx2) <= 18 && curHandles.elements.bl) {
+            const grabBl = getSafeHandleGrabPoint('bl', curHandles.info.bl, freshRotTop, false);
+            const blTargetY = curGeom.top + remBottomFrac * curGeom.height;
+            if (grabBl) {
+              const traceBl = await simulatePointerDrag(
+                grabBl.x,
+                grabBl.y,
+                curGeom.left,
+                blTargetY,
+                curHandles.elements.bl,
+                22
+              );
+              const afterBl = await waitForHandlesStable(2200, 125);
+              brMoved = didGeometryChange(curGeom, afterBl.geom);
+              passSteps.push({
+                step: passPrefix + '_2C_bl_bottom_fallback',
+                requestedDelta: { dx: 0, dy: Math.round(blTargetY - curGeom.bottom) },
+                absoluteTarget: { x: Math.round(curGeom.left), y: Math.round(blTargetY) },
+                grabPoint: grabBl,
+                trace: traceBl,
+                settleMs: afterBl.elapsedMs,
+                geomAfter: afterBl.geom,
+                frameRectAfter: afterBl.frameRect,
+                moved: brMoved,
+              });
+              if (afterBl.geom.valid) {
+                curHandles = afterBl.handles;
+                curGeom = afterBl.geom;
+              }
+            }
+          }
+        }
+      }
+
+      return {
+        handles: curHandles,
+        geom: curGeom,
+        geomAfterTL,
+        handlesAfterTL,
+        tlNeeded,
+        brNeeded: brActuallyNeeded,
+        tlMoved,
+        brMoved,
+        closedLoopSource,
+        steps: passSteps,
+      };
+    }
+
+    /**
+     * Captures the interior of the current Google Photos crop frame (inset 4px on all sides to exclude
+     * the 2px white crop border & corner L-brackets) and runs local pixel-edge inspection.
+     */
+    async function captureAndInspectCroppedInset(geom) {
+      const inset = 4;
+      const rect = {
+        left: geom.left + inset,
+        top: geom.top + inset,
+        width: Math.max(40, geom.width - inset * 2),
+        height: Math.max(40, geom.height - inset * 2),
+      };
+      const cap = await captureRectCanvas(rect);
+      const ctx = cap.canvas.getContext('2d', { willReadFrequently: true });
+      const imgData = ctx.getImageData(0, 0, cap.canvas.width, cap.canvas.height);
+      const edgeCheck = window.PhotoClipperEngine.inspectCroppedFrameEdgesRGBA(
+        imgData.data,
+        cap.canvas.width,
+        cap.canvas.height,
+        { origBgRgb }
+      );
+      return { canvas: cap.canvas, rect: roundRect(rect), edgeCheck };
+    }
+
+    // =========================================================================
+    // PASS 1: Initial 2-handle crop
+    // =========================================================================
+    const pass1 = await performTwoHandleCropPass(cropBox, h1, g1, rotTop, 'pass1', 0.012);
+    const stepsLog = [...pass1.steps];
+    let currentHandles = pass1.handles;
+    let currentGeom = pass1.geom;
+    const tlNeeded = pass1.tlNeeded;
+    const brActuallyNeeded = pass1.brNeeded;
+    const tlMoved = pass1.tlMoved;
+    const brMoved = pass1.brMoved;
+    const anyHandleMoved = tlMoved || brMoved;
+    const allNeededHandlesMoved = (!tlNeeded || tlMoved) && (!brActuallyNeeded || brMoved);
+    const partialCrop = anyHandleMoved && !allNeededHandlesMoved;
+
+    const pass1AspectErrorPct =
+      expectedAspect > 0 && currentGeom.aspect > 0
+        ? Number(((Math.abs(currentGeom.aspect - expectedAspect) / expectedAspect) * 100).toFixed(1))
+        : null;
+
+    // =========================================================================
+    // POST-CROP VISUAL VERIFICATION & AUTO-REFINEMENT (PASS 2)
+    // =========================================================================
+    let pass1VisualCheck = null;
+    let visionVerifyResult = null;
+    let refineBoxUsed = null;
+    let refineReason = null;
+    let pass2Applied = false;
+    let pass2VisualCheck = null;
+
+    if (enableVisualVerify && anyHandleMoved && currentGeom.valid && currentGeom.width >= 90 && currentGeom.height >= 90) {
+      try {
+        updateFloatingBadgeState('running', 'Memverifikasi hasil crop secara visual...');
+        const v1 = await captureAndInspectCroppedInset(currentGeom);
+        pass1VisualCheck = {
+          rect: v1.rect,
+          ...v1.edgeCheck,
+        };
+
+        // Call Gemini Vision visual check when edges are suspicious, local found residual bars, or aspect drifted > 1.8%
+        const shouldCallVisionVerify =
+          engine !== 'local' &&
+          (v1.edgeCheck.needsRefine ||
+            v1.edgeCheck.suspicious ||
+            (pass1AspectErrorPct !== null && pass1AspectErrorPct > 1.8));
+
+        if (shouldCallVisionVerify) {
+          const verifyPayload = prepareImageForVisionApi(v1.canvas, 640, 0.78);
+          const vResp = await chrome.runtime.sendMessage({
+            type: 'ANALYZE_SCREENSHOT_API',
+            runId,
+            imageBase64: verifyPayload.base64,
+            mimeType: 'image/jpeg',
+            mode: 'verify_crop',
+            timeoutMs: 11000,
+          });
+          if (vResp && vResp.ok && vResp.data) {
+            visionVerifyResult = {
+              ok: true,
+              cropClean: Boolean(vResp.data.cropClean),
+              cropBox: vResp.data.cropBox,
+              cropBoxValid: Boolean(vResp.data.cropBoxValid),
+              confidence: vResp.data.confidence,
+              modelUsed: vResp.data.modelUsed,
+              reasoning: vResp.data.reasoning,
+            };
+          } else {
+            visionVerifyResult = {
+              ok: false,
+              error: (vResp && vResp.error) || 'Verifikasi Vision dilewati/gagal.',
+            };
+          }
         }
 
-        // Secondary fallback: if BR still didn't move and horizontal crop is tiny, try BL (cYB6Fd) upward to absolute targetY2
-        if (!brMoved && Math.abs(dy2) >= 14 && Math.abs(dx2) <= 18 && currentHandles.elements.bl) {
-          const grabBl = getSafeHandleGrabPoint('bl', currentHandles.info.bl, freshRotTop, false);
-          const blTargetY = currentGeom.top + remBottomFrac * currentGeom.height;
-          if (grabBl) {
-            const traceBl = await simulatePointerDrag(
-              grabBl.x,
-              grabBl.y,
-              currentGeom.left,
-              blTargetY,
-              currentHandles.elements.bl,
-              22
-            );
-            const afterBl = await waitForHandlesStable(2200, 125);
-            brMoved = didGeometryChange(currentGeom, afterBl.geom);
-            stepsLog.push({
-              step: '2C_bl_bottom_fallback',
-              requestedDelta: { dx: 0, dy: Math.round(blTargetY - currentGeom.bottom) },
-              absoluteTarget: { x: Math.round(currentGeom.left), y: Math.round(blTargetY) },
-              grabPoint: grabBl,
-              trace: traceBl,
-              settleMs: afterBl.elapsedMs,
-              geomAfter: afterBl.geom,
-              frameRectAfter: afterBl.frameRect,
-              moved: brMoved,
-            });
-            if (afterBl.geom.valid) {
-              currentHandles = afterBl.handles;
-              currentGeom = afterBl.geom;
+        // Clamp any side trim to at most 18% of Pass 1 frame so Pass 2 never over-cuts actual photo content
+        const clampTrimBox = (rawBox, maxPerSide = 0.18) => {
+          const l = Math.min(maxPerSide, Math.max(0, rawBox.x || 0));
+          const t = Math.min(maxPerSide, Math.max(0, rawBox.y || 0));
+          const r = Math.min(maxPerSide, Math.max(0, 1 - ((rawBox.x || 0) + (rawBox.width || 1))));
+          const b = Math.min(maxPerSide, Math.max(0, 1 - ((rawBox.y || 0) + (rawBox.height || 1))));
+          return {
+            x: Number(l.toFixed(4)),
+            y: Number(t.toFixed(4)),
+            width: Number(Math.max(0.55, 1 - l - r).toFixed(4)),
+            height: Number(Math.max(0.55, 1 - t - b).toFixed(4)),
+          };
+        };
+
+        let candidateRefine = null;
+
+        if (visionVerifyResult && visionVerifyResult.ok && !visionVerifyResult.cropClean && visionVerifyResult.cropBoxValid && visionVerifyResult.cropBox) {
+          candidateRefine = clampTrimBox(visionVerifyResult.cropBox, 0.18);
+          refineReason = 'vision_visual_residual_trim';
+        } else if (v1.edgeCheck.needsRefine && !(visionVerifyResult && visionVerifyResult.ok && visionVerifyResult.cropClean)) {
+          candidateRefine = clampTrimBox(v1.edgeCheck.trimBox, 0.18);
+          refineReason = 'local_visual_residual_trim';
+        } else if (
+          snappedRatioInfo &&
+          snappedRatioInfo.snapped &&
+          snappedRatioInfo.targetAspect &&
+          pass1AspectErrorPct !== null &&
+          pass1AspectErrorPct > 1.8 &&
+          pass1AspectErrorPct <= 7.5
+        ) {
+          // Edges are clean, but auto-zoom caused slight aspect drift vs snapped standard ratio — converge inward cleanly!
+          const curA = currentGeom.aspect;
+          const tgtA = snappedRatioInfo.targetAspect;
+          if (curA < tgtA) {
+            // Frame is slightly too tall → trim top/bottom symmetrically (max 6% per side)
+            const targetHFrac = curA / tgtA;
+            const trimEach = Math.min(0.06, Math.max(0, (1 - targetHFrac) / 2));
+            if (trimEach >= 0.008) {
+              candidateRefine = {
+                x: 0,
+                y: Number(trimEach.toFixed(4)),
+                width: 1,
+                height: Number((1 - trimEach * 2).toFixed(4)),
+              };
+              refineReason = 'standard_ratio_aspect_convergence_vertical';
+            }
+          } else if (curA > tgtA) {
+            // Frame is slightly too wide → trim left/right symmetrically (max 6% per side)
+            const targetWFrac = tgtA / curA;
+            const trimEach = Math.min(0.06, Math.max(0, (1 - targetWFrac) / 2));
+            if (trimEach >= 0.008) {
+              candidateRefine = {
+                x: Number(trimEach.toFixed(4)),
+                y: 0,
+                width: Number((1 - trimEach * 2).toFixed(4)),
+                height: 1,
+              };
+              refineReason = 'standard_ratio_aspect_convergence_horizontal';
             }
           }
         }
+
+        // If edge-trim candidate lands close to a standard ratio, snap the Pass 2 refinement gently too!
+        if (candidateRefine && snapStandardRatio && window.PhotoClipperEngine.snapCropBoxToStandardAspectRatio) {
+          const postRefineSnap = window.PhotoClipperEngine.snapCropBoxToStandardAspectRatio(
+            candidateRefine,
+            currentGeom.aspect,
+            { tolerancePct: 0.03 }
+          );
+          if (postRefineSnap.snapped && postRefineSnap.cropBox.x >= 0 && postRefineSnap.cropBox.y >= 0) {
+            candidateRefine = clampTrimBox(postRefineSnap.cropBox, 0.18);
+          }
+        }
+
+        if (candidateRefine) {
+          const leftPx = candidateRefine.x * currentGeom.width;
+          const topPx = candidateRefine.y * currentGeom.height;
+          const rightPx = Math.max(0, 1 - (candidateRefine.x + candidateRefine.width)) * currentGeom.width;
+          const bottomPx = Math.max(0, 1 - (candidateRefine.y + candidateRefine.height)) * currentGeom.height;
+          const maxDeltaPx = Math.max(leftPx, topPx, rightPx, bottomPx);
+
+          if (maxDeltaPx >= 5) {
+            refineBoxUsed = candidateRefine;
+            updateFloatingBadgeState('running', 'Menyesuaikan ulang bingkai (tahap 2)...');
+            await window.PhotoClipperLogger.appendLog({
+              runId,
+              level: 'STEP',
+              stage: 'CROP_DRAG',
+              message:
+                'Verifikasi visual menemukan penyesuaian (' + refineReason + ', maks ' + Math.round(maxDeltaPx) + 'px). Menjalankan crop tahap 2...',
+              details: {
+                refineReason,
+                refineBox: refineBoxUsed,
+                deltaPx: { left: Math.round(leftPx), top: Math.round(topPx), right: Math.round(rightPx), bottom: Math.round(bottomPx) },
+                pass1VisualCheck,
+                visionVerifyResult,
+              },
+            });
+
+            const freshRot2 = getRotationSliderRect();
+            const freshRotTop2 = freshRot2 ? freshRot2.top : rotTop;
+            const pass2 = await performTwoHandleCropPass(
+              refineBoxUsed,
+              currentHandles,
+              currentGeom,
+              freshRotTop2,
+              'pass2',
+              0.008
+            );
+            stepsLog.push(...pass2.steps);
+            if (pass2.geom && pass2.geom.valid) {
+              currentHandles = pass2.handles;
+              currentGeom = pass2.geom;
+              pass2Applied = pass2.tlMoved || pass2.brMoved;
+            }
+
+            // Final post-Pass-2 visual verification capture
+            if (currentGeom.valid) {
+              const v2 = await captureAndInspectCroppedInset(currentGeom);
+              pass2VisualCheck = {
+                rect: v2.rect,
+                ...v2.edgeCheck,
+              };
+            }
+          }
+        }
+
+        await window.PhotoClipperLogger.appendLog({
+          runId,
+          level: (pass2VisualCheck ? pass2VisualCheck.clean : pass1VisualCheck.clean) ? 'SUCCESS' : 'INFO',
+          stage: 'CROP_DRAG',
+          message: pass2Applied
+            ? 'Verifikasi visual tahap 2 selesai (bersih=' + Boolean(pass2VisualCheck && pass2VisualCheck.clean) + ', rasio akhir=' + currentGeom.aspect + ').'
+            : 'Verifikasi visual tahap 1 selesai: ' + (visionVerifyResult && visionVerifyResult.ok ? visionVerifyResult.reasoning : pass1VisualCheck.reasoning),
+          details: {
+            pass1AspectErrorPct,
+            pass1VisualCheck,
+            visionVerifyResult,
+            refineReason,
+            refineBoxUsed,
+            pass2Applied,
+            pass2VisualCheck,
+          },
+        });
+      } catch (verifyErr) {
+        await window.PhotoClipperLogger.appendLog({
+          runId,
+          level: 'WARN',
+          stage: 'CROP_DRAG',
+          message: 'Verifikasi visual pasca-crop dilewati karena galat ringan: ' + String(verifyErr && (verifyErr.detail || verifyErr.message || verifyErr)),
+        });
       }
     }
 
@@ -2583,9 +3206,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         ? Number(((Math.abs(finalGeom.aspect - expectedAspect) / expectedAspect) * 100).toFixed(1))
         : null;
 
-    const anyHandleMoved = tlMoved || brMoved;
-    const allNeededHandlesMoved = (!tlNeeded || tlMoved) && (!brActuallyNeeded || brMoved);
-    const partialCrop = anyHandleMoved && !allNeededHandlesMoved;
+    const finalVisualClean = pass2Applied
+      ? Boolean(pass2VisualCheck && pass2VisualCheck.clean)
+      : visionVerifyResult && visionVerifyResult.ok
+        ? Boolean(visionVerifyResult.cropClean)
+        : Boolean(!pass1VisualCheck || pass1VisualCheck.clean);
 
     await window.PhotoClipperLogger.appendLog({
       runId,
@@ -2593,7 +3218,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       stage: 'CROP_DRAG',
       errorCode: !anyHandleMoved && (tlNeeded || brActuallyNeeded) ? 'ERR_CROP_DRAG_NO_EFFECT' : undefined,
       message: allNeededHandlesMoved
-        ? 'Bingkai crop terverifikasi DOM (rasio ' + g1.aspect + ' → ' + finalGeom.aspect + ', target ' + expectedAspect + ', selisih ' + aspectErrorPct + '%, visual ' + Math.round(visualChangeRatio * 100) + '%).'
+        ? 'Bingkai crop terverifikasi DOM & visual (rasio ' + g1.aspect + ' → ' + finalGeom.aspect + ', target ' + expectedAspect +
+          (snappedRatioInfo && snappedRatioInfo.snapped ? ' [' + snappedRatioInfo.matchedLabel + ']' : '') +
+          ', selisih ' + aspectErrorPct + '%, tahap=' + (pass2Applied ? 2 : 1) + ', bersih=' + finalVisualClean + ').'
         : partialCrop
           ? 'Sebagian tuas crop bergeser (atas=' + tlMoved + ', bawah=' + brMoved + '; rasio ' + g1.aspect + ' → ' + finalGeom.aspect + ').'
           : 'Tidak ada tuas crop Google Photos yang bergeser secara terukur (atas=' + tlMoved + ', bawah=' + brMoved + ').',
@@ -2604,17 +3231,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         brMoved,
         allNeededHandlesMoved,
         partialCrop,
-        closedLoopSource,
+        closedLoopSource: pass1.closedLoopSource,
+        snappedRatioInfo,
+        pass2Applied,
+        finalVisualClean,
+        pass1VisualCheck,
+        visionVerifyResult,
+        pass2VisualCheck,
         aspectProgression: {
           before: g1.aspect,
-          afterTL: geomAfterTL.aspect,
-          afterBR: finalGeom.aspect,
+          afterTL: pass1.geomAfterTL.aspect,
+          afterPass1: pass1.geom.aspect,
+          afterFinal: finalGeom.aspect,
           expected: expectedAspect,
+          pass1AspectErrorPct,
           aspectErrorPct,
         },
         visualChangeRatio,
         frameRectAfter: finalFrameRect,
-        handlesAfterTL,
+        handlesAfterTL: pass1.handlesAfterTL,
         grabHandlesAfter: currentHandles.info,
         stepsLog,
       },
@@ -2637,11 +3272,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       brMoved,
       allNeededHandlesMoved,
       partialCrop,
-      closedLoopSource,
+      closedLoopSource: pass1.closedLoopSource,
       aspectBefore: g1.aspect,
       aspectAfter: finalGeom.aspect,
       expectedAspect,
       aspectErrorPct,
+      snappedRatioInfo,
+      pass2Applied,
+      finalVisualClean,
+      pass1VisualCheck,
+      visionVerifyResult,
+      pass2VisualCheck,
       stepsLog,
       grabHandlesAfter: currentHandles.info,
     };
@@ -2956,8 +3597,45 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         };
       }
 
+      // Snap detected crop box cleanly to standard Google Photos aspect ratio (16:9, 9:16, 5:4, 4:5, 4:3, 3:4, 3:2, 2:3, 1:1)
+      let snappedRatioInfo = null;
+      if (needsCrop && snapStandardRatio && window.PhotoClipperEngine.snapCropBoxToStandardAspectRatio) {
+        const beforeSnapBox = { ...finalCropBox };
+        snappedRatioInfo = window.PhotoClipperEngine.snapCropBoxToStandardAspectRatio(
+          finalCropBox,
+          preEditAspectRatio,
+          { localCropBox: hasUsableLocalBox ? localResult.cropBox : null }
+        );
+        if (snappedRatioInfo.snapped) {
+          finalCropBox = snappedRatioInfo.cropBox;
+          markStep('snap_standard_ratio', {
+            matched: snappedRatioInfo.matchedLabel,
+            rawAspect: snappedRatioInfo.rawAspect,
+            finalAspect: snappedRatioInfo.finalAspect,
+            errorBeforePct: snappedRatioInfo.errorBeforePct,
+          });
+          await window.PhotoClipperLogger.appendLog({
+            runId,
+            level: 'STEP',
+            stage: 'DETECT',
+            message:
+              'Rasio foto mendekati standar ' + snappedRatioInfo.matchedLabel +
+              ' (mentah ' + snappedRatioInfo.rawAspect + ' → ' + snappedRatioInfo.finalAspect +
+              ', selisih awal ' + snappedRatioInfo.errorBeforePct + '%). Menyesuaikan bingkai ke rasio standar.',
+            details: { beforeSnapBox, snappedRatioInfo },
+          });
+        }
+      }
+
       await chrome.runtime.sendMessage({ type: 'SET_BADGE', status: 'running' });
-      updateFloatingBadgeState('running', isCropOnly ? 'Menggeser bingkai crop...' : 'Menerapkan ke Google Photos...');
+      updateFloatingBadgeState(
+        'running',
+        snappedRatioInfo && snappedRatioInfo.snapped
+          ? 'Menggeser bingkai (' + snappedRatioInfo.matchedLabel + ')...'
+          : isCropOnly
+            ? 'Menggeser bingkai crop...'
+            : 'Menerapkan ke Google Photos...'
+      );
 
       let copiedToClipboard = false;
       let wroteDescription = false;
@@ -3027,7 +3705,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       let dragResult = null;
       if (needsCrop) {
-        dragResult = await applyInPlaceGooglePhotosCrop(finalCropBox, preEditAspectRatio, runId);
+        dragResult = await applyInPlaceGooglePhotosCrop(finalCropBox, preEditAspectRatio, runId, {
+          engine,
+          snappedRatioInfo,
+          origBgRgb: localResult && localResult.bgRgb,
+          visualVerifyCrop,
+        });
         markStep('crop_drag', {
           tlMoved: dragResult.tlMoved,
           brMoved: dragResult.brMoved,
@@ -3035,6 +3718,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           aspectAfter: dragResult.aspectAfter,
           expectedAspect: dragResult.expectedAspect,
           aspectErrorPct: dragResult.aspectErrorPct,
+          pass2Applied: dragResult.pass2Applied,
+          finalVisualClean: dragResult.finalVisualClean,
         });
       }
 
@@ -3066,7 +3751,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           stage: 'BADGE',
           durationMs: elapsed,
           message: 'Proses selesai dengan peringatan (' + elapsed + 'ms): ' + warnSummary,
-          details: { mode, engine, cropBoxSource, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, dragResult, timeline },
+          details: { mode, engine, cropBoxSource, snappedRatioInfo, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, dragResult, timeline },
         });
         showToast(
           'warn',
@@ -3087,20 +3772,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         };
       }
 
-      const accText = dragResult && dragResult.aspectErrorPct != null ? ', selisih ' + dragResult.aspectErrorPct + '%' : '';
+      const ratioTag = snappedRatioInfo && snappedRatioInfo.snapped ? 'Rasio ' + snappedRatioInfo.matchedLabel : '';
+      const verifyTag =
+        dragResult && visualVerifyCrop
+          ? dragResult.pass2Applied
+            ? 'Verifikasi visual rapi (2 tahap)'
+            : dragResult.finalVisualClean
+              ? 'Verifikasi visual bersih'
+              : 'Verifikasi visual selesai'
+          : '';
+      const accTag = dragResult && dragResult.aspectErrorPct != null ? 'selisih ' + dragResult.aspectErrorPct + '%' : '';
+      const cropMetaParts = [ratioTag, verifyTag, accTag].filter(Boolean);
+      const cropMetaStr = cropMetaParts.length ? ' (' + cropMetaParts.join(' · ') + ')' : '';
+
       let successSummary = '';
       if (isCropOnly) {
-        successSummary = 'Bingkai crop terverifikasi (' + cropBoxSource + accText + ').';
+        successSummary = 'Bingkai crop terverifikasi' + cropMetaStr + '.';
       } else if (isDescribeOnly) {
         successSummary = wroteDescription
           ? 'Deskripsi "' + finalDescription + '" ditulis' + (copiedToClipboard ? ' & disalin ke clipboard.' : '.')
           : 'Disalin ke clipboard: "' + finalDescription + '" — tekan Ctrl+V di kolom Deskripsi setelah keluar dari Edit.';
       } else if (engine === 'local') {
-        successSummary = 'Bingkai crop terverifikasi via Mesin Lokal' + (accText ? ' (' + accText.slice(2) + ')' : '') + '.';
+        successSummary = 'Bingkai crop terverifikasi via Mesin Lokal' + cropMetaStr + '.';
       } else if (wroteDescription) {
-        successSummary = 'Deskripsi "' + finalDescription + '" ditulis' + (copiedToClipboard ? ' & disalin' : '') + ' · Crop terverifikasi' + (accText ? ' (' + accText.slice(2) + ')' : '') + '.';
+        successSummary = 'Deskripsi "' + finalDescription + '" ditulis' + (copiedToClipboard ? ' & disalin' : '') + ' · Crop terverifikasi' + cropMetaStr + '.';
       } else {
-        successSummary = 'Crop terverifikasi' + (accText ? ' (' + accText.slice(2) + ')' : '') + ' · Disalin ke clipboard: "' + finalDescription + '" (Ctrl+V setelah Simpan).';
+        successSummary = 'Crop terverifikasi' + cropMetaStr + ' · Disalin ke clipboard: "' + finalDescription + '" (Ctrl+V setelah Simpan).';
       }
 
       await chrome.runtime.sendMessage({
@@ -3115,7 +3812,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         stage: 'BADGE',
         durationMs: elapsed,
         message: 'Alur "' + mode + '" berhasil & terverifikasi (' + elapsed + 'ms).',
-        details: { mode, engine, cropBoxSource, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, dragResult, timeline },
+        details: { mode, engine, cropBoxSource, snappedRatioInfo, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, dragResult, timeline },
       });
 
       showToast('success', 'PhotoClipper — Selesai', successSummary);
@@ -3125,7 +3822,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         updateFloatingBadgeState('idle', 'Siap di Google Photos');
       }, 6500);
 
-      return { ok: true, mode, engine, cropBoxSource, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox };
+      return { ok: true, mode, engine, cropBoxSource, snappedRatioInfo, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox };
     } catch (err) {
       const code = (err && err.code) || 'ERR_CROP_EDITOR_UNAVAILABLE';
       const title = (err && err.title) || 'Proses Gagal';
@@ -4097,6 +4794,20 @@ init();
       </div>
       <div class="row">
         <div>
+          <strong>Ikuti Rasio Foto Standar Otomatis</strong><br />
+          <small style="color:#64748b">Jika hasil deteksi mendekati rasio standar Google Photos (16:9, 9:16, 5:4, 4:5, 4:3, 3:4, 3:2, 2:3, 1:1 Persegi), rapikan tepat ke rasio tersebut.</small>
+        </div>
+        <input id="snap-standard-ratio" type="checkbox" checked />
+      </div>
+      <div class="row">
+        <div>
+          <strong>Verifikasi Visual &amp; Penyesuaian Tahap 2</strong><br />
+          <small style="color:#64748b">Setelah crop pertama, periksa lagi keempat tepi secara visual dan rapikan otomatis jika masih ada sisa bilah UI atau selisih rasio.</small>
+        </div>
+        <input id="visual-verify-crop" type="checkbox" checked />
+      </div>
+      <div class="row">
+        <div>
           <strong>Crop &amp; Deskripsi / Salin Otomatis (IG / FB)</strong><br />
           <small style="color:#64748b">Boleh 1 tombol (bawaan: 1) atau kombinasi Alt+huruf · Cadangan: ${manifestCropShortcut}</small>
         </div>
@@ -4139,11 +4850,15 @@ init();
   apiBaseUrl: ${JSON.stringify(apiBaseUrl)},
   detectionEngine: 'auto',
   autoCopyDescription: true,
+  snapStandardRatio: true,
+  visualVerifyCrop: true,
   shortcuts: ${JSON.stringify(defaultShortcutMap)},
 };
 
 const engineSelect = document.getElementById('detection-engine');
 const autoCopyCheckbox = document.getElementById('auto-copy-desc');
+const snapRatioCheckbox = document.getElementById('snap-standard-ratio');
+const visualVerifyCheckbox = document.getElementById('visual-verify-crop');
 const cropInput = document.getElementById('sc-crop');
 const cropOnlyInput = document.getElementById('sc-crop-only');
 const descInput = document.getElementById('sc-desc');
@@ -4219,6 +4934,8 @@ chrome.storage.local.get('photocropper_gp_settings').then((res) => {
   const s = (res && res.photocropper_gp_settings) || DEFAULT_SETTINGS;
   engineSelect.value = s.detectionEngine || DEFAULT_SETTINGS.detectionEngine;
   autoCopyCheckbox.checked = s.autoCopyDescription !== false;
+  snapRatioCheckbox.checked = s.snapStandardRatio !== false;
+  visualVerifyCheckbox.checked = s.visualVerifyCrop !== false;
   cropInput.value = (s.shortcuts && s.shortcuts.crop_and_describe) || DEFAULT_SETTINGS.shortcuts.crop_and_describe || '1';
   cropOnlyInput.value = (s.shortcuts && s.shortcuts.crop_only) || DEFAULT_SETTINGS.shortcuts.crop_only || '2';
   descInput.value = (s.shortcuts && s.shortcuts.describe_only) || DEFAULT_SETTINGS.shortcuts.describe_only || '3';
@@ -4230,6 +4947,8 @@ document.getElementById('btn-save').addEventListener('click', async () => {
     apiBaseUrl: apiInput.value.trim(),
     detectionEngine: engineSelect.value || 'auto',
     autoCopyDescription: Boolean(autoCopyCheckbox.checked),
+    snapStandardRatio: Boolean(snapRatioCheckbox.checked),
+    visualVerifyCrop: Boolean(visualVerifyCheckbox.checked),
     shortcuts: {
       crop_and_describe: cropInput.value.trim() || '1',
       crop_only: cropOnlyInput.value.trim() || '2',
@@ -4238,7 +4957,7 @@ document.getElementById('btn-save').addEventListener('click', async () => {
   };
   await chrome.storage.local.set({ photocropper_gp_settings: settings });
   msgEl.style.color = '#16a34a';
-  msgEl.textContent = 'Pengaturan berhasil disimpan ke browser (Mesin: ' + settings.detectionEngine + ', Salin otomatis: ' + (settings.autoCopyDescription ? 'Aktif' : 'Nonaktif') + ').';
+  msgEl.textContent = 'Pengaturan berhasil disimpan ke browser (Mesin: ' + settings.detectionEngine + ', Rasio standar: ' + (settings.snapStandardRatio ? 'Aktif' : 'Nonaktif') + ', Verifikasi visual: ' + (settings.visualVerifyCrop ? 'Aktif' : 'Nonaktif') + ').';
 });
 
 document.getElementById('btn-test-api').addEventListener('click', async () => {
@@ -4284,15 +5003,23 @@ document.getElementById('btn-chrome-shortcuts').addEventListener('click', () => 
      * Crop Saja (Semua Aplikasi)       : ${cropOnlyShortcut} (cadangan: ${manifestCropOnlyShortcut})
      * Deteksi & Salin Deskripsi Saja   : ${descShortcut} (cadangan: ${manifestDescShortcut})
 
-4. Auto-Copy Deskripsi ke Clipboard:
+4. Rasio Standar & Verifikasi Visual Tahap 2 (Baru di v${EXTENSION_VERSION}):
+   - Jika hasil deteksi mendekati rasio foto standar Google Photos (16:9, 9:16, 5:4,
+     4:5, 4:3, 3:4, 3:2, 2:3, atau 1:1 Persegi), PhotoClipper otomatis merapikan
+     bingkai crop agar pas mengikuti rasio standar tersebut.
+   - Setelah crop tahap 1, ekstensi memeriksa ulang keempat tepi hasil crop secara
+     visual (piksel + konfirmasi Gemini Vision bila perlu) dan langsung menjalankan
+     penyesuaian tahap 2 jika masih ada sisa bilah UI atau selisih rasio.
+
+5. Auto-Copy Deskripsi ke Clipboard:
    - Setiap kali akun Instagram (@username) atau Facebook (Nama Akun) terdeteksi,
      teks otomatis disalin ke clipboard (dan tombol cepat "📋 Salin" muncul di badge).
    - Saat foto sedang di mode Edit (/edit), Anda cukup klik Simpan lalu tempel (Ctrl+V)
      di kolom "Tambahkan deskripsi" Google Photos.
 
-5. Untuk debugging lebih lanjut, klik "Ekspor Log" di badge melayang atau popup.
-   File JSON mencatat status API, kesiapan kanvas WebGL editor, pemulihan tab
-   Pangkas otomatis, koordinat absolut 4 tuas, dan kalibrasi auto-zoom.
+6. Untuk debugging lebih lanjut, klik "Ekspor Log" di badge melayang atau popup.
+   File JSON mencatat status API, rasio standar, hasil verifikasi visual tahap 1 & 2,
+   koordinat absolut 4 tuas, dan kalibrasi auto-zoom.
 `;
 
   return [
