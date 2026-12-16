@@ -112,8 +112,8 @@ async function startServer() {
       }
 
       const visionModels = [
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, retries: 2 },
-        { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, retries: 1, timeoutMs: 16000 },
+        { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1, timeoutMs: 18000 },
       ];
 
       const isTransientError = (err: unknown): boolean => {
@@ -124,9 +124,19 @@ async function startServer() {
           status === 503 ||
           status === 429 ||
           status === 500 ||
-          /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|try again later/i.test(text)
+          status === 504 ||
+          /503|429|504|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|TIMEOUT|high demand|overloaded|try again later/i.test(text)
         );
       };
+
+      const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+        new Promise<T>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`TIMEOUT: ${label} melebihi ${Math.round(ms / 1000)} detik`)), ms);
+          promise.then(
+            (val) => { clearTimeout(timer); resolve(val); },
+            (err) => { clearTimeout(timer); reject(err); },
+          );
+        });
 
       const promptText =
         safeMode === 'crop_only'
@@ -183,25 +193,29 @@ async function startServer() {
       for (const candidate of visionModels) {
         for (let attempt = 1; attempt <= candidate.retries; attempt++) {
           try {
-            response = await ai.models.generateContent({
-              model: candidate.model,
-              contents: {
-                parts: [
-                  {
-                    inlineData: {
-                      mimeType: safeMime,
-                      data: cleanBase64,
+            response = await withTimeout(
+              ai.models.generateContent({
+                model: candidate.model,
+                contents: {
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: safeMime,
+                        data: cleanBase64,
+                      },
                     },
-                  },
-                  { text: promptText },
-                ],
-              },
-              config: {
-                thinkingConfig: { thinkingLevel: candidate.thinkingLevel },
-                responseMimeType: 'application/json',
-                responseSchema,
-              },
-            });
+                    { text: promptText },
+                  ],
+                },
+                config: {
+                  thinkingConfig: { thinkingLevel: candidate.thinkingLevel },
+                  responseMimeType: 'application/json',
+                  responseSchema,
+                },
+              }),
+              candidate.timeoutMs,
+              candidate.model,
+            );
             modelUsed = candidate.model;
             break;
           } catch (err) {
@@ -210,7 +224,7 @@ async function startServer() {
               throw err;
             }
             if (attempt < candidate.retries) {
-              await new Promise((r) => setTimeout(r, 1100 * attempt));
+              await new Promise((r) => setTimeout(r, 900 * attempt));
             }
           }
         }

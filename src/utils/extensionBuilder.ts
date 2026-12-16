@@ -13,7 +13,7 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.2.0';
+export const EXTENSION_VERSION = '1.2.2';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -42,11 +42,14 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
   const apiBaseUrl = sanitizeExtensionApiUrl(options.apiBaseUrl) || DEFAULT_EXTENSION_API_URL;
 
   const cropShortcut =
-    shortcuts.find((s) => s.id === 'crop_and_describe')?.combo ?? 'Alt+Shift+C';
+    shortcuts.find((s) => s.id === 'crop_and_describe')?.combo ?? '1';
   const cropOnlyShortcut =
-    shortcuts.find((s) => s.id === 'crop_only')?.combo ?? 'Alt+Shift+P';
+    shortcuts.find((s) => s.id === 'crop_only')?.combo ?? '2';
   const descShortcut =
-    shortcuts.find((s) => s.id === 'describe_only')?.combo ?? 'Alt+Shift+D';
+    shortcuts.find((s) => s.id === 'describe_only')?.combo ?? '3';
+  const manifestCropShortcut = toChromeManifestShortcut(cropShortcut, 'crop_and_describe');
+  const manifestCropOnlyShortcut = toChromeManifestShortcut(cropOnlyShortcut, 'crop_only');
+  const manifestDescShortcut = toChromeManifestShortcut(descShortcut, 'describe_only');
 
   const manifestObj = {
     manifest_version: 3,
@@ -56,6 +59,7 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       'Potong otomatis hasil screenshot Instagram/Facebook langsung di Google Photos dan tulis deskripsi akun secara otomatis.',
     permissions: ['activeTab', 'storage', 'scripting'],
     host_permissions: [
+      '<all_urls>',
       'https://photos.google.com/*',
       ...(apiBaseUrl ? [`${apiBaseUrl}/*`] : []),
     ],
@@ -87,19 +91,19 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     commands: {
       crop_and_describe: {
         suggested_key: {
-          default: toChromeManifestShortcut(cropShortcut),
+          default: manifestCropShortcut,
         },
         description: 'Crop screenshot & isi deskripsi akun otomatis di Google Photos',
       },
       crop_only: {
         suggested_key: {
-          default: toChromeManifestShortcut(cropOnlyShortcut),
+          default: manifestCropOnlyShortcut,
         },
         description: 'Crop area foto saja (Instagram, TikTok, Story, X, dll) tanpa deskripsi',
       },
       describe_only: {
         suggested_key: {
-          default: toChromeManifestShortcut(descShortcut),
+          default: manifestDescShortcut,
         },
         description: 'Isi kolom Tambahkan deskripsi akun Instagram/Facebook saja',
       },
@@ -600,15 +604,37 @@ async function fetchJsonWithDiagnostics(url, fetchOptions, timeoutMs = 22000) {
 
 chrome.runtime.onInstalled.addListener(async (details) => {
   const existing = await chrome.storage.local.get('photocropper_gp_settings');
-  const prevApiUrl = existing.photocropper_gp_settings && existing.photocropper_gp_settings.apiBaseUrl;
+  const prev = existing.photocropper_gp_settings;
+  const prevApiUrl = prev && prev.apiBaseUrl;
   const isLegacyPreviewUrl = typeof prevApiUrl === 'string' && /https:\\/\\/ais-(dev|pre)-/i.test(prevApiUrl);
-  if (!existing.photocropper_gp_settings) {
+  const LEGACY_DEFAULTS = {
+    crop_and_describe: 'Alt+Shift+C',
+    crop_only: 'Alt+Shift+P',
+    describe_only: 'Alt+Shift+D',
+    reset_crop: 'Alt+Shift+R',
+    export_logs: 'Alt+Shift+L',
+  };
+  if (!prev) {
     await chrome.storage.local.set({ photocropper_gp_settings: DEFAULT_SETTINGS });
-  } else if ((!prevApiUrl || isLegacyPreviewUrl) && DEFAULT_SETTINGS.apiBaseUrl) {
+  } else {
+    const prevShortcuts = prev.shortcuts || {};
+    const mergedShortcuts = { ...DEFAULT_SETTINGS.shortcuts };
+    for (const [k, v] of Object.entries(prevShortcuts)) {
+      if (typeof v !== 'string' || !v.trim()) continue;
+      // Upgrade untouched legacy 3-key defaults automatically to the new easy 1-key defaults
+      if (LEGACY_DEFAULTS[k] && v.toLowerCase() === LEGACY_DEFAULTS[k].toLowerCase()) {
+        continue;
+      }
+      mergedShortcuts[k] = v;
+    }
+    const nextApiUrl = (!prevApiUrl || isLegacyPreviewUrl) && DEFAULT_SETTINGS.apiBaseUrl
+      ? DEFAULT_SETTINGS.apiBaseUrl
+      : prevApiUrl;
     await chrome.storage.local.set({
       photocropper_gp_settings: {
-        ...existing.photocropper_gp_settings,
-        apiBaseUrl: DEFAULT_SETTINGS.apiBaseUrl,
+        ...prev,
+        apiBaseUrl: nextApiUrl,
+        shortcuts: mergedShortcuts,
       },
     });
   }
@@ -768,7 +794,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           mimeType: msg.mimeType || 'image/jpeg',
           mode: reqMode,
         }),
-      }, 24000);
+      }, 40000);
 
       await appendBgLog({
         level: result.ok ? 'SUCCESS' : 'ERROR',
@@ -802,18 +828,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   window.__photoClipperInitializedVersion = ${JSON.stringify(EXTENSION_VERSION)};
 
   const DEFAULT_SHORTCUTS = ${JSON.stringify(defaultShortcutMap)};
+  const BACKUP_SHORTCUTS = {
+    crop_and_describe: ${JSON.stringify(manifestCropShortcut)},
+    crop_only: ${JSON.stringify(manifestCropOnlyShortcut)},
+    describe_only: ${JSON.stringify(manifestDescShortcut)},
+  };
   let isRunning = false;
   let activeShortcuts = { ...DEFAULT_SHORTCUTS };
+  let syncFloatingBadgeShortcuts = () => {};
 
   chrome.storage.local.get('photocropper_gp_settings').then((res) => {
     const saved = res && res.photocropper_gp_settings && res.photocropper_gp_settings.shortcuts;
     if (saved) activeShortcuts = { ...DEFAULT_SHORTCUTS, ...saved };
+    syncFloatingBadgeShortcuts();
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.photocropper_gp_settings && changes.photocropper_gp_settings.newValue) {
       const next = changes.photocropper_gp_settings.newValue.shortcuts;
       if (next) activeShortcuts = { ...DEFAULT_SHORTCUTS, ...next };
+      syncFloatingBadgeShortcuts();
     }
   });
 
@@ -1185,11 +1219,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (!resp || !resp.ok || !resp.dataUrl) {
+      const errMsg = (resp && resp.error) || 'Capture tab tidak mengembalikan gambar.';
+      const isPermErr = /all_urls|activeTab|permission/i.test(errMsg);
       throw {
         code: 'ERR_NO_PHOTO_ELEMENT',
-        title: 'Gagal Mengambil Gambar Viewport',
-        detail: (resp && resp.error) || 'Capture tab tidak mengembalikan gambar.',
-        recovery: 'Pastikan jendela Chrome/Brave aktif dan foto tampil penuh di layar.',
+        title: isPermErr ? 'Izin Tangkap Layar Ekstensi Belum Aktif' : 'Gagal Mengambil Gambar Viewport',
+        detail: errMsg,
+        recovery: isPermErr
+          ? 'Buka chrome://extensions → PhotoClipper → aktifkan izin akses situs (atau muat ulang ekstensi v1.2.1), lalu coba lagi.'
+          : 'Pastikan jendela Chrome/Brave aktif dan foto tampil penuh di layar.',
       };
     }
 
@@ -1272,10 +1310,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   async function fillGooglePhotosDescription(descriptionText) {
-    const findTextarea = () =>
-      document.querySelector(
-        'textarea[aria-label*="deskripsi" i], textarea[aria-label*="description" i], textarea[placeholder*="deskripsi" i], textarea[placeholder*="description" i]'
+    // Google Photos keeps multiple hidden 0x0 description textareas for cached carousel slides;
+    // strictly select the currently visible textarea on screen.
+    const findTextarea = () => {
+      const all = Array.from(
+        document.querySelectorAll(
+          'textarea[aria-label*="deskripsi" i], textarea[aria-label*="description" i], textarea[placeholder*="deskripsi" i], textarea[placeholder*="description" i]'
+        )
       );
+      return all.find((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width < 20 || r.height < 12) return false;
+        const cs = window.getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.1;
+      }) || null;
+    };
 
     let textarea = findTextarea();
     if (!textarea) {
@@ -2331,27 +2380,45 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return btn;
     };
 
+    const formatKbdLabel = (actionId, fallbackPrimary) => {
+      const primary = activeShortcuts[actionId] || fallbackPrimary;
+      const backup = BACKUP_SHORTCUTS[actionId];
+      if (backup && backup.toLowerCase() !== String(primary).toLowerCase()) {
+        return primary + ' · ' + backup;
+      }
+      return primary;
+    };
+
     const btnFull = createActionBtn(
       'Crop & Isi Deskripsi',
       'Instagram @username / Facebook: Nama Akun',
-      activeShortcuts.crop_and_describe || 'Alt+Shift+C',
+      formatKbdLabel('crop_and_describe', '1'),
       true,
       () => runWorkflow('crop_and_describe')
     );
     const btnCropOnly = createActionBtn(
       'Crop Saja (Semua Aplikasi)',
       'TikTok, Story, IG, FB, X — tanpa isi deskripsi',
-      activeShortcuts.crop_only || 'Alt+Shift+P',
+      formatKbdLabel('crop_only', '2'),
       false,
       () => runWorkflow('crop_only')
     );
     const btnDescOnly = createActionBtn(
       'Isi Deskripsi Saja',
       'Ketik sumber akun ke panel Info tanpa crop',
-      activeShortcuts.describe_only || 'Alt+Shift+D',
+      formatKbdLabel('describe_only', '3'),
       false,
       () => runWorkflow('describe_only')
     );
+
+    syncFloatingBadgeShortcuts = () => {
+      const k1 = btnFull.querySelector('.action-kbd');
+      const k2 = btnCropOnly.querySelector('.action-kbd');
+      const k3 = btnDescOnly.querySelector('.action-kbd');
+      if (k1) k1.textContent = formatKbdLabel('crop_and_describe', '1');
+      if (k2) k2.textContent = formatKbdLabel('crop_only', '2');
+      if (k3) k3.textContent = formatKbdLabel('describe_only', '3');
+    };
 
     const msgBox = document.createElement('div');
     msgBox.className = 'msg-box';
@@ -2548,8 +2615,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   initFloatingLightboxBadge();
 
   window.addEventListener('keydown', (e) => {
-    const tag = (e.target && e.target.tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
+    if (e.repeat) return;
+    const target = e.target;
+    const tag = (target && target.tagName) || '';
+    if (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      (target && target.isContentEditable) ||
+      (target && typeof target.closest === 'function' && target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"]'))
+    ) {
+      return;
+    }
 
     const parts = [];
     if (e.ctrlKey) parts.push('Ctrl');
@@ -2560,16 +2637,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!key || ['Control', 'Alt', 'Shift', 'Meta'].includes(key)) return;
     parts.push(key);
     const combo = parts.join('+').toLowerCase();
+    const isSingleKey = parts.length === 1;
+
+    // Single-key shortcuts (e.g. 1, 2, 3) only fire while viewing a single photo lightbox
+    if (isSingleKey && !isSinglePhotoPage()) return;
+
+    const triggerMatchedAction = (actionId) => {
+      e.preventDefault();
+      if (actionId === 'crop_and_describe' || actionId === 'crop_only' || actionId === 'describe_only') {
+        runWorkflow(actionId);
+      } else if (actionId === 'export_logs') {
+        exportLogsDirectly();
+      }
+    };
 
     for (const [actionId, bound] of Object.entries(activeShortcuts)) {
       if (String(bound).toLowerCase() === combo) {
-        e.preventDefault();
-        if (actionId === 'crop_and_describe' || actionId === 'crop_only' || actionId === 'describe_only') {
-          runWorkflow(actionId);
-        } else if (actionId === 'export_logs') {
-          exportLogsDirectly();
-        }
-        break;
+        triggerMatchedAction(actionId);
+        return;
+      }
+    }
+
+    // Also accept 2-key backup shortcuts (Alt+Q / Alt+W / Alt+S) directly in page
+    for (const [actionId, backup] of Object.entries(BACKUP_SHORTCUTS)) {
+      if (backup && String(backup).toLowerCase() === combo) {
+        triggerMatchedAction(actionId);
+        return;
       }
     }
   });
@@ -2890,21 +2983,21 @@ init();
       <div class="row">
         <div>
           <strong>Crop &amp; Isi Deskripsi Otomatis (IG / FB)</strong><br />
-          <small style="color:#64748b">Gunakan kombinasi Alt/Ctrl + Shift + Huruf</small>
+          <small style="color:#64748b">Boleh 1 tombol (bawaan: 1) atau kombinasi Alt+huruf · Cadangan: ${manifestCropShortcut}</small>
         </div>
         <input id="sc-crop" type="text" readonly />
       </div>
       <div class="row">
         <div>
           <strong>Crop Saja (Semua Aplikasi · TikTok/Story/X/dll)</strong><br />
-          <small style="color:#64748b">Potong area foto tanpa mengisi deskripsi akun</small>
+          <small style="color:#64748b">Boleh 1 tombol (bawaan: 2) · Cadangan: ${manifestCropOnlyShortcut}</small>
         </div>
         <input id="sc-crop-only" type="text" readonly />
       </div>
       <div class="row">
         <div>
           <strong>Isi Deskripsi Akun Saja</strong><br />
-          <small style="color:#64748b">Ketik Instagram @username / Facebook: Nama Akun</small>
+          <small style="color:#64748b">Boleh 1 tombol (bawaan: 3) · Cadangan: ${manifestDescShortcut}</small>
         </div>
         <input id="sc-desc" type="text" readonly />
       </div>
@@ -2938,22 +3031,62 @@ const descInput = document.getElementById('sc-desc');
 const apiInput = document.getElementById('api-url');
 const msgEl = document.getElementById('msg');
 
+const BLOCKED_SINGLE = new Set([
+  ' ', 'Space', 'Enter', 'Tab', 'Escape', 'Backspace', 'Delete',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown',
+  'F1', 'F5', 'F11', 'F12'
+]);
+const GP_NATIVE_KEYS = new Set(['I', 'E', 'F', 'Z']);
+const RESERVED_COMBOS = new Set(['Ctrl+W', 'Ctrl+T', 'Ctrl+N', 'Ctrl+R', 'Ctrl+Q', 'Alt+F4', 'Alt+D', 'Alt+E', 'Alt+F']);
+
 function attachRecorder(inputEl) {
   inputEl.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
-    if (!e.altKey && !e.ctrlKey && !e.metaKey) {
-      msgEl.style.color = '#dc2626';
-      msgEl.textContent = 'Gunakan minimal Alt atau Ctrl agar tidak mengganggu pengetikan deskripsi.';
+
+    const primary = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    const hasPrimaryMod = e.altKey || e.ctrlKey || e.metaKey;
+
+    if (!hasPrimaryMod) {
+      if (e.shiftKey) {
+        msgEl.style.color = '#dc2626';
+        msgEl.textContent = 'Shift saja tidak diizinkan. Tekan 1 tombol langsung (mis. 1, 2, 3) atau tambahkan Alt/Ctrl.';
+        return;
+      }
+      if (BLOCKED_SINGLE.has(e.key) || BLOCKED_SINGLE.has(primary)) {
+        msgEl.style.color = '#dc2626';
+        msgEl.textContent = 'Tombol navigasi ini tidak dapat dipakai. Gunakan angka 1-9, huruf lain, atau Alt+tombol.';
+        return;
+      }
+      if (GP_NATIVE_KEYS.has(primary)) {
+        msgEl.style.color = '#dc2626';
+        msgEl.textContent = 'Tombol "' + primary + '" sudah dipakai Google Photos. Pilih angka 1-9, huruf lain, atau Alt+' + primary + '.';
+        return;
+      }
+      if (!/^[0-9A-Z]$/.test(primary) && !/^F([2-9]|10)$/i.test(primary)) {
+        msgEl.style.color = '#dc2626';
+        msgEl.textContent = 'Tombol tunggal yang didukung: angka 0-9, huruf A-Z (selain I/E/F/Z), atau F2-F10.';
+        return;
+      }
+      inputEl.value = primary;
+      msgEl.style.color = '#16a34a';
+      msgEl.textContent = 'Pintasan 1 tombol direkam: ' + inputEl.value + ' (otomatis nonaktif saat mengetik). Klik Simpan Pengaturan.';
       return;
     }
+
     const parts = [];
     if (e.ctrlKey) parts.push('Ctrl');
     if (e.altKey) parts.push('Alt');
     if (e.shiftKey) parts.push('Shift');
     if (e.metaKey) parts.push('Meta');
-    parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key);
-    inputEl.value = parts.join('+');
+    parts.push(primary);
+    const combo = parts.join('+');
+    if (RESERVED_COMBOS.has(combo)) {
+      msgEl.style.color = '#dc2626';
+      msgEl.textContent = 'Pintasan ' + combo + ' dipakai bawaan browser. Pilih tombol lain.';
+      return;
+    }
+    inputEl.value = combo;
     msgEl.style.color = '#16a34a';
     msgEl.textContent = 'Pintasan direkam: ' + inputEl.value + '. Klik Simpan Pengaturan.';
   });
@@ -2965,9 +3098,9 @@ attachRecorder(descInput);
 
 chrome.storage.local.get('photocropper_gp_settings').then((res) => {
   const s = (res && res.photocropper_gp_settings) || DEFAULT_SETTINGS;
-  cropInput.value = (s.shortcuts && s.shortcuts.crop_and_describe) || DEFAULT_SETTINGS.shortcuts.crop_and_describe || 'Alt+Shift+C';
-  cropOnlyInput.value = (s.shortcuts && s.shortcuts.crop_only) || DEFAULT_SETTINGS.shortcuts.crop_only || 'Alt+Shift+P';
-  descInput.value = (s.shortcuts && s.shortcuts.describe_only) || DEFAULT_SETTINGS.shortcuts.describe_only || 'Alt+Shift+D';
+  cropInput.value = (s.shortcuts && s.shortcuts.crop_and_describe) || DEFAULT_SETTINGS.shortcuts.crop_and_describe || '1';
+  cropOnlyInput.value = (s.shortcuts && s.shortcuts.crop_only) || DEFAULT_SETTINGS.shortcuts.crop_only || '2';
+  descInput.value = (s.shortcuts && s.shortcuts.describe_only) || DEFAULT_SETTINGS.shortcuts.describe_only || '3';
   apiInput.value = (s.apiBaseUrl && s.apiBaseUrl.trim()) || DEFAULT_SETTINGS.apiBaseUrl || '';
 });
 
@@ -2975,9 +3108,9 @@ document.getElementById('btn-save').addEventListener('click', async () => {
   const settings = {
     apiBaseUrl: apiInput.value.trim(),
     shortcuts: {
-      crop_and_describe: cropInput.value.trim() || 'Alt+Shift+C',
-      crop_only: cropOnlyInput.value.trim() || 'Alt+Shift+P',
-      describe_only: descInput.value.trim() || 'Alt+Shift+D',
+      crop_and_describe: cropInput.value.trim() || '1',
+      crop_only: cropOnlyInput.value.trim() || '2',
+      describe_only: descInput.value.trim() || '3',
     },
   };
   await chrome.storage.local.set({ photocropper_gp_settings: settings });
@@ -3019,10 +3152,10 @@ document.getElementById('btn-chrome-shortcuts').addEventListener('click', () => 
 3. Buka satu foto screenshot di https://photos.google.com/photo/...
    - Badge melayang PhotoClipper akan otomatis muncul di halaman lightbox foto.
    - Seret badge untuk memindahkan posisinya (tersimpan otomatis).
-   - Arahkan kursor (hover) ke badge untuk memilih aksi cepat:
-     * Crop & Isi Deskripsi (IG/FB) : ${cropShortcut}
-     * Crop Saja (Semua Aplikasi)   : ${cropOnlyShortcut}
-     * Isi Deskripsi Saja           : ${descShortcut}
+   - Arahkan kursor (hover) ke badge atau tekan pintasan cepat 1 tombol (otomatis mati saat mengetik):
+     * Crop & Isi Deskripsi (IG/FB) : ${cropShortcut} (cadangan: ${manifestCropShortcut})
+     * Crop Saja (Semua Aplikasi)   : ${cropOnlyShortcut} (cadangan: ${manifestCropOnlyShortcut})
+     * Isi Deskripsi Saja           : ${descShortcut} (cadangan: ${manifestDescShortcut})
 
 4. Mode "Crop Saja (Semua Aplikasi)" mendukung screenshot dari TikTok, Story,
    Reels, X, WhatsApp, maupun aplikasi lain tanpa perlu username.

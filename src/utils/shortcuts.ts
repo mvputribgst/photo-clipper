@@ -7,33 +7,47 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
     id: 'crop_and_describe',
     label: 'Crop & Isi Deskripsi Otomatis',
     description: 'Deteksi screenshot, isi kolom Tambahkan deskripsi, lalu geser bingkai crop Google Photos.',
-    combo: 'Alt+Shift+C',
+    combo: '1',
   },
   {
     id: 'crop_only',
     label: 'Crop Saja (Semua Aplikasi)',
     description: 'Potong area foto dari screenshot aplikasi apa saja (TikTok, Story, IG, FB, X, dll) tanpa mengisi deskripsi.',
-    combo: 'Alt+Shift+P',
+    combo: '2',
   },
   {
     id: 'describe_only',
     label: 'Isi Deskripsi Akun Saja',
     description: 'Buka panel Info dan ketikkan Instagram @username atau Facebook: Nama Akun tanpa crop.',
-    combo: 'Alt+Shift+D',
+    combo: '3',
   },
   {
     id: 'reset_crop',
     label: 'Reset / Batalkan Crop',
     description: 'Kembalikan bingkai crop ke posisi semula dan bersihkan status error.',
-    combo: 'Alt+Shift+R',
+    combo: 'Alt+R',
   },
   {
     id: 'export_logs',
     label: 'Ekspor Log Aktivitas Debug',
     description: 'Unduh cepat berkas JSON log aktivitas terbaru untuk kebutuhan debugging.',
-    combo: 'Alt+Shift+L',
+    combo: 'Alt+L',
   },
 ];
+
+export const NATIVE_MANIFEST_FALLBACKS: Partial<Record<ShortcutActionId, string>> = {
+  crop_and_describe: 'Alt+Q',
+  crop_only: 'Alt+W',
+  describe_only: 'Alt+S',
+};
+
+const LEGACY_DEFAULT_COMBOS: Partial<Record<ShortcutActionId, string>> = {
+  crop_and_describe: 'Alt+Shift+C',
+  crop_only: 'Alt+Shift+P',
+  describe_only: 'Alt+Shift+D',
+  reset_crop: 'Alt+Shift+R',
+  export_logs: 'Alt+Shift+L',
+};
 
 const MODIFIER_KEYS = new Set(['Control', 'Alt', 'Shift', 'Meta', 'OS']);
 
@@ -43,7 +57,7 @@ export interface ShortcutValidationResult {
 }
 
 /**
- * Normalize a KeyboardEvent into a canonical shortcut string like "Alt+Shift+C" or "Ctrl+Shift+K".
+ * Normalize a KeyboardEvent into a canonical shortcut string like "1", "Alt+Q", or "Alt+Shift+C".
  * Returns null if only modifier keys are pressed.
  */
 export function keyboardEventToCombo(event: {
@@ -73,8 +87,9 @@ export function keyboardEventToCombo(event: {
 }
 
 /**
- * Validate a custom shortcut combo so it never hijacks normal typing inside Google Photos
- * description inputs and never conflicts with another configured action.
+ * Validate a custom shortcut combo: allows safe single-key shortcuts (0-9, A-Z except Google Photos
+ * built-in keys, or F2-F10) as well as Alt/Ctrl/Meta combinations, while blocking reserved browser
+ * shortcuts, Shift-only typing combos, and duplicate bindings.
  */
 export function validateShortcutCombo(
   combo: string,
@@ -87,21 +102,6 @@ export function validateShortcutCombo(
   }
 
   const tokens = cleaned.split('+').map((t) => t.trim()).filter(Boolean);
-  if (tokens.length < 2) {
-    return {
-      valid: false,
-      reason: 'Gunakan kombinasi minimal 1 tombol modifier (Alt, Ctrl, atau Meta) + 1 tombol huruf/angka.',
-    };
-  }
-
-  const hasSafeModifier = tokens.some((t) => t === 'Alt' || t === 'Ctrl' || t === 'Meta');
-  if (!hasSafeModifier) {
-    return {
-      valid: false,
-      reason: 'Harus menyertakan Alt, Ctrl, atau Meta agar tidak bentrok saat mengetik deskripsi foto.',
-    };
-  }
-
   const primary = tokens[tokens.length - 1];
   if (['Alt', 'Ctrl', 'Shift', 'Meta'].includes(primary)) {
     return {
@@ -110,11 +110,52 @@ export function validateShortcutCombo(
     };
   }
 
-  const reservedBrowserCombos = new Set(['Ctrl+W', 'Ctrl+T', 'Ctrl+N', 'Ctrl+R', 'Ctrl+Q', 'Alt+F4']);
+  if (tokens.length === 1) {
+    const blockedSingle = new Set([
+      'Space', 'Enter', 'Tab', 'Escape', 'Backspace', 'Delete',
+      'Up', 'Down', 'Left', 'Right', 'Home', 'End', 'PageUp', 'PageDown',
+      'F1', 'F5', 'F11', 'F12',
+    ]);
+    if (blockedSingle.has(primary)) {
+      return {
+        valid: false,
+        reason: `Tombol "${primary}" dipakai untuk navigasi halaman/browser. Gunakan angka 1-9, huruf lain, atau kombinasi Alt+tombol.`,
+      };
+    }
+
+    const gpNativeKeys = new Set(['I', 'E', 'F', 'Z']);
+    if (gpNativeKeys.has(primary.toUpperCase())) {
+      return {
+        valid: false,
+        reason: `Tombol tunggal "${primary.toUpperCase()}" sudah dipakai bawaan Google Photos (Info/Edit/Favorit/Zoom). Pilih angka 1-9, huruf lain, atau pakai Alt+${primary.toUpperCase()}.`,
+      };
+    }
+
+    const isAllowedSingle = /^[0-9A-Z]$/i.test(primary) || /^F([2-9]|10)$/i.test(primary);
+    if (!isAllowedSingle) {
+      return {
+        valid: false,
+        reason: 'Tombol tunggal yang didukung: angka 0-9, huruf A-Z (selain I/E/F/Z), atau F2-F10.',
+      };
+    }
+  } else {
+    const hasSafeModifier = tokens.some((t) => t === 'Alt' || t === 'Ctrl' || t === 'Meta');
+    if (!hasSafeModifier) {
+      return {
+        valid: false,
+        reason: 'Kombinasi Shift saja tidak diizinkan. Gunakan 1 tombol langsung (mis. 1, 2, 3) atau tambahkan Alt/Ctrl.',
+      };
+    }
+  }
+
+  const reservedBrowserCombos = new Set([
+    'Ctrl+W', 'Ctrl+T', 'Ctrl+N', 'Ctrl+R', 'Ctrl+Q',
+    'Alt+F4', 'Alt+D', 'Alt+E', 'Alt+F',
+  ]);
   if (reservedBrowserCombos.has(cleaned)) {
     return {
       valid: false,
-      reason: `Pintasan ${cleaned} dipakai bawaan browser Chrome/Brave. Pilih kombinasi lain.`,
+      reason: `Pintasan ${cleaned} dipakai bawaan browser Chrome/Brave. Pilih tombol lain.`,
     };
   }
 
@@ -124,7 +165,7 @@ export function validateShortcutCombo(
   if (duplicate) {
     return {
       valid: false,
-      reason: `Bentrok dengan aksi "${duplicate.label}". Pilih kombinasi tombol lain.`,
+      reason: `Bentrok dengan aksi "${duplicate.label}". Pilih tombol lain.`,
     };
   }
 
@@ -133,7 +174,7 @@ export function validateShortcutCombo(
 
 /**
  * Match a browser KeyboardEvent against a list of configured shortcuts.
- * Automatically ignores keystrokes while typing inside inputs/textareas.
+ * Automatically ignores keystrokes while typing inside inputs/textareas/contentEditable.
  */
 export function matchShortcutEvent(
   event: {
@@ -161,19 +202,29 @@ export function matchShortcutEvent(
 }
 
 /**
- * Format combo string cleanly for Chrome Manifest V3 `commands` (which uses MacCtrl/Command/Ctrl/Alt/Shift).
+ * Format combo string cleanly for Chrome Manifest V3 `commands` (which requires Ctrl/Alt + Key).
+ * When a user chooses a 1-key in-page shortcut (like "1", "2", "3"), maps to the conflict-free
+ * 2-key left-hand MV3 backup command (Alt+Q / Alt+W / Alt+S) so BOTH work simultaneously.
  */
-export function toChromeManifestShortcut(combo: string): string {
+export function toChromeManifestShortcut(combo: string, actionId?: ShortcutActionId): string {
   const normalized = combo
     .replace(/\bMeta\b/g, 'Ctrl')
     .split('+')
     .map((part) => part.trim())
     .filter(Boolean);
 
-  // Chrome MV3 manifest commands support at most 2 modifiers (Ctrl/Alt + Shift + Key)
+  // Chrome MV3 manifest commands require at least Ctrl or Alt (and support at most 2 modifiers)
   const mods = normalized.slice(0, -1).filter((m) => ['Ctrl', 'Alt', 'Shift'].includes(m));
-  const key = normalized[normalized.length - 1] ?? 'C';
-  if (mods.length === 0) return `Alt+Shift+${key}`;
+  const key = normalized[normalized.length - 1] ?? 'Q';
+  const hasPrimaryMod = mods.includes('Ctrl') || mods.includes('Alt');
+
+  if (!hasPrimaryMod) {
+    if (actionId && NATIVE_MANIFEST_FALLBACKS[actionId]) {
+      return NATIVE_MANIFEST_FALLBACKS[actionId] as string;
+    }
+    return `Alt+${key}`;
+  }
+
   return `${mods.slice(0, 2).join('+')}+${key}`;
 }
 
@@ -185,10 +236,15 @@ export function loadSavedShortcuts(): ShortcutBinding[] {
     const parsed = JSON.parse(raw) as ShortcutBinding[];
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_SHORTCUTS;
 
-    // Merge with defaults so newly added actions are always present
+    // Merge with defaults and auto-upgrade untouched legacy 3-key defaults to new ergonomic 1-key defaults
     return DEFAULT_SHORTCUTS.map((def) => {
       const saved = parsed.find((p) => p.id === def.id && typeof p.combo === 'string');
-      return saved ? { ...def, combo: saved.combo } : def;
+      if (!saved) return def;
+      const legacy = LEGACY_DEFAULT_COMBOS[def.id];
+      if (legacy && saved.combo.toLowerCase() === legacy.toLowerCase()) {
+        return def;
+      }
+      return { ...def, combo: saved.combo };
     });
   } catch {
     return DEFAULT_SHORTCUTS;

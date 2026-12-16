@@ -130,7 +130,7 @@ export function ShortcutManagerView({
                   <div className="text-sm font-semibold text-slate-900">{item.label}</div>
                   <p className="text-xs text-slate-500">{item.description}</p>
                   <div className="text-[11px] text-slate-400 font-mono pt-0.5">
-                    Bawaan: {defaultCombo} · Format Chrome MV3: {toChromeManifestShortcut(item.combo)}
+                    Bawaan: {defaultCombo} · Cadangan Chrome MV3: {toChromeManifestShortcut(item.combo, item.id)}
                   </div>
                 </div>
 

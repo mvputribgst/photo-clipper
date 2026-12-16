@@ -28,10 +28,12 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.2.0');
+  assert.equal(EXTENSION_VERSION, '1.2.2');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.equal(manifest.commands.crop_and_describe.suggested_key.default, 'Alt+Shift+X');
-  assert.equal(manifest.commands.crop_only.suggested_key.default, 'Alt+Shift+P');
+  assert.equal(manifest.commands.crop_only.suggested_key.default, 'Alt+W');
+  assert.equal(manifest.commands.describe_only.suggested_key.default, 'Alt+S');
+  assert.ok(manifest.host_permissions.includes('<all_urls>'), '<all_urls> required for captureVisibleTab from floating badge');
   assert.ok(manifest.host_permissions.includes('https://photos.google.com/*'));
   assert.ok(manifest.host_permissions.includes('https://example.run.app/*'));
 

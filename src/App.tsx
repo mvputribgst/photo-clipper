@@ -710,9 +710,9 @@ export default function App() {
   };
 
   const cropShortcut =
-    shortcuts.find((s) => s.id === 'crop_and_describe')?.combo ?? 'Alt+Shift+C';
+    shortcuts.find((s) => s.id === 'crop_and_describe')?.combo ?? '1';
   const cropOnlyShortcut =
-    shortcuts.find((s) => s.id === 'crop_only')?.combo ?? 'Alt+Shift+P';
+    shortcuts.find((s) => s.id === 'crop_only')?.combo ?? '2';
 
   const navItems: Array<{ id: ActiveTab; label: string; icon: typeof Crop; count?: number }> = [
     { id: 'simulator', label: 'Simulator Google Photos', icon: Crop },
