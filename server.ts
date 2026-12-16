@@ -123,19 +123,20 @@ async function startServer() {
         return;
       }
 
-      // Fast-first strategy:
-      // - crop_only prioritizes gemini-3.5-flash-lite (lowest latency for bounding boxes) with fallback to gemini-4-hydrogen
-      // - crop_and_describe / describe_only uses gemini-4-hydrogen (MINIMAL thinking for fast OCR + box) with fallback to gemini-3.5-flash-lite
-      const visionModels =
-        safeMode === 'crop_only'
-          ? [
-              { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1, timeoutMs: 11000 },
-              { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1, timeoutMs: 12000 },
-            ]
-          : [
-              { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1, timeoutMs: 12000 },
-              { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1, timeoutMs: 11000 },
-            ];
+      // Fast-first strategy across all modes:
+      // - gemini-3.5-flash-lite (MINIMAL) responds in ~2-4s and handles OCR + crop bounding boxes cleanly; 2 retries absorb brief 503 spikes
+      // - gemini-4-hydrogen (LOW — MINIMAL returns HTTP 400 on Gemini 4) acts as secondary fallback
+      const visionModels = [
+        { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, retries: 2, timeoutMs: 9500 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, retries: 1, timeoutMs: 14000 },
+      ];
+
+      const isAuthConfigError = (err: unknown): boolean => {
+        const text = err instanceof Error ? err.message : String(err ?? '');
+        const status = (err as { status?: number; code?: number })?.status ??
+          (err as { status?: number; code?: number })?.code;
+        return status === 401 || status === 403 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(text);
+      };
 
       const isTransientError = (err: unknown): boolean => {
         const text = err instanceof Error ? err.message : String(err ?? '');
@@ -255,8 +256,12 @@ async function startServer() {
               ok: false,
               error: err instanceof Error ? err.message.slice(0, 220) : String(err).slice(0, 220),
             });
-            if (!isTransientError(err)) {
+            if (isAuthConfigError(err)) {
               throw err;
+            }
+            if (!isTransientError(err)) {
+              // Skip remaining retries on this model, but allow fallback to the next candidate model
+              break;
             }
             if (attempt < candidate.retries) {
               await new Promise((r) => setTimeout(r, 700 * attempt));
