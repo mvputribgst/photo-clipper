@@ -13,7 +13,7 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.3.0';
+export const EXTENSION_VERSION = '1.4.0';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -267,39 +267,60 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       };
     }
 
-    const borderSamples = [];
+    const topSamples = [];
+    const botSamples = [];
     const sampleBand = Math.max(2, Math.floor(height * 0.04));
     const stepX = Math.max(1, Math.floor(width / 60));
 
     for (let y = 0; y < sampleBand; y++) {
       for (let x = 0; x < width; x += stepX) {
         const i = (y * width + x) * 4;
-        borderSamples.push([data[i], data[i + 1], data[i + 2]]);
+        topSamples.push([data[i], data[i + 1], data[i + 2]]);
       }
     }
     for (let y = height - sampleBand; y < height; y++) {
       for (let x = 0; x < width; x += stepX) {
         const i = (y * width + x) * 4;
-        borderSamples.push([data[i], data[i + 1], data[i + 2]]);
+        botSamples.push([data[i], data[i + 1], data[i + 2]]);
       }
     }
 
-    let sumR = 0, sumG = 0, sumB = 0;
-    for (const [r, g, b] of borderSamples) {
-      sumR += r; sumG += g; sumB += b;
-    }
-    const bgR = sumR / borderSamples.length;
-    const bgG = sumG / borderSamples.length;
-    const bgB = sumB / borderSamples.length;
+    const avgBand = (arr) => {
+      let r = 0, g = 0, b = 0;
+      for (const p of arr) { r += p[0]; g += p[1]; b += p[2]; }
+      const n = Math.max(1, arr.length);
+      return [r / n, g / n, b / n];
+    };
+    const bandUniformity = (arr, ref) => {
+      let m = 0;
+      for (const p of arr) {
+        if (Math.abs(p[0] - ref[0]) + Math.abs(p[1] - ref[1]) + Math.abs(p[2] - ref[2]) <= 75) m++;
+      }
+      return m / Math.max(1, arr.length);
+    };
+
+    const topBg = avgBand(topSamples);
+    const botBg = avgBand(botSamples);
+    const topUnif = bandUniformity(topSamples, topBg);
+    const botUnif = bandUniformity(botSamples, botBg);
+    const splitBands = (Math.abs(topBg[0] - botBg[0]) + Math.abs(topBg[1] - botBg[1]) + Math.abs(topBg[2] - botBg[2])) > 72;
+
+    const borderSamples = topSamples.concat(botSamples);
+    const combinedBg = avgBand(borderSamples);
+    const bgR = splitBands ? (topUnif >= botUnif ? topBg[0] : botBg[0]) : combinedBg[0];
+    const bgG = splitBands ? (topUnif >= botUnif ? topBg[1] : botBg[1]) : combinedBg[1];
+    const bgB = splitBands ? (topUnif >= botUnif ? topBg[2] : botBg[2]) : combinedBg[2];
     const theme = (0.299 * bgR + 0.587 * bgG + 0.114 * bgB) < 110 ? 'dark' : 'light';
 
-    let borderMatch = 0;
-    for (const [r, g, b] of borderSamples) {
-      if (Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB) <= 75) {
-        borderMatch++;
-      }
-    }
-    const borderUniformity = borderMatch / borderSamples.length;
+    const combinedUnif = bandUniformity(borderSamples, combinedBg);
+    const borderUniformity = splitBands ? Math.max(combinedUnif, topUnif, botUnif) : combinedUnif;
+
+    const matchesBg = (r, g, b, tol) => {
+      if (Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB) <= tol) return true;
+      if (splitBands && topUnif >= 0.65 && Math.abs(r - topBg[0]) + Math.abs(g - topBg[1]) + Math.abs(b - topBg[2]) <= tol) return true;
+      if (splitBands && botUnif >= 0.65 && Math.abs(r - botBg[0]) + Math.abs(g - botBg[1]) + Math.abs(b - botBg[2]) <= tol) return true;
+      return false;
+    };
 
     const rowIsPhoto = new Uint8Array(height);
     const colStep = Math.max(1, Math.floor(width / 120));
@@ -309,7 +330,7 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       for (let x = 0; x < width; x += colStep) {
         const i = (y * width + x) * 4;
         const r = data[i], g = data[i + 1], b = data[i + 2];
-        if (Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB) <= 42) bgHits++;
+        if (matchesBg(r, g, b, 42)) bgHits++;
         const luma = 0.299 * r + 0.587 * g + 0.114 * b;
         if (prevLuma >= 0) gradSum += Math.abs(luma - prevLuma);
         prevLuma = luma;
@@ -356,7 +377,7 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       let hits = 0, sampled = 0;
       for (let y = bestStart; y <= bestEnd; y += rowStep) {
         const i = (y * width + x) * 4;
-        if (Math.abs(data[i] - bgR) + Math.abs(data[i + 1] - bgG) + Math.abs(data[i + 2] - bgB) <= 40) hits++;
+        if (matchesBg(data[i], data[i + 1], data[i + 2], 40)) hits++;
         sampled++;
       }
       return hits / Math.max(1, sampled) < 0.72;
@@ -374,7 +395,8 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     const bottomBar = Math.max(0, 1 - (y + h));
     const hasChrome =
       (topBar >= 0.07 && bottomBar >= 0.08) ||
-      (topBar + bottomBar >= 0.16 && borderUniformity >= 0.55);
+      (topBar + bottomBar >= 0.16 && borderUniformity >= 0.55) ||
+      (borderUniformity >= 0.72 && (topBar >= 0.08 || bottomBar >= 0.08));
     const isSocialScreenshot = hasChrome && w >= 0.25 && h >= 0.22 && (w * h) <= 0.92 && borderUniformity >= 0.52;
 
     return {
@@ -393,7 +415,7 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       confidence: isSocialScreenshot ? Number(Math.min(0.95, 0.68 + borderUniformity * 0.24).toFixed(2)) : 0.2,
       reasoning: isSocialScreenshot
         ? 'Terdeteksi bingkai UI screenshot tema ' + (theme === 'dark' ? 'gelap' : 'terang') + '.'
-        : 'Tidak ditemukan bilah UI screenshot Instagram atau Facebook.',
+        : 'Tidak ditemukan bilah UI screenshot yang cukup jelas.',
     };
   }
 
@@ -427,6 +449,8 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
 const EXTENSION_VERSION = ${JSON.stringify(EXTENSION_VERSION)};
 const DEFAULT_SETTINGS = {
   apiBaseUrl: ${JSON.stringify(apiBaseUrl)},
+  detectionEngine: 'auto',
+  autoCopyDescription: true,
   shortcuts: ${JSON.stringify(defaultShortcutMap, null, 2)},
 };
 
@@ -465,10 +489,18 @@ async function appendBgLog(entry) {
 async function getSettings() {
   const stored = await chrome.storage.local.get('photocropper_gp_settings');
   const saved = stored && stored.photocropper_gp_settings;
+  const engine =
+    saved && (saved.detectionEngine === 'local' || saved.detectionEngine === 'gemini' || saved.detectionEngine === 'auto')
+      ? saved.detectionEngine
+      : DEFAULT_SETTINGS.detectionEngine;
   return {
     apiBaseUrl: (saved && typeof saved.apiBaseUrl === 'string' && saved.apiBaseUrl.trim())
       ? saved.apiBaseUrl.trim()
       : DEFAULT_SETTINGS.apiBaseUrl,
+    detectionEngine: engine,
+    autoCopyDescription: saved && typeof saved.autoCopyDescription === 'boolean'
+      ? saved.autoCopyDescription
+      : DEFAULT_SETTINGS.autoCopyDescription,
     shortcuts: { ...DEFAULT_SETTINGS.shortcuts, ...((saved && saved.shortcuts) || {}) },
   };
 }
@@ -640,6 +672,14 @@ chrome.runtime.onInstalled.addListener(async (details) => {
       photocropper_gp_settings: {
         ...prev,
         apiBaseUrl: nextApiUrl,
+        detectionEngine:
+          prev.detectionEngine === 'local' || prev.detectionEngine === 'gemini' || prev.detectionEngine === 'auto'
+            ? prev.detectionEngine
+            : DEFAULT_SETTINGS.detectionEngine,
+        autoCopyDescription:
+          typeof prev.autoCopyDescription === 'boolean'
+            ? prev.autoCopyDescription
+            : DEFAULT_SETTINGS.autoCopyDescription,
         shortcuts: mergedShortcuts,
       },
     });
@@ -649,7 +689,12 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     level: 'INFO',
     stage: 'INIT',
     message: 'Ekstensi PhotoClipper v' + EXTENSION_VERSION + ' terpasang (' + details.reason + ').',
-    details: { apiBaseUrl: settings.apiBaseUrl || '(kosong)', shortcuts: settings.shortcuts },
+    details: {
+      apiBaseUrl: settings.apiBaseUrl || '(kosong)',
+      detectionEngine: settings.detectionEngine,
+      autoCopyDescription: settings.autoCopyDescription,
+      shortcuts: settings.shortcuts,
+    },
   });
 });
 
@@ -857,7 +902,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   };
   let isRunning = false;
   let activeShortcuts = { ...DEFAULT_SHORTCUTS };
+  let activeEngine = 'auto';
+  let autoCopyDescription = true;
   let syncFloatingBadgeShortcuts = () => {};
+  let syncFloatingBadgeEngine = () => {};
 
   // Capture unexpected runtime errors originating from PhotoClipper into debug logs
   window.addEventListener('error', (ev) => {
@@ -886,19 +934,52 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
   });
 
-  chrome.storage.local.get('photocropper_gp_settings').then((res) => {
-    const saved = res && res.photocropper_gp_settings && res.photocropper_gp_settings.shortcuts;
-    if (saved) activeShortcuts = { ...DEFAULT_SHORTCUTS, ...saved };
+  function applyStoredSettings(saved) {
+    if (!saved || typeof saved !== 'object') return;
+    if (saved.shortcuts) activeShortcuts = { ...DEFAULT_SHORTCUTS, ...saved.shortcuts };
+    if (saved.detectionEngine === 'local' || saved.detectionEngine === 'gemini' || saved.detectionEngine === 'auto') {
+      activeEngine = saved.detectionEngine;
+    }
+    if (typeof saved.autoCopyDescription === 'boolean') {
+      autoCopyDescription = saved.autoCopyDescription;
+    }
     syncFloatingBadgeShortcuts();
+    syncFloatingBadgeEngine();
+  }
+
+  chrome.storage.local.get('photocropper_gp_settings').then((res) => {
+    applyStoredSettings(res && res.photocropper_gp_settings);
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.photocropper_gp_settings && changes.photocropper_gp_settings.newValue) {
-      const next = changes.photocropper_gp_settings.newValue.shortcuts;
-      if (next) activeShortcuts = { ...DEFAULT_SHORTCUTS, ...next };
-      syncFloatingBadgeShortcuts();
+      applyStoredSettings(changes.photocropper_gp_settings.newValue);
     }
   });
+
+  async function copyTextToClipboard(text) {
+    const value = String(text || '').trim();
+    if (!value) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;pointer-events:none;';
+      document.body.appendChild(ta);
+      ta.select();
+      const copied = document.execCommand('copy');
+      ta.remove();
+      return Boolean(copied);
+    } catch {
+      return false;
+    }
+  }
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -1275,7 +1356,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         title: isPermErr ? 'Izin Tangkap Layar Ekstensi Belum Aktif' : 'Gagal Mengambil Gambar Viewport',
         detail: errMsg,
         recovery: isPermErr
-          ? 'Buka chrome://extensions → PhotoClipper → aktifkan izin akses situs (atau muat ulang ekstensi v1.3.0), lalu coba lagi.'
+          ? 'Buka chrome://extensions → PhotoClipper → aktifkan izin akses situs (atau muat ulang ekstensi v' + ${JSON.stringify(EXTENSION_VERSION)} + '), lalu coba lagi.'
           : 'Pastikan jendela Chrome/Brave aktif dan foto tampil penuh di layar.',
       };
     }
@@ -1665,13 +1746,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   function getRotationSliderRect() {
-    const el = document.querySelector(
-      '[aria-label*="rotasi" i], [aria-label*="rotation" i], .SyBlvb, .wWyyKd'
+    // Only match the actual bottom rotation dial (.SyBlvb / aria-label rotasi), NEVER full-stage wrappers like .wWyyKd
+    const candidates = Array.from(
+      document.querySelectorAll('[aria-label*="rotasi" i], [aria-label*="rotation" i], .SyBlvb')
     );
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    if (r.width < 20 || r.height < 10) return null;
-    return r;
+    for (const el of candidates) {
+      const r = el.getBoundingClientRect();
+      if (r.width >= 40 && r.height >= 12 && r.height < window.innerHeight * 0.35 && r.top > window.innerHeight * 0.45) {
+        return r;
+      }
+    }
+    return null;
   }
 
   function getCropFrameRect() {
@@ -1722,17 +1807,37 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     );
   }
 
+  function findSiblingEditorTab() {
+    const preferredIds = ['editor-tab-id--1', 'editor-tab-id--3', 'editor-tab-id--4'];
+    for (const id of preferredIds) {
+      const el = document.getElementById(id);
+      if (el) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 8 && r.height > 8) return el;
+      }
+    }
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    return tabs.find((el) => {
+      if (el.id === 'editor-tab-id--2') return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 8 && r.height > 8 && el.getAttribute('aria-selected') !== 'true';
+    }) || null;
+  }
+
   /**
    * Waits until Google Photos crop grab handles (GSHKke..ZESFgd) have finished animating/layout:
    * - All corners spread >= 80x80
    * - Positioned cleanly above the rotation slider (when slider is rendered)
    * - Stable within <= 1.5px across 2 consecutive ticks
+   * - Automatically recovers if Google Photos freezes handles at (150,65) 0x1px by toggling a sibling tab & returning to Pangkas!
    */
-  async function waitForSettledGrabHandles(maxWaitMs = 6000, intervalMs = 140) {
+  async function waitForSettledGrabHandles(maxWaitMs = 8000, intervalMs = 150, runId = null) {
     const startedAt = Date.now();
     let prevGeom = null;
     let stableTicks = 0;
     let pollCount = 0;
+    let collapsedSince = null;
+    let recoveryCount = 0;
     const samples = [];
 
     while (Date.now() - startedAt < maxWaitMs) {
@@ -1754,19 +1859,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           tl: handles.info.tl ? handles.info.tl.center : null,
           br: handles.info.br ? handles.info.br.center : null,
           rotTop: rotTop ? Math.round(rotTop) : null,
+          recoveryCount,
         });
       }
 
       if (geom.valid && aboveSlider) {
+        collapsedSince = null;
         const delta = handlesDeltaPx(prevGeom, geom);
         if (delta <= 1.5) {
           stableTicks++;
           if (stableTicks >= 2) {
             return {
               settled: true,
-              reason: 'stable_above_slider',
+              reason: recoveryCount > 0 ? 'recovered_via_tab_toggle' : 'stable_above_slider',
               elapsedMs: Date.now() - startedAt,
               pollCount,
+              recoveryCount,
               samples,
               handles,
               geom,
@@ -1781,6 +1889,35 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       } else {
         stableTicks = 0;
         prevGeom = geom.valid ? geom : null;
+        if (!geom.valid) {
+          if (collapsedSince === null) collapsedSince = Date.now();
+          // Automatic recovery when Google Photos freezes handles at (150,65) 0x1px on first load
+          if (recoveryCount < 2 && Date.now() - collapsedSince >= 1750) {
+            recoveryCount++;
+            collapsedSince = Date.now();
+            const siblingTab = findSiblingEditorTab();
+            const cropTab = findCropTabButton();
+            if (runId && window.PhotoClipperLogger) {
+              await window.PhotoClipperLogger.appendLog({
+                runId,
+                level: 'WARN',
+                stage: 'CROP_EDITOR',
+                message: 'Bingkai crop belum muncul (' + Math.round(geom.width) + 'x' + Math.round(geom.height) + ') — memulihkan otomatis via toggle tab editor (' + recoveryCount + '/2)...',
+                details: { siblingTab: describeEl(siblingTab), cropTab: describeEl(cropTab), elapsedMs: Date.now() - startedAt },
+              });
+            }
+            if (siblingTab) {
+              clickElementReliably(siblingTab);
+              await sleep(550);
+            }
+            const freshCropTab = findCropTabButton() || cropTab;
+            if (freshCropTab) {
+              clickElementReliably(freshCropTab);
+              await sleep(550);
+            }
+            continue;
+          }
+        }
       }
       await sleep(intervalMs);
     }
@@ -1794,6 +1931,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       reason: finalGeom.valid ? 'timeout_but_valid' : 'timeout_handles_uninitialized',
       elapsedMs: Date.now() - startedAt,
       pollCount,
+      recoveryCount,
       samples,
       handles: finalHandles,
       geom: finalGeom,
@@ -1803,19 +1941,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   /**
-   * After a pointerup on a Google Photos crop handle, Google Photos auto-zooms/re-centers the frame.
-   * This helper waits for the zoom animation to finish and returns the fresh settled handle geometry.
+   * After a pointerup on a Google Photos crop handle, Google Photos auto-zooms/widens the frame.
+   * This helper waits for the zoom animation to finish completely and returns the fresh settled geometry.
    */
-  async function waitForHandlesStable(maxWaitMs = 1700, intervalMs = 120) {
+  async function waitForHandlesStable(maxWaitMs = 2200, intervalMs = 125) {
     const startedAt = Date.now();
-    await sleep(220); // Allow initial zoom animation to start
+    await sleep(300); // Allow Google Photos auto-zoom/reflow animation to start
     let prevGeom = getHandleFrameGeometry(inspectGrabHandles());
     let stableTicks = 0;
     while (Date.now() - startedAt < maxWaitMs) {
       await sleep(intervalMs);
       const handles = inspectGrabHandles();
       const geom = getHandleFrameGeometry(handles);
-      if (geom.valid && handlesDeltaPx(prevGeom, geom) <= 1.5) {
+      if (geom.valid && handlesDeltaPx(prevGeom, geom) <= 1.2) {
         stableTicks++;
         if (stableTicks >= 2) {
           return {
@@ -1983,14 +2121,84 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return { alreadyInEdit: false, attempts };
   }
 
-  async function openCropTabReliably(runId) {
+  /**
+   * Waits for the Google Photos WebGL editor <canvas> to mount AND finish painting actual photo pixels
+   * BEFORE clicking the Pangkas (Crop) tab — prevents the first-visit (150,65) 0x1px frozen handle bug!
+   */
+  async function waitForEditorCanvasReady(runId, maxWaitMs = 4500) {
+    const startedAt = Date.now();
+    const canvasEl = await waitForElement(() => {
+      const m = inspectMediaTargets();
+      if (!m.isInEditCanvas || !m.best || !m.best.el) return null;
+      const cv = m.best.el;
+      const r = cv.getBoundingClientRect();
+      return r.width >= 200 && r.height >= 200 && cv.width >= 200 && cv.height >= 200 ? cv : null;
+    }, Math.min(2600, maxWaitMs), 120);
+
+    if (!canvasEl) {
+      await sleep(750);
+      return { ready: false, reason: 'canvas_not_found_fallback_delay', elapsedMs: Date.now() - startedAt };
+    }
+
+    // Give WebGL initial decode/upload a moment before first pixel check
+    await sleep(420);
+    let checks = 0;
+    while (Date.now() - startedAt < maxWaitMs) {
+      checks++;
+      try {
+        const r = canvasEl.getBoundingClientRect();
+        if (r.width >= 200 && r.height >= 200) {
+          const cap = await captureRectCanvas(r);
+          const ctx = cap.canvas.getContext('2d', { willReadFrequently: true });
+          const data = ctx.getImageData(0, 0, cap.canvas.width, cap.canvas.height).data;
+          const frame = window.PhotoClipperEngine.detectRenderedFrameInViewportRGBA(
+            data,
+            cap.canvas.width,
+            cap.canvas.height
+          );
+          // Also check central pixel contrast in case photo fills the whole editor canvas
+          let nonUniform = 0;
+          const midX = Math.floor(cap.canvas.width / 2);
+          const stepY = Math.max(4, Math.floor(cap.canvas.height / 40));
+          const c0 = (Math.floor(cap.canvas.height * 0.15) * cap.canvas.width + midX) * 4;
+          for (let y = Math.floor(cap.canvas.height * 0.2); y < Math.floor(cap.canvas.height * 0.8); y += stepY) {
+            const idx = (y * cap.canvas.width + midX) * 4;
+            if (Math.abs(data[idx] - data[c0]) + Math.abs(data[idx + 1] - data[c0 + 1]) + Math.abs(data[idx + 2] - data[c0 + 2]) > 24) {
+              nonUniform++;
+            }
+          }
+          if (frame.found || nonUniform >= 4) {
+            await sleep(520); // Let Google Photos finish initializing editor controller after texture paints
+            await window.PhotoClipperLogger.appendLog({
+              runId,
+              level: 'STEP',
+              stage: 'CROP_EDITOR',
+              message: 'Kanvas WebGL editor siap (' + (Date.now() - startedAt) + 'ms, cek=' + checks + ', frameFound=' + frame.found + ').',
+              details: { elapsedMs: Date.now() - startedAt, checks, frameFound: frame.found, nonUniform },
+            });
+            return { ready: true, reason: frame.found ? 'photo_frame_painted' : 'canvas_pixels_painted', elapsedMs: Date.now() - startedAt };
+          }
+        }
+      } catch {}
+      await sleep(320);
+    }
+
+    await sleep(500);
+    return { ready: false, reason: 'canvas_paint_timeout', elapsedMs: Date.now() - startedAt };
+  }
+
+  async function openCropTabReliably(runId, justEnteredEdit = false) {
+    if (justEnteredEdit) {
+      await waitForEditorCanvasReady(runId, 4500);
+    }
+
     const cropTabBtn = await waitForElement(findCropTabButton, 5500, 120);
     await window.PhotoClipperLogger.appendLog({
       runId,
       level: 'STEP',
       stage: 'CROP_EDITOR',
       message: cropTabBtn ? 'Mengaktifkan tab Pangkas / Crop...' : 'Tab Pangkas / Crop tidak ditemukan.',
-      details: { cropTabBtn: describeEl(cropTabBtn), ariaSelected: cropTabBtn && cropTabBtn.getAttribute('aria-selected') },
+      details: { cropTabBtn: describeEl(cropTabBtn), ariaSelected: cropTabBtn && cropTabBtn.getAttribute('aria-selected'), justEnteredEdit },
     });
 
     if (!cropTabBtn) {
@@ -2023,18 +2231,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       );
       if (!selected) {
         clickElementReliably(cropTabBtn);
-        await sleep(350);
+        await sleep(380);
       }
+      // Give crop overlay controller time to mount bounding box
+      await sleep(360);
     }
     return cropTabBtn;
   }
 
   async function applyInPlaceGooglePhotosCrop(cropBox, preEditAspectRatio, runId) {
-    await activateGooglePhotosEditMode(runId);
-    await openCropTabReliably(runId);
+    const editActivation = await activateGooglePhotosEditMode(runId);
+    await openCropTabReliably(runId, !editActivation.alreadyInEdit);
 
-    // Wait up to 6s for Google Photos crop handles (GSHKke..ZESFgd) to finish zooming/layout above rotation slider
-    const settleInit = await waitForSettledGrabHandles(6000, 140);
+    // Wait up to 8s for Google Photos crop handles (GSHKke..ZESFgd) with automatic tab-toggle recovery if frozen
+    const settleInit = await waitForSettledGrabHandles(8000, 150, runId);
     const mediaAfterCropTab = inspectMediaTargets();
     const stageEl = mediaAfterCropTab.best && mediaAfterCropTab.best.el;
     if (!stageEl) {
@@ -2072,6 +2282,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         details: {
           settleReason: settleInit.reason,
           pollCount: settleInit.pollCount,
+          recoveryCount: settleInit.recoveryCount,
           samples: settleInit.samples,
           grabHandlesBefore: h1.info,
           frameRectBefore: settleInit.frameRect,
@@ -2088,10 +2299,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     const expectedAspect = Number(((cropBox.width * g1.width) / Math.max(1, cropBox.height * g1.height)).toFixed(4));
-    const tlNeeded = cropBox.x > 0.012 || cropBox.y > 0.012;
+    const tlNeededX = cropBox.x > 0.012;
+    const tlNeededY = cropBox.y > 0.012;
+    const tlNeeded = tlNeededX || tlNeededY;
     const rightMargin = Math.max(0, 1 - (cropBox.x + cropBox.width));
     const bottomMargin = Math.max(0, 1 - (cropBox.y + cropBox.height));
-    const brNeeded = rightMargin > 0.012 || bottomMargin > 0.012;
+    const brNeededX = rightMargin > 0.012;
+    const brNeededY = bottomMargin > 0.012;
+    let brActuallyNeeded = brNeededX || brNeededY;
 
     await window.PhotoClipperLogger.appendLog({
       runId,
@@ -2100,11 +2315,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       message:
         'Tuas pangkas siap (' + settleInit.reason + ', ' + settleInit.elapsedMs + 'ms, ' +
         Math.round(g1.width) + 'x' + Math.round(g1.height) + ', rasio=' + g1.aspect +
-        ' → target=' + expectedAspect + '). Memulai geser 2 tahap sadar auto-zoom...',
+        ' → target=' + expectedAspect + '). Memulai geser 2 tahap koordinat absolut + kalibrasi auto-zoom...',
       details: {
         settleElapsedMs: settleInit.elapsedMs,
         settleReason: settleInit.reason,
         pollCount: settleInit.pollCount,
+        recoveryCount: settleInit.recoveryCount,
         pollSamples: settleInit.samples,
         preEditAspectRatio: Number((preEditAspectRatio || 0).toFixed(4)),
         geomBefore: g1,
@@ -2113,7 +2329,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         cropBox,
         expectedAspect,
         tlNeeded,
-        brNeeded,
+        brNeeded: brActuallyNeeded,
         grabHandlesBefore: h1.info,
       },
     });
@@ -2124,7 +2340,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const hDiff = Math.abs(b.height - a.height);
       const posDiff = handlesDeltaPx(a, b);
       const aspectDiff = Math.abs(b.aspect - a.aspect);
-      return wDiff >= 4 || hDiff >= 4 || posDiff >= 4 || aspectDiff >= 0.018;
+      return wDiff >= 4 || hDiff >= 4 || posDiff >= 4 || aspectDiff >= 0.015;
     };
 
     const stepsLog = [];
@@ -2134,25 +2350,30 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     let brMoved = false;
 
     // =========================================================================
-    // STEP 1: TOP-LEFT HANDLE (GSHKke) — Drag from exposed outer quadrant
+    // STEP 1: TOP-LEFT HANDLE (GSHKke)
+    // Start pointerdown on exposed outer quadrant (outside YGQqMe),
+    // but end pointerup at ABSOLUTE target relative to handle center (g1.left, g1.top)!
     // =========================================================================
     if (tlNeeded) {
-      const dx1 = cropBox.x * currentGeom.width;
-      const dy1 = cropBox.y * currentGeom.height;
+      const targetX1 = tlNeededX ? currentGeom.left + cropBox.x * currentGeom.width : currentGeom.left;
+      const targetY1 = tlNeededY ? currentGeom.top + cropBox.y * currentGeom.height : currentGeom.top;
+      const dx1 = targetX1 - currentGeom.left;
+      const dy1 = targetY1 - currentGeom.top;
       const grab1 = getSafeHandleGrabPoint('tl', currentHandles.info.tl, rotTop, false);
       const trace1 = await simulatePointerDrag(
         grab1.x,
         grab1.y,
-        grab1.x + dx1,
-        grab1.y + dy1,
+        targetX1,
+        targetY1,
         currentHandles.elements.tl,
         22
       );
-      const after1 = await waitForHandlesStable(1700, 120);
+      const after1 = await waitForHandlesStable(2200, 125);
       tlMoved = didGeometryChange(currentGeom, after1.geom);
       stepsLog.push({
-        step: '1A_tl_outer_corner',
+        step: '1A_tl_absolute_target',
         requestedDelta: { dx: Math.round(dx1), dy: Math.round(dy1) },
+        absoluteTarget: { x: Math.round(targetX1), y: Math.round(targetY1) },
         grabPoint: grab1,
         trace: trace1,
         settleMs: after1.elapsedMs,
@@ -2162,25 +2383,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         moved: tlMoved,
       });
 
-      // Retry TL once from center if it didn't move when >=14px was requested
+      // Retry TL once from handle center if it didn't move when >=14px was requested
       if (!tlMoved && Math.hypot(dx1, dy1) >= 14) {
         const freshH = after1.handles;
         const freshG = after1.geom.valid ? after1.geom : currentGeom;
+        const retryTargetX1 = tlNeededX ? freshG.left + cropBox.x * freshG.width : freshG.left;
+        const retryTargetY1 = tlNeededY ? freshG.top + cropBox.y * freshG.height : freshG.top;
         const grab1Retry = getSafeHandleGrabPoint('tl', freshH.info.tl, rotTop, true);
         if (grab1Retry && freshH.elements.tl) {
           const trace1R = await simulatePointerDrag(
             grab1Retry.x,
             grab1Retry.y,
-            grab1Retry.x + dx1,
-            grab1Retry.y + dy1,
+            retryTargetX1,
+            retryTargetY1,
             freshH.elements.tl,
             24
           );
-          const after1R = await waitForHandlesStable(1700, 120);
+          const after1R = await waitForHandlesStable(2200, 125);
           tlMoved = didGeometryChange(freshG, after1R.geom);
           stepsLog.push({
             step: '1B_tl_center_retry',
-            requestedDelta: { dx: Math.round(dx1), dy: Math.round(dy1) },
+            requestedDelta: { dx: Math.round(retryTargetX1 - freshG.left), dy: Math.round(retryTargetY1 - freshG.top) },
+            absoluteTarget: { x: Math.round(retryTargetX1), y: Math.round(retryTargetY1) },
             grabPoint: grab1Retry,
             trace: trace1R,
             settleMs: after1R.elapsedMs,
@@ -2203,38 +2427,69 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const handlesAfterTL = currentHandles.info;
 
     // =========================================================================
-    // STEP 2: BOTTOM-RIGHT HANDLE (ZESFgd) — Re-measured AFTER Google Photos auto-zoom!
-    // Because the frame now represents [effX..1] x [effY..1] of the original screenshot,
-    // remaining width fraction = cropBox.width / (1 - effX)
-    // remaining height fraction = cropBox.height / (1 - effY)
+    // CLOSED-LOOP AUTO-ZOOM CALIBRATION AFTER STEP 1:
+    // When Google Photos auto-zooms/widens the photo after dragging TL, the aspect
+    // ratio jumps from g1.aspect to currentGeom.aspect = g1.aspect * (remW / remH).
+    // From that ratio we measure the EXACT real cut Google Photos performed!
     // =========================================================================
-    if (brNeeded && currentGeom.valid) {
-      const effX = tlNeeded && tlMoved ? cropBox.x : 0;
-      const effY = tlNeeded && tlMoved ? cropBox.y : 0;
+    let effX = tlNeeded && tlMoved ? cropBox.x : 0;
+    let effY = tlNeeded && tlMoved ? cropBox.y : 0;
+    let closedLoopSource = 'nominal';
+
+    if (tlNeeded && tlMoved && g1.aspect > 0 && currentGeom.aspect > 0) {
+      if (!tlNeededX && tlNeededY && currentGeom.aspect > g1.aspect) {
+        const measuredRemY = g1.aspect / currentGeom.aspect;
+        const measuredCutY = 1 - measuredRemY;
+        if (measuredCutY >= 0 && measuredCutY <= 0.85 && Math.abs(measuredCutY - cropBox.y) <= 0.18) {
+          effY = measuredCutY;
+          closedLoopSource = 'aspect_ratio_vertical';
+        }
+      } else if (tlNeededX && !tlNeededY && currentGeom.aspect < g1.aspect) {
+        const measuredRemX = currentGeom.aspect / g1.aspect;
+        const measuredCutX = 1 - measuredRemX;
+        if (measuredCutX >= 0 && measuredCutX <= 0.85 && Math.abs(measuredCutX - cropBox.x) <= 0.18) {
+          effX = measuredCutX;
+          closedLoopSource = 'aspect_ratio_horizontal';
+        }
+      }
+    }
+
+    // =========================================================================
+    // STEP 2: BOTTOM-RIGHT HANDLE (ZESFgd) — Re-measured AFTER Google Photos auto-zoom!
+    // Uses ABSOLUTE target relative to (currentGeom.left, currentGeom.top) so there
+    // is zero ±11px grab-offset error.
+    // =========================================================================
+    if (brActuallyNeeded && currentGeom.valid) {
       const remRightFrac = Math.min(1, cropBox.width / Math.max(0.05, 1 - effX));
       const remBottomFrac = Math.min(1, cropBox.height / Math.max(0.05, 1 - effY));
-      const dx2 = -(1 - remRightFrac) * currentGeom.width;
-      const dy2 = -(1 - remBottomFrac) * currentGeom.height;
+      const targetX2 = brNeededX ? currentGeom.left + remRightFrac * currentGeom.width : currentGeom.right;
+      const targetY2 = brNeededY ? currentGeom.top + remBottomFrac * currentGeom.height : currentGeom.bottom;
+      const dx2 = targetX2 - currentGeom.right;
+      const dy2 = targetY2 - currentGeom.bottom;
 
-      if (Math.abs(dx2) >= 5 || Math.abs(dy2) >= 5) {
+      if (Math.abs(dx2) < 6 && Math.abs(dy2) < 6) {
+        brActuallyNeeded = false;
+      } else {
         const freshRot = getRotationSliderRect();
         const freshRotTop = freshRot ? freshRot.top : rotTop;
         const grab2 = getSafeHandleGrabPoint('br', currentHandles.info.br, freshRotTop, false);
         const trace2 = await simulatePointerDrag(
           grab2.x,
           grab2.y,
-          grab2.x + dx2,
-          grab2.y + dy2,
+          targetX2,
+          targetY2,
           currentHandles.elements.br,
           22
         );
-        const after2 = await waitForHandlesStable(1700, 120);
+        const after2 = await waitForHandlesStable(2200, 125);
         brMoved = didGeometryChange(currentGeom, after2.geom);
         stepsLog.push({
-          step: '2A_br_outer_corner_post_zoom',
+          step: '2A_br_absolute_post_zoom',
+          closedLoopSource,
           effOrigin: { effX: Number(effX.toFixed(4)), effY: Number(effY.toFixed(4)) },
           remainingFrac: { right: Number(remRightFrac.toFixed(4)), bottom: Number(remBottomFrac.toFixed(4)) },
           requestedDelta: { dx: Math.round(dx2), dy: Math.round(dy2) },
+          absoluteTarget: { x: Math.round(targetX2), y: Math.round(targetY2) },
           grabPoint: grab2,
           rotTop: freshRotTop ? Math.round(freshRotTop) : null,
           trace: trace2,
@@ -2249,21 +2504,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!brMoved && Math.hypot(dx2, dy2) >= 14) {
           const freshH2 = after2.handles;
           const freshG2 = after2.geom.valid ? after2.geom : currentGeom;
+          const retryTargetX2 = brNeededX ? freshG2.left + remRightFrac * freshG2.width : freshG2.right;
+          const retryTargetY2 = brNeededY ? freshG2.top + remBottomFrac * freshG2.height : freshG2.bottom;
           const grab2Retry = getSafeHandleGrabPoint('br', freshH2.info.br, freshRotTop, true);
           if (grab2Retry && freshH2.elements.br) {
             const trace2R = await simulatePointerDrag(
               grab2Retry.x,
               grab2Retry.y,
-              grab2Retry.x + dx2,
-              grab2Retry.y + dy2,
+              retryTargetX2,
+              retryTargetY2,
               freshH2.elements.br,
               24
             );
-            const after2R = await waitForHandlesStable(1700, 120);
+            const after2R = await waitForHandlesStable(2200, 125);
             brMoved = didGeometryChange(freshG2, after2R.geom);
             stepsLog.push({
               step: '2B_br_center_retry',
-              requestedDelta: { dx: Math.round(dx2), dy: Math.round(dy2) },
+              requestedDelta: { dx: Math.round(retryTargetX2 - freshG2.right), dy: Math.round(retryTargetY2 - freshG2.bottom) },
+              absoluteTarget: { x: Math.round(retryTargetX2), y: Math.round(retryTargetY2) },
               grabPoint: grab2Retry,
               trace: trace2R,
               settleMs: after2R.elapsedMs,
@@ -2281,23 +2539,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           currentGeom = after2.geom;
         }
 
-        // Secondary fallback: if BR still didn't move and horizontal crop is tiny, try BL (cYB6Fd) upward
+        // Secondary fallback: if BR still didn't move and horizontal crop is tiny, try BL (cYB6Fd) upward to absolute targetY2
         if (!brMoved && Math.abs(dy2) >= 14 && Math.abs(dx2) <= 18 && currentHandles.elements.bl) {
           const grabBl = getSafeHandleGrabPoint('bl', currentHandles.info.bl, freshRotTop, false);
+          const blTargetY = currentGeom.top + remBottomFrac * currentGeom.height;
           if (grabBl) {
             const traceBl = await simulatePointerDrag(
               grabBl.x,
               grabBl.y,
-              grabBl.x,
-              grabBl.y + dy2,
+              currentGeom.left,
+              blTargetY,
               currentHandles.elements.bl,
               22
             );
-            const afterBl = await waitForHandlesStable(1700, 120);
+            const afterBl = await waitForHandlesStable(2200, 125);
             brMoved = didGeometryChange(currentGeom, afterBl.geom);
             stepsLog.push({
               step: '2C_bl_bottom_fallback',
-              requestedDelta: { dx: 0, dy: Math.round(dy2) },
+              requestedDelta: { dx: 0, dy: Math.round(blTargetY - currentGeom.bottom) },
+              absoluteTarget: { x: Math.round(currentGeom.left), y: Math.round(blTargetY) },
               grabPoint: grabBl,
               trace: traceBl,
               settleMs: afterBl.elapsedMs,
@@ -2324,14 +2584,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         : null;
 
     const anyHandleMoved = tlMoved || brMoved;
-    const allNeededHandlesMoved = (!tlNeeded || tlMoved) && (!brNeeded || brMoved);
+    const allNeededHandlesMoved = (!tlNeeded || tlMoved) && (!brActuallyNeeded || brMoved);
     const partialCrop = anyHandleMoved && !allNeededHandlesMoved;
 
     await window.PhotoClipperLogger.appendLog({
       runId,
       level: allNeededHandlesMoved ? 'SUCCESS' : anyHandleMoved ? 'WARN' : 'ERROR',
       stage: 'CROP_DRAG',
-      errorCode: !anyHandleMoved && (tlNeeded || brNeeded) ? 'ERR_CROP_DRAG_NO_EFFECT' : undefined,
+      errorCode: !anyHandleMoved && (tlNeeded || brActuallyNeeded) ? 'ERR_CROP_DRAG_NO_EFFECT' : undefined,
       message: allNeededHandlesMoved
         ? 'Bingkai crop terverifikasi DOM (rasio ' + g1.aspect + ' → ' + finalGeom.aspect + ', target ' + expectedAspect + ', selisih ' + aspectErrorPct + '%, visual ' + Math.round(visualChangeRatio * 100) + '%).'
         : partialCrop
@@ -2339,11 +2599,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           : 'Tidak ada tuas crop Google Photos yang bergeser secara terukur (atas=' + tlMoved + ', bawah=' + brMoved + ').',
       details: {
         tlNeeded,
-        brNeeded,
+        brNeeded: brActuallyNeeded,
         tlMoved,
         brMoved,
         allNeededHandlesMoved,
         partialCrop,
+        closedLoopSource,
         aspectProgression: {
           before: g1.aspect,
           afterTL: geomAfterTL.aspect,
@@ -2359,7 +2620,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       },
     });
 
-    if ((tlNeeded || brNeeded) && !anyHandleMoved) {
+    if ((tlNeeded || brActuallyNeeded) && !anyHandleMoved) {
       throw {
         code: 'ERR_CROP_DRAG_NO_EFFECT',
         title: 'Bingkai Crop Tidak Bergeser di Editor',
@@ -2371,11 +2632,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return {
       visualChangeRatio,
       tlNeeded,
-      brNeeded,
+      brNeeded: brActuallyNeeded,
       tlMoved,
       brMoved,
       allNeededHandlesMoved,
       partialCrop,
+      closedLoopSource,
       aspectBefore: g1.aspect,
       aspectAfter: finalGeom.aspect,
       expectedAspect,
@@ -2385,8 +2647,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     };
   }
 
-  // Reference to floating badge updater (set when badge mounts)
+  // References to floating badge updaters (set when badge mounts)
   let updateFloatingBadgeState = () => {};
+  let updateFloatingBadgeCopiedDesc = () => {};
 
   async function runWorkflow(mode = 'crop_and_describe') {
     if (isRunning) {
@@ -2411,16 +2674,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const isDescribeOnly = mode === 'describe_only';
     const needsCrop = mode === 'crop_and_describe' || isCropOnly;
     const needsDesc = mode === 'crop_and_describe' || isDescribeOnly;
+    const engine = activeEngine || 'auto';
 
     try {
       const preSnap = collectDomDiagnosticSnapshot('workflow_start_' + mode);
-      markStep('start', { mode, pathname: window.location.pathname, isInEditCanvas: preSnap.isInEditCanvas });
+      markStep('start', { mode, engine, autoCopyDescription, pathname: window.location.pathname, isInEditCanvas: preSnap.isInEditCanvas });
       await window.PhotoClipperLogger.appendLog({
         runId,
         level: 'INFO',
         stage: 'CAPTURE',
-        message: 'Memulai alur "' + mode + '" [' + runId + '] pada ' + window.location.pathname,
-        details: preSnap,
+        message: 'Memulai alur "' + mode + '" (mesin=' + engine + ') [' + runId + '] pada ' + window.location.pathname,
+        details: { engine, autoCopyDescription, ...preSnap },
       });
 
       if (!isSinglePhotoPage()) {
@@ -2432,29 +2696,37 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         };
       }
 
-      const media = inspectMediaTargets();
-      const inEditPath = /\\/edit(\\/|$)/.test(window.location.pathname) || media.isInEditCanvas;
-
-      // Guard: Google Photos hides the Info/Description sidebar inside /edit mode
-      if (isDescribeOnly && inEditPath) {
+      if (isDescribeOnly && engine === 'local') {
         throw {
-          code: 'ERR_DESCRIPTION_INPUT_MISSING',
-          title: 'Keluar dari Mode Edit Terlebih Dahulu',
-          detail: 'Google Photos menyembunyikan panel Info & kolom Deskripsi saat berada di mode Edit (/edit).',
-          recovery: 'Klik "Tutup" atau tekan Esc untuk kembali ke tampilan foto biasa, lalu tekan "3" (Isi Deskripsi Saja).',
+          code: 'ERR_USERNAME_NOT_FOUND',
+          title: 'Mode Lokal Tidak Membaca Username',
+          detail: 'Mesin deteksi saat ini diatur ke Lokal (offline) yang khusus mendeteksi batas area crop tanpa OCR akun.',
+          recovery: 'Klik "Auto" atau "Vision" pada pilihan Mesin di badge melayang atau menu Opsi untuk membaca username.',
         };
       }
 
+      const media = inspectMediaTargets();
+      const inEditPath = /\\/edit(\\/|$)/.test(window.location.pathname) || media.isInEditCanvas;
+
       await chrome.runtime.sendMessage({ type: 'SET_BADGE', status: 'scanning' });
-      updateFloatingBadgeState('scanning', isCropOnly ? 'Memindai area foto...' : 'Memindai screenshot...');
+      updateFloatingBadgeState(
+        'scanning',
+        engine === 'local'
+          ? 'Memindai lokal (cepat)...'
+          : isCropOnly
+            ? 'Memindai area foto...'
+            : 'Memindai screenshot...'
+      );
       showToast(
         'info',
         'PhotoClipper — Menganalisis...',
-        isCropOnly
-          ? 'Mendeteksi batas foto utama (mode Crop Saja)...'
-          : isDescribeOnly
-            ? 'Membaca platform & nama akun dari screenshot...'
-            : 'Memindai area foto & membaca nama akun...'
+        engine === 'local'
+          ? 'Mendeteksi batas foto memakai Mesin Lokal (offline)...'
+          : isCropOnly
+            ? 'Mendeteksi batas foto utama (mode Crop Saja)...'
+            : isDescribeOnly
+              ? 'Membaca platform & nama akun dari screenshot...'
+              : 'Memindai area foto & membaca nama akun...'
       );
 
       if (!media.best) {
@@ -2528,6 +2800,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         stage: 'DETECT',
         message: 'Pemindaian lokal selesai (' + captureSource + ', isSocial=' + localResult.isSocialScreenshot + ', tema=' + localResult.theme + ', rasio=' + preEditAspectRatio.toFixed(3) + ').',
         details: {
+          engine,
           captureSource,
           selectedMedia: {
             kind: media.best.kind,
@@ -2551,71 +2824,126 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       let finalCropBox = localResult.cropBox;
       let cropBoxSource = 'local_pixel_detector';
       let apiErrorSummary = null;
+      let isApiServerOrNetworkErr = false;
 
-      // Downscale image to max 720px JPEG 0.78 for fast Vision API response (~18-28KB)
-      const visionPayload = prepareImageForVisionApi(photoCanvas, 720, 0.78);
-      const apiTimeoutMs = isCropOnly ? 14000 : 28000;
-      const apiResp = await chrome.runtime.sendMessage({
-        type: 'ANALYZE_SCREENSHOT_API',
-        runId,
-        imageBase64: visionPayload.base64,
-        mimeType: 'image/jpeg',
-        mode,
-        timeoutMs: apiTimeoutMs,
-      });
-      markStep('vision_api', {
-        ok: Boolean(apiResp && apiResp.ok),
-        payloadKB: visionPayload.payloadKB,
-        visionSize: visionPayload.visionSize,
-        model: apiResp && apiResp.data && apiResp.data.modelUsed,
-        error: apiResp && !apiResp.ok ? apiResp.error : undefined,
-      });
+      const hasUsableLocalBox = Boolean(
+        localResult &&
+        localResult.cropBox &&
+        localResult.cropBox.width >= 0.2 &&
+        localResult.cropBox.height >= 0.2 &&
+        localResult.cropBox.width * localResult.cropBox.height < 0.96 &&
+        ((localResult.topBarRatio || 0) + (localResult.bottomBarRatio || 0) >= 0.06 || (1 - localResult.cropBox.width) >= 0.06)
+      );
 
-      if (apiResp && apiResp.ok && apiResp.data) {
-        finalPlatform = apiResp.data.platform || finalPlatform;
-        if (needsDesc && apiResp.data.formattedDescription) {
-          finalDescription = apiResp.data.formattedDescription;
-        }
-        if (apiResp.data.cropBox && apiResp.data.cropBoxValid !== false) {
-          finalCropBox = apiResp.data.cropBox;
-          cropBoxSource = 'gemini_vision_' + (apiResp.data.modelUsed || 'api');
-        } else if (apiResp.data.cropBoxError) {
-          await window.PhotoClipperLogger.appendLog({
-            runId,
-            level: 'WARN',
-            stage: 'DETECT',
-            message: 'Koordinat crop dari Vision tidak valid (' + apiResp.data.cropBoxError + '); memakai deteksi piksel lokal.',
-            details: { rawVisionBox: apiResp.data.rawVisionBox, fallbackCropBox: localResult.cropBox },
-          });
-        }
-      } else {
-        apiErrorSummary = (apiResp && apiResp.error) || 'API Vision tidak mengembalikan data.';
-        const hasUsableLocalBox =
-          localResult &&
-          localResult.cropBox &&
-          localResult.cropBox.width >= 0.2 &&
-          localResult.cropBox.height >= 0.2 &&
-          localResult.cropBox.width * localResult.cropBox.height < 0.96;
-
-        if (!isCropOnly && !localResult.isSocialScreenshot) {
-          throw {
-            code: apiResp && (apiResp.authBlocked || apiResp.timeout) ? 'ERR_NETWORK_API' : 'ERR_NOT_SOCIAL_SCREENSHOT',
-            title: apiResp && apiResp.authBlocked
-              ? 'Layanan Analisis Vision Memerlukan Akses'
-              : apiResp && apiResp.timeout
-                ? 'Server Vision Tidak Merespons Tepat Waktu'
-                : 'Bukan Screenshot Postingan Instagram / Facebook',
-            detail: apiErrorSummary + ' | Lokal: ' + localResult.reasoning,
-            recovery: 'Gunakan pilihan "Crop Saja (Semua Aplikasi)" untuk crop instan atau cek endpoint di Opsi.',
-          };
-        }
-        if (isCropOnly && !hasUsableLocalBox) {
+      if (engine === 'local') {
+        markStep('vision_api', { skipped: true, reason: 'local_engine_selected' });
+        await window.PhotoClipperLogger.appendLog({
+          runId,
+          level: 'INFO',
+          stage: 'DETECT',
+          message: 'Mesin deteksi diatur ke Lokal (offline) — melewati panggilan Gemini Vision API.',
+          details: { hasUsableLocalBox, localCropBox: localResult.cropBox },
+        });
+        if (needsCrop && !hasUsableLocalBox) {
           throw {
             code: 'ERR_CROP_BOUNDS_INVALID',
-            title: 'Batas Foto Tidak Terdeteksi',
-            detail: 'Vision API gagal (' + apiErrorSummary + ') dan pemindai lokal tidak menemukan tepi UI yang jelas.',
-            recovery: 'Pastikan screenshot memiliki area bingkai/header aplikasi di sekitar foto lalu coba ulang.',
+            title: 'Batas Foto Tidak Terdeteksi oleh Mesin Lokal',
+            detail: localResult.reasoning || 'Pemindai lokal tidak menemukan bilah UI atas/bawah yang cukup kontras pada gambar ini.',
+            recovery: 'Coba ubah mesin ke "Auto" atau "Vision" di badge melayang untuk deteksi AI pada foto dengan tepi gelap/menyatu.',
           };
+        }
+      } else {
+        // Downscale image to max 720px JPEG 0.78 for fast Vision API response (~18-28KB)
+        const visionPayload = prepareImageForVisionApi(photoCanvas, 720, 0.78);
+        const apiTimeoutMs = isCropOnly ? 14000 : 28000;
+        const apiResp = await chrome.runtime.sendMessage({
+          type: 'ANALYZE_SCREENSHOT_API',
+          runId,
+          imageBase64: visionPayload.base64,
+          mimeType: 'image/jpeg',
+          mode,
+          timeoutMs: apiTimeoutMs,
+        });
+        markStep('vision_api', {
+          ok: Boolean(apiResp && apiResp.ok),
+          payloadKB: visionPayload.payloadKB,
+          visionSize: visionPayload.visionSize,
+          model: apiResp && apiResp.data && apiResp.data.modelUsed,
+          error: apiResp && !apiResp.ok ? apiResp.error : undefined,
+        });
+
+        if (apiResp && apiResp.ok && apiResp.data) {
+          finalPlatform = apiResp.data.platform || finalPlatform;
+          if (needsDesc && apiResp.data.formattedDescription) {
+            finalDescription = apiResp.data.formattedDescription;
+          }
+          if (apiResp.data.cropBox && apiResp.data.cropBoxValid !== false) {
+            finalCropBox = apiResp.data.cropBox;
+            cropBoxSource = 'gemini_vision_' + (apiResp.data.modelUsed || 'api');
+          } else if (apiResp.data.cropBoxError) {
+            await window.PhotoClipperLogger.appendLog({
+              runId,
+              level: 'WARN',
+              stage: 'DETECT',
+              message: 'Koordinat crop dari Vision tidak valid (' + apiResp.data.cropBoxError + '); memakai deteksi piksel lokal.',
+              details: { rawVisionBox: apiResp.data.rawVisionBox, fallbackCropBox: localResult.cropBox },
+            });
+          }
+        } else {
+          apiErrorSummary = (apiResp && apiResp.error) || 'API Vision tidak mengembalikan data.';
+          const httpStatus = apiResp && apiResp.diagnostics && apiResp.diagnostics.httpStatus;
+          isApiServerOrNetworkErr = Boolean(
+            !apiResp ||
+            apiResp.authBlocked ||
+            apiResp.timeout ||
+            (typeof httpStatus === 'number' && httpStatus >= 500) ||
+            (apiResp.diagnostics && apiResp.diagnostics.networkError)
+          );
+
+          if (engine === 'gemini') {
+            throw {
+              code: 'ERR_NETWORK_API',
+              title: apiResp && apiResp.authBlocked
+                ? 'Layanan Analisis Vision Memerlukan Akses'
+                : 'Gemini Vision API Gagal / Sibuk',
+              detail: apiErrorSummary,
+              recovery: 'Coba ulang sebentar lagi, atau ubah Mesin Deteksi ke "Auto" / "Lokal" di badge melayang.',
+            };
+          }
+
+          // Engine === 'auto': use local fallback whenever local crop box is usable
+          if (needsCrop && hasUsableLocalBox) {
+            cropBoxSource = 'local_fallback_after_api_error';
+            await window.PhotoClipperLogger.appendLog({
+              runId,
+              level: 'WARN',
+              stage: 'DETECT',
+              message: 'Vision API gagal (' + apiErrorSummary + '); beralih otomatis ke deteksi batas piksel lokal.',
+              details: { localCropBox: localResult.cropBox, httpStatus },
+            });
+          } else if (!isCropOnly && !localResult.isSocialScreenshot) {
+            throw {
+              code: isApiServerOrNetworkErr ? 'ERR_NETWORK_API' : 'ERR_NOT_SOCIAL_SCREENSHOT',
+              title: apiResp && apiResp.authBlocked
+                ? 'Layanan Analisis Vision Memerlukan Akses'
+                : apiResp && apiResp.timeout
+                  ? 'Server Vision Tidak Merespons Tepat Waktu'
+                  : isApiServerOrNetworkErr
+                    ? 'Server Gemini Vision Sedang Sibuk (HTTP ' + (httpStatus || 'ERR') + ')'
+                    : 'Bukan Screenshot Postingan Instagram / Facebook',
+              detail: apiErrorSummary + ' | Lokal: ' + localResult.reasoning,
+              recovery: isApiServerOrNetworkErr
+                ? 'Coba ulang sebentar lagi atau ubah Mesin ke "Lokal" di badge melayang untuk crop cepat.'
+                : 'Gunakan pilihan "Crop Saja (Semua Aplikasi)" atau cek endpoint di Opsi.',
+            };
+          } else if (isCropOnly && !hasUsableLocalBox) {
+            throw {
+              code: isApiServerOrNetworkErr ? 'ERR_NETWORK_API' : 'ERR_CROP_BOUNDS_INVALID',
+              title: 'Batas Foto Tidak Terdeteksi',
+              detail: 'Vision API gagal (' + apiErrorSummary + ') dan pemindai lokal tidak menemukan tepi UI yang jelas.',
+              recovery: 'Pastikan screenshot memiliki area bingkai/header aplikasi di sekitar foto lalu coba ulang.',
+            };
+          }
         }
       }
 
@@ -2631,28 +2959,62 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await chrome.runtime.sendMessage({ type: 'SET_BADGE', status: 'running' });
       updateFloatingBadgeState('running', isCropOnly ? 'Menggeser bingkai crop...' : 'Menerapkan ke Google Photos...');
 
-      let skippedDescDueToEdit = false;
+      let copiedToClipboard = false;
+      let wroteDescription = false;
+
       if (needsDesc) {
-        if (inEditPath) {
-          skippedDescDueToEdit = true;
-          await window.PhotoClipperLogger.appendLog({
-            runId,
-            level: 'WARN',
-            stage: 'DESCRIPTION',
-            message: 'Pengisian deskripsi dilewati karena halaman sudah berada di mode Edit (/edit). Jalankan "3" setelah keluar dari Edit untuk mengisi deskripsi.',
-            details: { detectedDescription: finalDescription },
-          });
-        } else if (finalDescription) {
-          await fillGooglePhotosDescription(finalDescription, runId);
-          markStep('fill_description', { description: finalDescription });
+        if (finalDescription) {
+          updateFloatingBadgeCopiedDesc(finalDescription);
+          if (autoCopyDescription) {
+            copiedToClipboard = await copyTextToClipboard(finalDescription);
+            markStep('clipboard_copy', { copied: copiedToClipboard, description: finalDescription });
+          }
+
+          if (inEditPath) {
+            // In Google Photos /edit mode, the Info/Description field is hidden — clipboard copy IS the primary delivery!
+            if (!copiedToClipboard) {
+              copiedToClipboard = await copyTextToClipboard(finalDescription);
+            }
+            await window.PhotoClipperLogger.appendLog({
+              runId,
+              level: 'SUCCESS',
+              stage: 'DESCRIPTION',
+              message: copiedToClipboard
+                ? 'Mode Edit aktif: deskripsi "' + finalDescription + '" otomatis disalin ke clipboard (tempel Ctrl+V setelah Simpan).'
+                : 'Mode Edit aktif: deskripsi "' + finalDescription + '" terdeteksi (klik tombol Salin di badge melayang).',
+              details: { detectedDescription: finalDescription, copiedToClipboard, inEditPath: true },
+            });
+          } else {
+            try {
+              await fillGooglePhotosDescription(finalDescription, runId);
+              wroteDescription = true;
+              markStep('fill_description', { description: finalDescription });
+            } catch (descErr) {
+              if (!copiedToClipboard) {
+                copiedToClipboard = await copyTextToClipboard(finalDescription);
+              }
+              await window.PhotoClipperLogger.appendLog({
+                runId,
+                level: 'WARN',
+                stage: 'DESCRIPTION',
+                message: 'Kolom deskripsi tidak dapat ditulis langsung; teks "' + finalDescription + '" sudah disalin ke clipboard (copied=' + copiedToClipboard + ').',
+                details: { error: descErr && (descErr.detail || descErr.message || String(descErr)), copiedToClipboard },
+              });
+              if (isDescribeOnly && !copiedToClipboard) {
+                throw descErr;
+              }
+            }
+          }
         } else if (isDescribeOnly) {
           throw {
-            code: 'ERR_USERNAME_NOT_FOUND',
-            title: 'Username / Nama Akun Tidak Terbaca',
+            code: isApiServerOrNetworkErr ? 'ERR_NETWORK_API' : 'ERR_USERNAME_NOT_FOUND',
+            title: isApiServerOrNetworkErr ? 'Server Vision Sedang Sibuk' : 'Username / Nama Akun Tidak Terbaca',
             detail: apiErrorSummary || 'Screenshot ini tidak menampilkan username Instagram atau nama akun Facebook yang jelas.',
-            recovery: 'Untuk screenshot tanpa username (misalnya TikTok/Story), gunakan pilihan "Crop Saja (Semua Aplikasi)".',
+            recovery: isApiServerOrNetworkErr
+              ? 'Coba ulang beberapa detik lagi.'
+              : 'Untuk screenshot tanpa username (misalnya TikTok/Story), gunakan pilihan "Crop Saja (Semua Aplikasi)".',
           };
-        } else {
+        } else if (engine !== 'local') {
           await window.PhotoClipperLogger.appendLog({
             runId,
             level: 'WARN',
@@ -2672,22 +3034,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           partialCrop: dragResult.partialCrop,
           aspectAfter: dragResult.aspectAfter,
           expectedAspect: dragResult.expectedAspect,
+          aspectErrorPct: dragResult.aspectErrorPct,
         });
       }
 
       const elapsed = Date.now() - startedAt;
       const hadPartialCrop = Boolean(needsCrop && dragResult && dragResult.partialCrop);
-      const hadDescWarning = needsDesc && (!finalDescription || skippedDescDueToEdit);
+      const hadDescWarning = needsDesc && engine !== 'local' && !finalDescription;
 
       if (hadPartialCrop || hadDescWarning) {
         const warnParts = [];
-        if (skippedDescDueToEdit) {
-          warnParts.push(
-            'Deskripsi' +
-              (finalDescription ? ' ("' + finalDescription + '")' : '') +
-              ' belum bisa ditulis karena sudah di mode Edit — klik Selesai lalu tekan "3"'
-          );
-        } else if (hadDescWarning) {
+        if (hadDescWarning) {
           warnParts.push('Deskripsi belum terbaca (' + (apiErrorSummary || 'akun tidak terlihat') + ')');
         }
         if (hadPartialCrop) {
@@ -2709,7 +3066,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           stage: 'BADGE',
           durationMs: elapsed,
           message: 'Proses selesai dengan peringatan (' + elapsed + 'ms): ' + warnSummary,
-          details: { mode, cropBoxSource, platform: finalPlatform, description: finalDescription, cropBox: finalCropBox, dragResult, timeline },
+          details: { mode, engine, cropBoxSource, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, dragResult, timeline },
         });
         showToast(
           'warn',
@@ -2720,6 +3077,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return {
           ok: false,
           warning: true,
+          description: finalDescription,
+          copiedToClipboard,
           error: {
             code: hadPartialCrop ? 'ERR_CROP_DRAG_NO_EFFECT' : 'ERR_USERNAME_NOT_FOUND',
             title: 'Selesai dengan Peringatan',
@@ -2728,11 +3087,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         };
       }
 
-      const successSummary = isCropOnly
-        ? 'Bingkai crop terverifikasi (' + cropBoxSource + (dragResult && dragResult.aspectErrorPct != null ? ', akurasi selisih ' + dragResult.aspectErrorPct + '%' : '') + ').'
-        : isDescribeOnly
-          ? 'Deskripsi "' + finalDescription + '" berhasil ditulis.'
-          : 'Deskripsi "' + finalDescription + '" ditulis & bingkai crop terverifikasi.';
+      const accText = dragResult && dragResult.aspectErrorPct != null ? ', selisih ' + dragResult.aspectErrorPct + '%' : '';
+      let successSummary = '';
+      if (isCropOnly) {
+        successSummary = 'Bingkai crop terverifikasi (' + cropBoxSource + accText + ').';
+      } else if (isDescribeOnly) {
+        successSummary = wroteDescription
+          ? 'Deskripsi "' + finalDescription + '" ditulis' + (copiedToClipboard ? ' & disalin ke clipboard.' : '.')
+          : 'Disalin ke clipboard: "' + finalDescription + '" — tekan Ctrl+V di kolom Deskripsi setelah keluar dari Edit.';
+      } else if (engine === 'local') {
+        successSummary = 'Bingkai crop terverifikasi via Mesin Lokal' + (accText ? ' (' + accText.slice(2) + ')' : '') + '.';
+      } else if (wroteDescription) {
+        successSummary = 'Deskripsi "' + finalDescription + '" ditulis' + (copiedToClipboard ? ' & disalin' : '') + ' · Crop terverifikasi' + (accText ? ' (' + accText.slice(2) + ')' : '') + '.';
+      } else {
+        successSummary = 'Crop terverifikasi' + (accText ? ' (' + accText.slice(2) + ')' : '') + ' · Disalin ke clipboard: "' + finalDescription + '" (Ctrl+V setelah Simpan).';
+      }
 
       await chrome.runtime.sendMessage({
         type: 'SET_BADGE',
@@ -2746,7 +3115,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         stage: 'BADGE',
         durationMs: elapsed,
         message: 'Alur "' + mode + '" berhasil & terverifikasi (' + elapsed + 'ms).',
-        details: { mode, cropBoxSource, platform: finalPlatform, description: finalDescription, cropBox: finalCropBox, dragResult, timeline },
+        details: { mode, engine, cropBoxSource, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, dragResult, timeline },
       });
 
       showToast('success', 'PhotoClipper — Selesai', successSummary);
@@ -2756,7 +3125,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         updateFloatingBadgeState('idle', 'Siap di Google Photos');
       }, 6500);
 
-      return { ok: true, mode, description: finalDescription, cropBox: finalCropBox };
+      return { ok: true, mode, engine, cropBoxSource, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox };
     } catch (err) {
       const code = (err && err.code) || 'ERR_CROP_EDITOR_UNAVAILABLE';
       const title = (err && err.title) || 'Proses Gagal';
@@ -2772,7 +3141,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         errorCode: code,
         durationMs: Date.now() - startedAt,
         message: title + ' — ' + detail,
-        details: { mode, recovery, pathname: window.location.pathname, timeline },
+        details: { mode, engine, recovery, pathname: window.location.pathname, timeline },
       });
       showToast('error', 'Gagal [' + code + '] — ' + title, detail, recovery);
       return { ok: false, error: { code, title, detail, recovery } };
@@ -2890,6 +3259,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       '  padding: 3px 6px; border-radius: 5px; transition: color 120ms ease, background 120ms ease;',
       '}',
       '.tool-link:hover { color: #f8fafc; background: rgba(148, 163, 184, 0.14); }',
+      '.engine-bar {',
+      '  display: flex; align-items: center; justify-content: space-between; gap: 6px;',
+      '  padding: 4px 4px 8px; margin-bottom: 6px; border-bottom: 1px solid rgba(148, 163, 184, 0.14);',
+      '  font-size: 10px; color: #94a3b8;',
+      '}',
+      '.engine-group { display: inline-flex; gap: 3px; background: rgba(30, 41, 59, 0.9); padding: 2px; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.18); }',
+      '.eng-btn {',
+      '  background: transparent; border: none; color: #94a3b8; font-size: 10px; font-weight: 600;',
+      '  padding: 3px 7px; border-radius: 4px; cursor: pointer; transition: background 120ms ease, color 120ms ease;',
+      '}',
+      '.eng-btn:hover { color: #f8fafc; }',
+      '.eng-btn.active { background: #1a73e8; color: #ffffff; }',
+      '.copy-chip {',
+      '  display: none; width: 100%; margin-top: 6px; padding: 6px 9px; border-radius: 7px;',
+      '  background: rgba(22, 163, 74, 0.16); border: 1px solid rgba(74, 222, 128, 0.42);',
+      '  color: #bbf7d0; font-size: 11px; font-weight: 500; cursor: pointer; text-align: left;',
+      '  align-items: center; justify-content: space-between; gap: 6px;',
+      '}',
+      '.copy-chip.show { display: flex; }',
+      '.copy-chip:hover { background: rgba(22, 163, 74, 0.26); }',
+      '.copy-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+      '.copy-chip-tag { font-size: 10px; font-weight: 700; color: #86efac; flex-shrink: 0; }',
     ].join('\\n');
     shadow.appendChild(style);
 
@@ -2925,6 +3316,54 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     head.append(headLeft, headRight);
     menu.appendChild(head);
 
+    // Quick Detection Engine switcher (Auto / Lokal / Vision)
+    const engineBar = document.createElement('div');
+    engineBar.className = 'engine-bar';
+    const engineLabel = document.createElement('span');
+    engineLabel.textContent = 'Mesin Deteksi:';
+    const engineGroup = document.createElement('div');
+    engineGroup.className = 'engine-group';
+    const engineButtons = {};
+    const engineDefs = [
+      { id: 'auto', label: 'Auto' },
+      { id: 'local', label: 'Lokal' },
+      { id: 'gemini', label: 'Vision' },
+    ];
+    for (const def of engineDefs) {
+      const eb = document.createElement('button');
+      eb.type = 'button';
+      eb.className = 'eng-btn' + (activeEngine === def.id ? ' active' : '');
+      eb.textContent = def.label;
+      eb.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        activeEngine = def.id;
+        syncFloatingBadgeEngine();
+        const stored = await chrome.storage.local.get('photocropper_gp_settings');
+        const prev = (stored && stored.photocropper_gp_settings) || {};
+        await chrome.storage.local.set({
+          photocropper_gp_settings: { ...prev, detectionEngine: def.id },
+        });
+        showToast(
+          'info',
+          'Mesin Deteksi: ' + (def.id === 'local' ? 'Lokal (Offline · Cepat)' : def.id === 'gemini' ? 'Gemini Vision Saja' : 'Otomatis (Vision + Lokal)'),
+          def.id === 'local'
+            ? 'Crop berjalan instan di browser tanpa memanggil server Vision.'
+            : 'Siap memindai screenshot pada foto Google Photos ini.'
+        );
+      });
+      engineButtons[def.id] = eb;
+      engineGroup.appendChild(eb);
+    }
+    engineBar.append(engineLabel, engineGroup);
+    menu.appendChild(engineBar);
+
+    syncFloatingBadgeEngine = () => {
+      for (const [id, btn] of Object.entries(engineButtons)) {
+        btn.classList.toggle('active', activeEngine === id);
+      }
+    };
+    syncFloatingBadgeEngine();
+
     const createActionBtn = (title, sub, kbd, isPrimary, onClick) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -2959,22 +3398,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     };
 
     const btnFull = createActionBtn(
-      'Crop & Isi Deskripsi',
-      'Instagram @username / Facebook: Nama Akun',
+      'Crop & Deskripsi / Salin',
+      'Crop otomatis + tulis/salin IG @user / FB',
       formatKbdLabel('crop_and_describe', '1'),
       true,
       () => runWorkflow('crop_and_describe')
     );
     const btnCropOnly = createActionBtn(
       'Crop Saja (Semua Aplikasi)',
-      'TikTok, Story, IG, FB, X — tanpa isi deskripsi',
+      'TikTok, Story, IG, FB, X — tanpa deskripsi',
       formatKbdLabel('crop_only', '2'),
       false,
       () => runWorkflow('crop_only')
     );
     const btnDescOnly = createActionBtn(
-      'Isi Deskripsi Saja',
-      'Ketik sumber akun ke panel Info tanpa crop',
+      'Deteksi & Salin Deskripsi',
+      'Tulis ke Info atau salin ke clipboard',
       formatKbdLabel('describe_only', '3'),
       false,
       () => runWorkflow('describe_only')
@@ -2987,6 +3426,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (k1) k1.textContent = formatKbdLabel('crop_and_describe', '1');
       if (k2) k2.textContent = formatKbdLabel('crop_only', '2');
       if (k3) k3.textContent = formatKbdLabel('describe_only', '3');
+    };
+
+    // Quick copy chip for the last detected Instagram/Facebook description
+    let lastDetectedDesc = '';
+    const copyChip = document.createElement('button');
+    copyChip.type = 'button';
+    copyChip.className = 'copy-chip';
+    const copyChipText = document.createElement('span');
+    copyChipText.className = 'copy-chip-text';
+    const copyChipTag = document.createElement('span');
+    copyChipTag.className = 'copy-chip-tag';
+    copyChipTag.textContent = 'Salin';
+    copyChip.append(copyChipText, copyChipTag);
+    copyChip.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      if (!lastDetectedDesc) return;
+      const ok = await copyTextToClipboard(lastDetectedDesc);
+      copyChipTag.textContent = ok ? 'Tersalin!' : 'Gagal';
+      if (ok) {
+        showToast('success', 'Disalin ke Clipboard', '"' + lastDetectedDesc + '" siap ditempel (Ctrl+V) di kolom Deskripsi.');
+      }
+      setTimeout(() => {
+        copyChipTag.textContent = 'Salin';
+      }, 2200);
+    });
+
+    updateFloatingBadgeCopiedDesc = (desc) => {
+      lastDetectedDesc = desc || '';
+      if (lastDetectedDesc) {
+        copyChipText.textContent = '📋 ' + lastDetectedDesc;
+        copyChipTag.textContent = 'Salin';
+        copyChip.classList.add('show');
+      } else {
+        copyChip.classList.remove('show');
+      }
     };
 
     const msgBox = document.createElement('div');
@@ -3014,11 +3488,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await window.PhotoClipperLogger.appendLog({
           level: 'INFO',
           stage: 'INIT',
-          message: 'Diagnosa dari badge melayang: ' + snap.images.length + ' img, ' + snap.canvases.length + ' canvas, ' + snap.cropHandleCandidates.length + ' handle.',
-          details: snap,
+          message: 'Diagnosa dari badge melayang: ' + snap.images.length + ' img, ' + snap.canvases.length + ' canvas, ' + snap.cropHandleCandidates.length + ' handle (mesin=' + activeEngine + ').',
+          details: { engine: activeEngine, ...snap },
         });
         if (apiHealth && apiHealth.ok) {
-          updateFloatingBadgeState('success', 'API OK (HTTP ' + (apiHealth.diagnostics && apiHealth.diagnostics.httpStatus) + ') · ' + snap.images.length + ' foto terdeteksi');
+          updateFloatingBadgeState('success', 'API OK (v' + ((apiHealth.data && apiHealth.data.version) || '?') + ') · Mesin: ' + activeEngine);
         } else {
           updateFloatingBadgeState('error', 'API gagal: ' + ((apiHealth && apiHealth.error) || 'tidak terjangkau'));
         }
@@ -3027,7 +3501,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       makeTool('Opsi', () => chrome.runtime.sendMessage({ type: 'OPEN_OPTIONS_PAGE' }))
     );
 
-    menu.append(btnFull, btnCropOnly, btnDescOnly, msgBox, tools);
+    menu.append(btnFull, btnCropOnly, btnDescOnly, copyChip, msgBox, tools);
     wrap.append(pill, menu);
     shadow.appendChild(wrap);
 
@@ -3035,10 +3509,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const syncMenuAlignment = () => {
       const r = host.getBoundingClientRect();
       wrap.classList.toggle('align-left', r.left < window.innerWidth / 2);
-      wrap.classList.toggle('open-up', r.top > window.innerHeight - 280);
+      wrap.classList.toggle('open-up', r.top > window.innerHeight - 310);
     };
 
-    // Hover open/close with forgiving 200ms bridge so cursor never drops the menu
+    // Hover open/close with forgiving 210ms bridge so cursor never drops the menu
     let closeTimer = null;
     let isDragging = false;
     const openMenu = () => {
@@ -3171,12 +3645,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     syncVisibility();
     window.addEventListener('popstate', syncVisibility);
+    const getBasePhotoKey = (p) => String(p || '').replace(/\\/edit(\\/.*)?$/, '');
     let lastPath = window.location.pathname;
+    let lastPhotoKey = getBasePhotoKey(lastPath);
     setInterval(() => {
       if (window.location.pathname !== lastPath) {
         lastPath = window.location.pathname;
+        const nextPhotoKey = getBasePhotoKey(lastPath);
         syncVisibility();
         updateFloatingBadgeState('idle', '');
+        // Keep the quick-copy description chip when entering/exiting /edit on the SAME photo!
+        if (nextPhotoKey !== lastPhotoKey) {
+          lastPhotoKey = nextPhotoKey;
+          updateFloatingBadgeCopiedDesc('');
+        }
       }
     }, 550);
   }
@@ -3273,10 +3755,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     </header>
     <main class="main">
       <p id="tab-info" class="meta">Memeriksa tab Google Photos aktif...</p>
+      <div class="engine-row">
+        <label for="popup-engine" class="engine-label">Mesin Deteksi</label>
+        <select id="popup-engine" class="engine-select">
+          <option value="auto">Otomatis (Vision + Lokal)</option>
+          <option value="local">Lokal Cepat (Offline)</option>
+          <option value="gemini">Gemini Vision Saja</option>
+        </select>
+      </div>
       <div class="actions">
-        <button id="btn-run-full" class="btn-primary">Crop &amp; Isi Deskripsi (IG / FB)</button>
+        <button id="btn-run-full" class="btn-primary">Crop &amp; Deskripsi / Salin (IG / FB)</button>
         <button id="btn-run-crop-only" class="btn-secondary">Crop Saja (Semua Aplikasi · TikTok/Story/dll)</button>
-        <button id="btn-run-desc" class="btn-secondary">Isi Deskripsi Saja</button>
+        <button id="btn-run-desc" class="btn-secondary">Deteksi &amp; Salin Deskripsi Saja</button>
         <button id="btn-run-diag" class="btn-secondary">Diagnosa DOM &amp; Uji Koneksi API</button>
       </div>
       <div id="result-box" class="result hidden"></div>
@@ -3310,8 +3800,17 @@ body {
 .title { font-weight: 700; font-size: 14px; }
 .ver { font-weight: 500; font-size: 11px; color: #64748b; font-family: monospace; }
 .status { font-size: 12px; font-weight: 600; color: #1a73e8; }
-.main { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.main { padding: 14px 16px; display: flex; flex-direction: column; gap: 11px; }
 .meta { font-size: 12px; color: #475569; line-height: 1.45; }
+.engine-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 7px 10px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0;
+}
+.engine-label { font-size: 12px; font-weight: 600; color: #334155; }
+.engine-select {
+  padding: 5px 8px; border-radius: 6px; border: 1px solid #cbd5e1;
+  background: #fff; color: #0f172a; font-size: 12px; font-weight: 500; cursor: pointer;
+}
 .actions { display: flex; flex-direction: column; gap: 8px; }
 .btn-primary {
   width: 100%; padding: 9px 14px; border: none; border-radius: 8px;
@@ -3349,6 +3848,7 @@ body {
 
   const popupJs = `const statusEl = document.getElementById('status-label');
 const tabInfoEl = document.getElementById('tab-info');
+const engineSelect = document.getElementById('popup-engine');
 const btnFull = document.getElementById('btn-run-full');
 const btnCropOnly = document.getElementById('btn-run-crop-only');
 const btnDesc = document.getElementById('btn-run-desc');
@@ -3385,9 +3885,31 @@ function setBusy(busy) {
   btnCropOnly.disabled = busy;
   btnDesc.disabled = busy;
   btnDiag.disabled = busy;
+  if (engineSelect) engineSelect.disabled = busy;
 }
 
 async function init() {
+  const store = await chrome.storage.local.get('photocropper_gp_settings');
+  const saved = (store && store.photocropper_gp_settings) || {};
+  if (engineSelect) {
+    engineSelect.value = saved.detectionEngine || 'auto';
+    engineSelect.addEventListener('change', async () => {
+      const latest = await chrome.storage.local.get('photocropper_gp_settings');
+      const prev = (latest && latest.photocropper_gp_settings) || {};
+      await chrome.storage.local.set({
+        photocropper_gp_settings: { ...prev, detectionEngine: engineSelect.value },
+      });
+      showSuccess(
+        'Mesin deteksi diubah ke: ' +
+          (engineSelect.value === 'local'
+            ? 'Lokal Cepat (Offline)'
+            : engineSelect.value === 'gemini'
+              ? 'Gemini Vision Saja'
+              : 'Otomatis (Vision + Lokal)')
+      );
+    });
+  }
+
   const tab = await getActiveTab();
   const isPhotos = tab && tab.url && tab.url.startsWith('https://photos.google.com/');
   if (!isPhotos) {
@@ -3425,9 +3947,13 @@ async function trigger(mode) {
     const resp = wrapped.response;
     if (resp && resp.ok) {
       if (mode === 'crop_only') {
-        showSuccess('Crop selesai (tanpa deskripsi). Periksa bingkai lalu klik Selesai/Simpan di Google Photos.');
+        showSuccess('Crop selesai (' + (resp.cropBoxSource || 'ok') + '). Periksa bingkai lalu klik Selesai/Simpan di Google Photos.');
+      } else if (resp.description && resp.copiedToClipboard && !resp.wroteDescription) {
+        showSuccess('Disalin ke clipboard: "' + resp.description + '"\\nTempel (Ctrl+V) di kolom Deskripsi setelah Simpan/Tutup Edit.');
+      } else if (resp.description) {
+        showSuccess('Selesai: "' + resp.description + '"' + (resp.copiedToClipboard ? ' (juga disalin ke clipboard).' : '.'));
       } else {
-        showSuccess(resp.description ? 'Selesai: ' + resp.description : 'Bingkai crop berhasil disesuaikan.');
+        showSuccess('Bingkai crop berhasil disesuaikan (' + (resp.cropBoxSource || 'lokal') + ').');
       }
     } else {
       const err = (resp && resp.error) || {};
@@ -3473,13 +3999,13 @@ async function runDiagnostics() {
     }
 
     const apiText = apiHealth && apiHealth.ok
-      ? 'API Vision: TERHUBUNG (HTTP ' + (apiHealth.diagnostics && apiHealth.diagnostics.httpStatus) + ')'
+      ? 'API Vision: TERHUBUNG (HTTP ' + (apiHealth.diagnostics && apiHealth.diagnostics.httpStatus) + ', server v' + ((apiHealth.data && apiHealth.data.version) || '?') + ')'
       : 'API Vision: GAGAL — ' + ((apiHealth && apiHealth.error) || 'tidak terjangkau');
 
     if (apiHealth && apiHealth.ok) {
       showSuccess(apiText + '\\n' + domSummary + '\\nKlik "Ekspor Log Debug (.json)" untuk melihat detail penuh.');
     } else {
-      showError(apiText, domSummary, 'Periksa koneksi internet atau URL Endpoint di menu Opsi.');
+      showError(apiText, domSummary, 'Periksa koneksi internet, URL Endpoint di menu Opsi, atau gunakan Mesin Lokal.');
     }
   } finally {
     setBusy(false);
@@ -3531,7 +4057,7 @@ init();
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <title>Pengaturan Pintasan &amp; Debug — PhotoClipper</title>
+    <title>Pengaturan Pintasan, Mesin Deteksi &amp; Debug — PhotoClipper</title>
     <style>
       body { font-family: system-ui, -apple-system, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 20px; color: #0f172a; background: #f8fafc; }
       h1 { font-size: 22px; margin-bottom: 6px; }
@@ -3539,7 +4065,9 @@ init();
       .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; margin-bottom: 20px; }
       .row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid #f1f5f9; gap: 12px; }
       .row:last-child { border-bottom: none; }
-      input[type="text"], input[type="url"] { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: monospace; font-size: 13px; }
+      input[type="text"], input[type="url"], select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: inherit; font-size: 13px; background: #fff; color: #0f172a; }
+      input[type="text"], input[type="url"] { font-family: monospace; }
+      input[type="checkbox"] { width: 18px; height: 18px; accent-color: #1a73e8; cursor: pointer; }
       button { padding: 8px 14px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; font-weight: 500; }
       button.primary { background: #1a73e8; color: #fff; border-color: #1a73e8; }
       #msg { font-size: 13px; margin-top: 12px; color: #16a34a; min-height: 20px; white-space: pre-wrap; line-height: 1.45; }
@@ -3547,11 +4075,29 @@ init();
   </head>
   <body>
     <h1>Pengaturan PhotoClipper v${EXTENSION_VERSION}</h1>
-    <p class="sub">Atur pintasan keyboard kustom dan uji koneksi layanan analisis screenshot untuk Chrome &amp; Brave.</p>
+    <p class="sub">Atur mesin deteksi (Lokal/Vision), salin otomatis deskripsi ke clipboard, pintasan keyboard, dan koneksi endpoint.</p>
     <div class="panel">
       <div class="row">
         <div>
-          <strong>Crop &amp; Isi Deskripsi Otomatis (IG / FB)</strong><br />
+          <strong>Mesin Deteksi Screenshot</strong><br />
+          <small style="color:#64748b">Pilih <b>Lokal</b> untuk crop instan offline tanpa API, atau <b>Otomatis</b> untuk Vision + cadangan Lokal.</small>
+        </div>
+        <select id="detection-engine" style="width:280px">
+          <option value="auto">Otomatis (Gemini Vision + cadangan Lokal)</option>
+          <option value="local">Mesin Deteksi Lokal (Cepat · Offline · Tanpa API)</option>
+          <option value="gemini">Gemini Vision API Saja (Akurasi Tinggi)</option>
+        </select>
+      </div>
+      <div class="row">
+        <div>
+          <strong>Salin Otomatis Deskripsi Akun ke Clipboard</strong><br />
+          <small style="color:#64748b">Setiap kali akun IG/FB terdeteksi, teks otomatis tersalin agar mudah ditempel (Ctrl+V) setelah Simpan/Tutup Edit.</small>
+        </div>
+        <input id="auto-copy-desc" type="checkbox" checked />
+      </div>
+      <div class="row">
+        <div>
+          <strong>Crop &amp; Deskripsi / Salin Otomatis (IG / FB)</strong><br />
           <small style="color:#64748b">Boleh 1 tombol (bawaan: 1) atau kombinasi Alt+huruf · Cadangan: ${manifestCropShortcut}</small>
         </div>
         <input id="sc-crop" type="text" readonly />
@@ -3565,7 +4111,7 @@ init();
       </div>
       <div class="row">
         <div>
-          <strong>Isi Deskripsi Akun Saja</strong><br />
+          <strong>Deteksi &amp; Salin Deskripsi Saja</strong><br />
           <small style="color:#64748b">Boleh 1 tombol (bawaan: 3) · Cadangan: ${manifestDescShortcut}</small>
         </div>
         <input id="sc-desc" type="text" readonly />
@@ -3591,9 +4137,13 @@ init();
 
   const optionsJs = `const DEFAULT_SETTINGS = {
   apiBaseUrl: ${JSON.stringify(apiBaseUrl)},
+  detectionEngine: 'auto',
+  autoCopyDescription: true,
   shortcuts: ${JSON.stringify(defaultShortcutMap)},
 };
 
+const engineSelect = document.getElementById('detection-engine');
+const autoCopyCheckbox = document.getElementById('auto-copy-desc');
 const cropInput = document.getElementById('sc-crop');
 const cropOnlyInput = document.getElementById('sc-crop-only');
 const descInput = document.getElementById('sc-desc');
@@ -3667,6 +4217,8 @@ attachRecorder(descInput);
 
 chrome.storage.local.get('photocropper_gp_settings').then((res) => {
   const s = (res && res.photocropper_gp_settings) || DEFAULT_SETTINGS;
+  engineSelect.value = s.detectionEngine || DEFAULT_SETTINGS.detectionEngine;
+  autoCopyCheckbox.checked = s.autoCopyDescription !== false;
   cropInput.value = (s.shortcuts && s.shortcuts.crop_and_describe) || DEFAULT_SETTINGS.shortcuts.crop_and_describe || '1';
   cropOnlyInput.value = (s.shortcuts && s.shortcuts.crop_only) || DEFAULT_SETTINGS.shortcuts.crop_only || '2';
   descInput.value = (s.shortcuts && s.shortcuts.describe_only) || DEFAULT_SETTINGS.shortcuts.describe_only || '3';
@@ -3676,6 +4228,8 @@ chrome.storage.local.get('photocropper_gp_settings').then((res) => {
 document.getElementById('btn-save').addEventListener('click', async () => {
   const settings = {
     apiBaseUrl: apiInput.value.trim(),
+    detectionEngine: engineSelect.value || 'auto',
+    autoCopyDescription: Boolean(autoCopyCheckbox.checked),
     shortcuts: {
       crop_and_describe: cropInput.value.trim() || '1',
       crop_only: cropOnlyInput.value.trim() || '2',
@@ -3684,7 +4238,7 @@ document.getElementById('btn-save').addEventListener('click', async () => {
   };
   await chrome.storage.local.set({ photocropper_gp_settings: settings });
   msgEl.style.color = '#16a34a';
-  msgEl.textContent = 'Pengaturan berhasil disimpan ke browser.';
+  msgEl.textContent = 'Pengaturan berhasil disimpan ke browser (Mesin: ' + settings.detectionEngine + ', Salin otomatis: ' + (settings.autoCopyDescription ? 'Aktif' : 'Nonaktif') + ').';
 });
 
 document.getElementById('btn-test-api').addEventListener('click', async () => {
@@ -3696,7 +4250,7 @@ document.getElementById('btn-test-api').addEventListener('click', async () => {
   });
   if (res && res.ok) {
     msgEl.style.color = '#16a34a';
-    msgEl.textContent = 'Terhubung! HTTP ' + (res.diagnostics && res.diagnostics.httpStatus) + ' · Gemini siap: ' + (res.data && res.data.geminiConfigured);
+    msgEl.textContent = 'Terhubung! HTTP ' + (res.diagnostics && res.diagnostics.httpStatus) + ' · Server v' + ((res.data && res.data.version) || '?') + ' · Gemini siap: ' + (res.data && res.data.geminiConfigured);
   } else {
     msgEl.style.color = '#dc2626';
     msgEl.textContent = 'Gagal terhubung: ' + ((res && res.error) || 'Kesalahan tidak diketahui');
@@ -3721,17 +4275,24 @@ document.getElementById('btn-chrome-shortcuts').addEventListener('click', () => 
 3. Buka satu foto screenshot di https://photos.google.com/photo/...
    - Badge melayang PhotoClipper akan otomatis muncul di halaman lightbox foto.
    - Seret badge untuk memindahkan posisinya (tersimpan otomatis).
-   - Arahkan kursor (hover) ke badge atau tekan pintasan cepat 1 tombol (otomatis mati saat mengetik):
-     * Crop & Isi Deskripsi (IG/FB) : ${cropShortcut} (cadangan: ${manifestCropShortcut})
-     * Crop Saja (Semua Aplikasi)   : ${cropOnlyShortcut} (cadangan: ${manifestCropOnlyShortcut})
-     * Isi Deskripsi Saja           : ${descShortcut} (cadangan: ${manifestDescShortcut})
+   - Pilih Mesin Deteksi langsung di badge melayang, popup, atau Opsi:
+     * Auto   : Gemini Vision + cadangan Mesin Lokal otomatis
+     * Lokal  : 100% offline & instan di browser tanpa API
+     * Vision : Khusus Gemini Vision API
+   - Pintasan cepat 1 tombol (otomatis mati saat mengetik):
+     * Crop & Deskripsi / Salin (IG/FB) : ${cropShortcut} (cadangan: ${manifestCropShortcut})
+     * Crop Saja (Semua Aplikasi)       : ${cropOnlyShortcut} (cadangan: ${manifestCropOnlyShortcut})
+     * Deteksi & Salin Deskripsi Saja   : ${descShortcut} (cadangan: ${manifestDescShortcut})
 
-4. Mode "Crop Saja (Semua Aplikasi)" mendukung screenshot dari TikTok, Story,
-   Reels, X, WhatsApp, maupun aplikasi lain tanpa perlu username.
+4. Auto-Copy Deskripsi ke Clipboard:
+   - Setiap kali akun Instagram (@username) atau Facebook (Nama Akun) terdeteksi,
+     teks otomatis disalin ke clipboard (dan tombol cepat "📋 Salin" muncul di badge).
+   - Saat foto sedang di mode Edit (/edit), Anda cukup klik Simpan lalu tempel (Ctrl+V)
+     di kolom "Tambahkan deskripsi" Google Photos.
 
 5. Untuk debugging lebih lanjut, klik "Ekspor Log" di badge melayang atau popup.
-   File JSON mencatat status API, pemilihan slide aktif, koordinat 4 tuas ambil
-   (grab handle) Google Photos, zona aman rotasi, dan hasil verifikasi visual.
+   File JSON mencatat status API, kesiapan kanvas WebGL editor, pemulihan tab
+   Pangkas otomatis, koordinat absolut 4 tuas, dan kalibrasi auto-zoom.
 `;
 
   return [

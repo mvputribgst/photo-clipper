@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.3.0');
+  assert.equal(EXTENSION_VERSION, '1.4.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.equal(manifest.commands.crop_and_describe.suggested_key.default, 'Alt+Shift+X');
   assert.equal(manifest.commands.crop_only.suggested_key.default, 'Alt+W');
@@ -40,19 +40,27 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const contentJs = files.find((f) => f.path === 'content.js')?.content ?? '';
   assert.ok(contentJs.includes('initFloatingLightboxBadge'), 'content.js must include floating lightbox badge');
   assert.ok(contentJs.includes('inspectGrabHandles'), 'content.js must inspect Google Photos grab handles');
+  assert.ok(contentJs.includes('waitForEditorCanvasReady'), 'content.js must wait for WebGL canvas paint before clicking Pangkas');
   assert.ok(contentJs.includes('waitForSettledGrabHandles'), 'content.js must wait for settled grab handles');
+  assert.ok(contentJs.includes('findSiblingEditorTab'), 'content.js must recover frozen 0x1px crop handles via tab toggle');
   assert.ok(contentJs.includes('waitForHandlesStable'), 'content.js must wait for auto-zoom reflow between drags');
+  assert.ok(contentJs.includes('closedLoopSource'), 'content.js must perform closed-loop auto-zoom calibration');
+  assert.ok(contentJs.includes('copyTextToClipboard'), 'content.js must auto-copy detected description to clipboard');
   assert.ok(contentJs.includes('getSafeHandleGrabPoint'), 'content.js must grab exposed outer handle corner');
   assert.ok(contentJs.includes('activateGooglePhotosEditMode'), 'content.js must retry opening Edit mode');
   assert.ok(contentJs.includes('ERR_CROP_DRAG_NO_EFFECT'), 'content.js must throw on zero-movement drags');
   assert.ok(contentJs.includes('prepareImageForVisionApi'), 'content.js must downscale payload before Vision API');
   assert.ok(contentJs.includes('crop_only'), 'content.js must support crop_only mode');
+  assert.ok(!contentJs.includes('.SyBlvb, .wWyyKd'), 'getRotationSliderRect must not match full-stage .wWyyKd wrapper');
 
   const popupHtml = files.find((f) => f.path === 'popup.html')?.content ?? '';
   assert.ok(popupHtml.includes('btn-run-crop-only'), 'popup.html must include Crop Saja button');
+  assert.ok(popupHtml.includes('popup-engine'), 'popup.html must include Detection Engine selector');
 
   const optionsHtml = files.find((f) => f.path === 'options.html')?.content ?? '';
   assert.ok(optionsHtml.includes('sc-crop-only'), 'options.html must include Crop Saja shortcut input');
+  assert.ok(optionsHtml.includes('detection-engine'), 'options.html must include Detection Engine selector');
+  assert.ok(optionsHtml.includes('auto-copy-desc'), 'options.html must include auto-copy description toggle');
 
   const requiredPaths = [
     'background.js',
@@ -83,7 +91,7 @@ test('every generated extension JavaScript file parses cleanly with zero syntax 
   }
 });
 
-test('generated crop-engine.js strips dark pillarboxed editor canvas accurately', () => {
+test('generated crop-engine.js strips dark pillarboxed editor canvas and detects local screenshot bounds accurately', () => {
   const files = generateExtensionFiles();
   const cropEngineFile = files.find((f) => f.path === 'crop-engine.js');
   assert.ok(cropEngineFile);
@@ -96,9 +104,14 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas accurately'
       w: number,
       h: number,
     ) => { found: boolean; rect: { x: number; y: number; width: number; height: number } };
+    detectPhotoBoundsFromRGBA: (
+      data: Uint8ClampedArray,
+      w: number,
+      h: number,
+    ) => { isSocialScreenshot: boolean; cropBox: { x: number; y: number; width: number; height: number } };
   };
 
-  // Simulate 300x200 black Google Photos editor stage with 100x200 portrait screenshot centered at x=100..199
+  // 1. Simulate 300x200 black Google Photos editor stage with 100x200 portrait screenshot centered at x=100..199
   const W = 300;
   const H = 200;
   const rgba = new Uint8ClampedArray(W * H * 4);
@@ -117,6 +130,30 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas accurately'
   assert.equal(result.found, true);
   assert.ok(Math.abs(result.rect.x - 100) <= 2, `expected x ~100, got ${result.rect.x}`);
   assert.ok(Math.abs(result.rect.width - 100) <= 4, `expected width ~100, got ${result.rect.width}`);
+
+  // 2. Simulate 200x400 screenshot with light top header (0..64), colorful photo (64..304), and dark bottom bar (304..400)
+  const SW = 200;
+  const SH = 400;
+  const shot = new Uint8ClampedArray(SW * SH * 4);
+  for (let y = 0; y < SH; y++) {
+    for (let x = 0; x < SW; x++) {
+      const i = (y * SW + x) * 4;
+      if (y < 64) {
+        shot[i] = 248; shot[i + 1] = 248; shot[i + 2] = 248;
+      } else if (y >= 304) {
+        shot[i] = 16; shot[i + 1] = 16; shot[i + 2] = 18;
+      } else {
+        shot[i] = (x * 3 + y) % 200 + 30;
+        shot[i + 1] = (x + y * 2) % 180 + 40;
+        shot[i + 2] = 120;
+      }
+      shot[i + 3] = 255;
+    }
+  }
+  const bounds = engine.detectPhotoBoundsFromRGBA(shot, SW, SH);
+  assert.equal(bounds.isSocialScreenshot, true);
+  assert.ok(Math.abs(bounds.cropBox.y - 0.16) <= 0.03, `expected y ~0.16, got ${bounds.cropBox.y}`);
+  assert.ok(Math.abs(bounds.cropBox.height - 0.6) <= 0.04, `expected h ~0.60, got ${bounds.cropBox.height}`);
 });
 
 test('sanitizeExtensionApiUrl blocks unsafe protocols and accepts https or localhost', () => {
