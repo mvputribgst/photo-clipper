@@ -183,6 +183,11 @@ const ERROR_CATALOG: Record<ErrorCode, Omit<StructuredError, 'code'>> = {
     detail: 'Batas foto yang terdeteksi berada di luar rentang aman untuk menggeser bingkai crop.',
     recovery: 'Ekspor log debug untuk melihat koordinat mentah dan coba ulang dengan screenshot yang lebih jelas.',
   },
+  ERR_CROP_DRAG_NO_EFFECT: {
+    title: 'Bingkai Crop Tidak Bergeser di Editor',
+    detail: 'Tuas pangkas Google Photos tidak merespons gestur geser secara terukur.',
+    recovery: 'Tunggu editor selesai memuat sepenuhnya lalu ulangi, atau ekspor log debug (.json) untuk diagnosa koordinat tuas.',
+  },
   ERR_NETWORK_API: {
     title: 'Layanan Analisis Vision Tidak Dapat Dihubungi',
     detail: 'Permintaan ke endpoint analisis gambar gagal karena koneksi terputus atau server sedang sibuk.',

@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.2.2');
+  assert.equal(EXTENSION_VERSION, '1.3.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.equal(manifest.commands.crop_and_describe.suggested_key.default, 'Alt+Shift+X');
   assert.equal(manifest.commands.crop_only.suggested_key.default, 'Alt+W');
@@ -40,6 +40,12 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const contentJs = files.find((f) => f.path === 'content.js')?.content ?? '';
   assert.ok(contentJs.includes('initFloatingLightboxBadge'), 'content.js must include floating lightbox badge');
   assert.ok(contentJs.includes('inspectGrabHandles'), 'content.js must inspect Google Photos grab handles');
+  assert.ok(contentJs.includes('waitForSettledGrabHandles'), 'content.js must wait for settled grab handles');
+  assert.ok(contentJs.includes('waitForHandlesStable'), 'content.js must wait for auto-zoom reflow between drags');
+  assert.ok(contentJs.includes('getSafeHandleGrabPoint'), 'content.js must grab exposed outer handle corner');
+  assert.ok(contentJs.includes('activateGooglePhotosEditMode'), 'content.js must retry opening Edit mode');
+  assert.ok(contentJs.includes('ERR_CROP_DRAG_NO_EFFECT'), 'content.js must throw on zero-movement drags');
+  assert.ok(contentJs.includes('prepareImageForVisionApi'), 'content.js must downscale payload before Vision API');
   assert.ok(contentJs.includes('crop_only'), 'content.js must support crop_only mode');
 
   const popupHtml = files.find((f) => f.path === 'popup.html')?.content ?? '';

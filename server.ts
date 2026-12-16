@@ -3,7 +3,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
-import { DEFAULT_EXTENSION_API_URL } from './src/utils/extensionBuilder.ts';
+import { DEFAULT_EXTENSION_API_URL, EXTENSION_VERSION } from './src/utils/extensionBuilder.ts';
 import { buildExtensionZipBuffer } from './src/utils/extensionZip.ts';
 import { formatPhotoDescription, validateCropBox } from './src/utils/formatter.ts';
 import type { CropBox, Platform, ShortcutBinding } from './src/types.ts';
@@ -63,6 +63,7 @@ async function startServer() {
     res.status(200).json({
       ok: true,
       service: 'PhotoClipper',
+      version: EXTENSION_VERSION,
       geminiConfigured: hasGeminiKey,
       timestamp: new Date().toISOString(),
     });
@@ -76,10 +77,20 @@ async function startServer() {
    * - normalized cropBox { x, y, width, height } tightly around the embedded photo only
    */
   app.post('/api/analyze-screenshot', async (req, res) => {
+    const reqStartedAt = Date.now();
+    const attemptTraces: Array<{
+      model: string;
+      attempt: number;
+      durationMs: number;
+      ok: boolean;
+      error?: string;
+    }> = [];
+    let safeMode: 'crop_and_describe' | 'crop_only' | 'describe_only' = 'crop_and_describe';
+    let payloadBytes = 0;
+
     try {
       const { imageBase64, mimeType, mode } = req.body ?? {};
-      const safeMode: 'crop_and_describe' | 'crop_only' | 'describe_only' =
-        mode === 'crop_only' || mode === 'describe_only' ? mode : 'crop_and_describe';
+      safeMode = mode === 'crop_only' || mode === 'describe_only' ? mode : 'crop_and_describe';
 
       if (typeof imageBase64 !== 'string' || imageBase64.length < 64) {
         res.status(400).json({
@@ -101,6 +112,7 @@ async function startServer() {
         : 'image/jpeg';
 
       const cleanBase64 = imageBase64.replace(/^data:image\/[a-z+]+;base64,/i, '');
+      payloadBytes = Math.round((cleanBase64.length * 3) / 4);
 
       const ai = createGeminiClient();
       if (!ai) {
@@ -111,10 +123,19 @@ async function startServer() {
         return;
       }
 
-      const visionModels = [
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, retries: 1, timeoutMs: 16000 },
-        { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1, timeoutMs: 18000 },
-      ];
+      // Fast-first strategy:
+      // - crop_only prioritizes gemini-3.5-flash-lite (lowest latency for bounding boxes) with fallback to gemini-4-hydrogen
+      // - crop_and_describe / describe_only uses gemini-4-hydrogen (MINIMAL thinking for fast OCR + box) with fallback to gemini-3.5-flash-lite
+      const visionModels =
+        safeMode === 'crop_only'
+          ? [
+              { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1, timeoutMs: 11000 },
+              { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1, timeoutMs: 12000 },
+            ]
+          : [
+              { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1, timeoutMs: 12000 },
+              { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, retries: 1, timeoutMs: 11000 },
+            ];
 
       const isTransientError = (err: unknown): boolean => {
         const text = err instanceof Error ? err.message : String(err ?? '');
@@ -192,6 +213,7 @@ async function startServer() {
 
       for (const candidate of visionModels) {
         for (let attempt = 1; attempt <= candidate.retries; attempt++) {
+          const attemptStartedAt = Date.now();
           try {
             response = await withTimeout(
               ai.models.generateContent({
@@ -217,19 +239,40 @@ async function startServer() {
               candidate.model,
             );
             modelUsed = candidate.model;
+            attemptTraces.push({
+              model: candidate.model,
+              attempt,
+              durationMs: Date.now() - attemptStartedAt,
+              ok: true,
+            });
             break;
           } catch (err) {
             lastUpstreamErr = err;
+            attemptTraces.push({
+              model: candidate.model,
+              attempt,
+              durationMs: Date.now() - attemptStartedAt,
+              ok: false,
+              error: err instanceof Error ? err.message.slice(0, 220) : String(err).slice(0, 220),
+            });
             if (!isTransientError(err)) {
               throw err;
             }
             if (attempt < candidate.retries) {
-              await new Promise((r) => setTimeout(r, 900 * attempt));
+              await new Promise((r) => setTimeout(r, 700 * attempt));
             }
           }
         }
         if (response) break;
       }
+
+      const buildServerTiming = () => ({
+        serverVersion: EXTENSION_VERSION,
+        mode: safeMode,
+        payloadBytes,
+        totalMs: Date.now() - reqStartedAt,
+        attempts: attemptTraces,
+      });
 
       if (!response) {
         throw lastUpstreamErr ?? new Error('Model Vision sedang sibuk sementara (503).');
@@ -240,6 +283,7 @@ async function startServer() {
         res.status(502).json({
           code: 'ERR_NETWORK_API',
           error: 'Model Vision tidak mengembalikan hasil JSON.',
+          serverTiming: buildServerTiming(),
         });
         return;
       }
@@ -299,6 +343,7 @@ async function startServer() {
             confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.5))),
             engineUsed: 'gemini',
             modelUsed,
+            serverTiming: buildServerTiming(),
             reasoning: parsed.reasoning || 'Batas foto tidak valid dari Vision; akan memakai deteksi lokal.',
           });
           return;
@@ -315,6 +360,7 @@ async function startServer() {
           confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.9))),
           engineUsed: 'gemini',
           modelUsed,
+          serverTiming: buildServerTiming(),
           reasoning: parsed.reasoning || 'Area foto berhasil dideteksi untuk mode Crop Saja.',
         });
         return;
@@ -332,6 +378,7 @@ async function startServer() {
           confidence: Number(parsed.confidence ?? 0.1),
           engineUsed: 'gemini',
           modelUsed,
+          serverTiming: buildServerTiming(),
           reasoning: parsed.reasoning || 'Gambar tidak terdeteksi sebagai screenshot Instagram atau Facebook.',
         });
         return;
@@ -353,22 +400,33 @@ async function startServer() {
         confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.9))),
         engineUsed: 'gemini',
         modelUsed,
+        serverTiming: buildServerTiming(),
         reasoning: parsed.reasoning || 'Analisis Gemini Vision berhasil.',
       });
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Terjadi kesalahan saat menganalisis screenshot.';
       const isOverloaded = /503|UNAVAILABLE|high demand|overloaded/i.test(rawMsg);
       const isRateLimited = /429|RESOURCE_EXHAUSTED/i.test(rawMsg);
-      const statusCode = isOverloaded ? 503 : isRateLimited ? 429 : 500;
+      const isTimedOut = /TIMEOUT|DEADLINE_EXCEEDED/i.test(rawMsg);
+      const statusCode = isOverloaded ? 503 : isRateLimited ? 429 : isTimedOut ? 504 : 500;
       const friendlyMsg = isOverloaded
         ? 'Server AI Google sedang mengalami lonjakan trafik sementara (HTTP 503). Silakan coba klik ulang dalam beberapa detik.'
         : isRateLimited
           ? 'Batas kuota permintaan AI sementara tercapai (HTTP 429). Tunggu sebentar lalu coba lagi.'
-          : rawMsg;
+          : isTimedOut
+            ? 'Model AI tidak merespons tepat waktu (HTTP 504). Silakan coba ulang.'
+            : rawMsg;
 
       res.status(statusCode).json({
         code: 'ERR_NETWORK_API',
         error: friendlyMsg,
+        serverTiming: {
+          serverVersion: EXTENSION_VERSION,
+          mode: safeMode,
+          payloadBytes,
+          totalMs: Date.now() - reqStartedAt,
+          attempts: attemptTraces,
+        },
       });
     }
   });
