@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   STANDARD_ASPECT_RATIOS,
+  computeBidirectionalBRTargetFractions,
+  computeSignedEdgeAdjustmentsFromDualZone,
   detectPhotoBoundsFromRGBA,
+  inspectCropInsideAndOutsideRGBA,
   inspectCroppedFrameEdgesRGBA,
+  measureEffectiveOriginFromAspect,
   snapCropBoxToStandardAspectRatio,
 } from './cropEngine';
 
@@ -93,6 +97,7 @@ test('rejects full-bleed non-screenshot camera photograph', () => {
 
   const res = detectPhotoBoundsFromRGBA(buf, width, height);
   assert.equal(res.isSocialScreenshot, false);
+  assert.equal(res.hasTrimmableBorder, false);
 });
 
 test('STANDARD_ASPECT_RATIOS includes all 9 Google Photos standard ratios', () => {
@@ -173,4 +178,257 @@ test('inspectCroppedFrameEdgesRGBA detects residual dark UI bar on bottom and co
   assert.equal(cleanRes.residual.left, 0);
   assert.equal(cleanRes.residual.right, 0);
 });
+
+/**
+ * Helper to synthesize an expanded Google Photos crop editor capture containing:
+ * - A white 2px crop border around `frameBox`
+ * - Bright pixels INSIDE `frameBox`
+ * - Dimmed (~45% brightness) pixels OUTSIDE `frameBox` (matching Google Photos' crop scrim)
+ * - Actual rich photo content occupying `photoRect` (which can extend outside `frameBox` to simulate over-cropping,
+ *   or sit inside `frameBox` to simulate under-cropping / residual UI).
+ */
+function buildMockDualZoneEditorBuffer(
+  width: number,
+  height: number,
+  frameBox: { x: number; y: number; width: number; height: number },
+  photoRect: { xStart: number; xEnd: number; yStart: number; yEnd: number },
+  uiBg: [number, number, number],
+): Uint8ClampedArray {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const fLeft = frameBox.x;
+  const fTop = frameBox.y;
+  const fRight = frameBox.x + frameBox.width - 1;
+  const fBottom = frameBox.y + frameBox.height - 1;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      const inFrame = x >= fLeft && x <= fRight && y >= fTop && y <= fBottom;
+      const onWhiteBorder =
+        inFrame &&
+        (x <= fLeft + 1 || x >= fRight - 1 || y <= fTop + 1 || y >= fBottom - 1);
+
+      if (onWhiteBorder) {
+        data[idx] = 250;
+        data[idx + 1] = 250;
+        data[idx + 2] = 250;
+        data[idx + 3] = 255;
+        continue;
+      }
+
+      const inPhoto =
+        x >= photoRect.xStart &&
+        x <= photoRect.xEnd &&
+        y >= photoRect.yStart &&
+        y <= photoRect.yEnd;
+
+      let r = uiBg[0];
+      let g = uiBg[1];
+      let b = uiBg[2];
+      if (inPhoto) {
+        r = (75 + ((x * 5 + y * 3) % 165)) & 0xff;
+        g = (55 + ((x * 3 + y * 7) % 155)) & 0xff;
+        b = (45 + ((x * 6 + y * 2) % 175)) & 0xff;
+      }
+
+      if (!inFrame) {
+        // Google Photos dark scrim dims outside area to ~45%
+        r = Math.round(r * 0.45);
+        g = Math.round(g * 0.45);
+        b = Math.round(b * 0.45);
+      }
+
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+    }
+  }
+  return data;
+}
+
+test('inspectCropInsideAndOutsideRGBA detects over-cropped dimmed photo pixels outside the white border (negative expansion)', () => {
+  const W = 280;
+  const H = 340;
+  const frameBox = { x: 40, y: 50, width: 200, height: 240 };
+  // Actual photo extends 18px ABOVE top border (y=32..49) and 16px BELOW bottom border (y=290..305)
+  const overcroppedBuf = buildMockDualZoneEditorBuffer(
+    W,
+    H,
+    frameBox,
+    { xStart: 40, xEnd: 239, yStart: 32, yEnd: 305 },
+    [14, 14, 16],
+  );
+
+  const res = inspectCropInsideAndOutsideRGBA(overcroppedBuf, W, H, frameBox, { origBgRgb: [14, 14, 16] });
+  assert.equal(res.clean, false);
+  assert.equal(res.overcropped, true);
+  assert.equal(res.undercropped, false);
+  assert.ok(res.edgeAdjustments.top < -0.04, `expected negative top expand, got ${res.edgeAdjustments.top}`);
+  assert.ok(res.edgeAdjustments.bottom < -0.04, `expected negative bottom expand, got ${res.edgeAdjustments.bottom}`);
+  assert.equal(res.edgeAdjustments.left, 0);
+  assert.equal(res.edgeAdjustments.right, 0);
+});
+
+test('inspectCropInsideAndOutsideRGBA detects residual UI inside AND confirms clean dual-zone frame', () => {
+  const W = 280;
+  const H = 340;
+  const frameBox = { x: 40, y: 50, width: 200, height: 240 };
+
+  // 1. Under-cropped: 16px flat UI strip remains inside bottom of frame
+  const underBuf = buildMockDualZoneEditorBuffer(
+    W,
+    H,
+    frameBox,
+    { xStart: 40, xEnd: 239, yStart: 50, yEnd: 273 },
+    [14, 14, 16],
+  );
+  const underRes = inspectCropInsideAndOutsideRGBA(underBuf, W, H, frameBox, { origBgRgb: [14, 14, 16] });
+  assert.equal(underRes.clean, false);
+  assert.equal(underRes.undercropped, true);
+  assert.equal(underRes.overcropped, false);
+  assert.ok(underRes.edgeAdjustments.bottom > 0.04, `expected positive bottom trim, got ${underRes.edgeAdjustments.bottom}`);
+  assert.equal(underRes.edgeAdjustments.top, 0);
+
+  // 2. Exact clean crop: photo aligns exactly with frameBox, flat dimmed UI outside all 4 sides
+  const cleanBuf = buildMockDualZoneEditorBuffer(
+    W,
+    H,
+    frameBox,
+    { xStart: 40, xEnd: 239, yStart: 50, yEnd: 289 },
+    [14, 14, 16],
+  );
+  const cleanRes = inspectCropInsideAndOutsideRGBA(cleanBuf, W, H, frameBox, { origBgRgb: [14, 14, 16] });
+  assert.equal(cleanRes.clean, true);
+  assert.equal(cleanRes.overcropped, false);
+  assert.equal(cleanRes.undercropped, false);
+  assert.deepEqual(cleanRes.edgeAdjustments, { left: 0, top: 0, right: 0, bottom: 0 });
+});
+
+test('computeSignedEdgeAdjustmentsFromDualZone maps Vision expanded idealBox into signed trim (+) and expand (-)', () => {
+  const frameInCap = { x: 0.15, y: 0.15, width: 0.70, height: 0.70 };
+  // Ideal photo is wider on left (x=0.115 -> expand left -5%), taller on top (y=0.115 -> expand top -5%),
+  // and slightly shorter on bottom (bottom=0.815 vs 0.85 -> trim bottom +5%)
+  const idealInCap = { x: 0.115, y: 0.115, width: 0.735, height: 0.70 };
+  const res = computeSignedEdgeAdjustmentsFromDualZone(idealInCap, frameInCap);
+  assert.equal(res.clean, false);
+  assert.equal(res.overcropped, true);
+  assert.equal(res.undercropped, true);
+  assert.ok(Math.abs(res.edgeAdjustments.left - -0.05) < 0.002, `got left=${res.edgeAdjustments.left}`);
+  assert.ok(Math.abs(res.edgeAdjustments.top - -0.05) < 0.002, `got top=${res.edgeAdjustments.top}`);
+  assert.equal(res.edgeAdjustments.right, 0);
+  assert.ok(Math.abs(res.edgeAdjustments.bottom - 0.05) < 0.002, `got bottom=${res.edgeAdjustments.bottom}`);
+});
+
+test('bidirectional closed-loop calibration & BR target fractions work for both inward trim and outward expansion', () => {
+  // Outward vertical expansion case: startAspect = 0.80, expanding top by -0.05 reduces aspect to 0.80 / 1.05 = 0.7619
+  const expandCal = measureEffectiveOriginFromAspect(0.8, 0.8 / 1.05, { left: 0, top: -0.05 });
+  assert.equal(expandCal.calibrated, true);
+  assert.ok(Math.abs(expandCal.effTop - -0.05) < 0.002, `expected effTop -0.05, got ${expandCal.effTop}`);
+
+  // Want to also expand bottom by -0.05 -> BR target frac should be (1 - (-0.05) - (-0.05)) / 1.05 = 1.10 / 1.05 = 1.0476 (> 1.0 expands downward!)
+  const expandBr = computeBidirectionalBRTargetFractions(
+    { left: 0, top: -0.05, right: 0, bottom: -0.05 },
+    { effLeft: 0, effTop: expandCal.effTop },
+  );
+  assert.equal(expandBr.brTargetFracX, 1);
+  assert.ok(Math.abs(expandBr.brTargetFracY - 1.1 / 1.05) < 0.002, `got brTargetFracY=${expandBr.brTargetFracY}`);
+
+  // Inward vertical trim case: startAspect = 0.50, trimming top by +0.10 increases aspect to 0.50 / 0.90 = 0.5556
+  const trimCal = measureEffectiveOriginFromAspect(0.5, 0.5 / 0.9, { left: 0, top: 0.1 });
+  assert.equal(trimCal.calibrated, true);
+  assert.ok(Math.abs(trimCal.effTop - 0.1) < 0.002);
+  const trimBr = computeBidirectionalBRTargetFractions(
+    { left: 0, top: 0.1, right: 0, bottom: 0.1 },
+    { effLeft: 0, effTop: trimCal.effTop },
+  );
+  assert.ok(Math.abs(trimBr.brTargetFracY - 0.8 / 0.9) < 0.002);
+});
+
+test('Instagram Story with "Kirim pesan" comment pill stops cleanly ABOVE the comment pill line', () => {
+  const width = 200;
+  const height = 400;
+  // Top status bar: y = 0..15 (4%)
+  // Story photo: y = 16..347 (4%..87%)
+  // Narrow 3px dark gap: y = 348..350 (small enough that maxAllowedGap would bridge without Section 3b!)
+  // "Kirim pesan" comment pill border + icons: y = 351..378 (bright gray rounded outline + white text on dark bg)
+  // Bottom gesture bar: y = 379..399
+  const buf = buildMockScreenshotBuffer(width, height, [10, 10, 12], {
+    yStart: 16,
+    yEnd: 347,
+  });
+
+  // Paint bright gray horizontal pill border lines & placeholder text at y = 351..376
+  for (let y = 351; y <= 376; y++) {
+    const isTopOrBottomBorder = y === 351 || y === 352 || y === 375 || y === 376;
+    for (let x = 14; x < 186; x++) {
+      const idx = (y * width + x) * 4;
+      if (isTopOrBottomBorder || (y >= 361 && y <= 365 && x >= 28 && x <= 115 && (x % 3 !== 0))) {
+        // Low-saturation gray/white outline & text of "Kirim pesan" pill
+        buf[idx] = 175;
+        buf[idx + 1] = 175;
+        buf[idx + 2] = 178;
+        buf[idx + 3] = 255;
+      }
+    }
+  }
+
+  const res = detectPhotoBoundsFromRGBA(buf, width, height);
+  assert.equal(res.isSocialScreenshot, true);
+  assert.equal(res.hasTrimmableBorder, true);
+  assert.ok(Math.abs(res.cropBox.y - 0.04) <= 0.015, `expected y ~0.04, got ${res.cropBox.y}`);
+  const bottomEdge = res.cropBox.y + res.cropBox.height;
+  assert.ok(
+    bottomEdge >= 0.855 && bottomEdge <= 0.88,
+    `expected bottom edge cleanly ABOVE comment pill (~0.87), got ${bottomEdge}`,
+  );
+});
+
+test('TikTok LIVE with bottom "Tambahkan komentar" bar stops cleanly ABOVE comment bar', () => {
+  const width = 200;
+  const height = 400;
+  // Status bar y=0..15, LIVE video y=16..343 (86%), 3px dark gap y=344..346, comment bar y=347..374
+  const buf = buildMockScreenshotBuffer(width, height, [12, 12, 14], {
+    yStart: 16,
+    yEnd: 343,
+  });
+
+  // Paint translucent dark-gray comment input pill with white text & gift icon outlines
+  for (let y = 347; y <= 372; y++) {
+    for (let x = 10; x < 190; x++) {
+      const idx = (y * width + x) * 4;
+      const isPill = (y >= 347 && y <= 349) || (y >= 370 && y <= 372) || (x < 130 && y >= 357 && y <= 362);
+      if (isPill) {
+        buf[idx] = 120;
+        buf[idx + 1] = 120;
+        buf[idx + 2] = 124;
+        buf[idx + 3] = 255;
+      }
+    }
+  }
+
+  const res = detectPhotoBoundsFromRGBA(buf, width, height);
+  assert.equal(res.isSocialScreenshot, true);
+  const bottomEdge = res.cropBox.y + res.cropBox.height;
+  assert.ok(
+    bottomEdge >= 0.845 && bottomEdge <= 0.87,
+    `expected TikTok LIVE bottom edge cleanly ABOVE comment bar (~0.86), got ${bottomEdge}`,
+  );
+});
+
+test('TikTok Clear Mode (no text/username, thin top status bar + bottom gesture bar) sets hasTrimmableBorder=true', () => {
+  const width = 200;
+  const height = 400;
+  // Thin 4% top status bar (y=0..15) + full video (y=16..383) + thin 4% bottom gesture bar (y=384..399)
+  const buf = buildMockScreenshotBuffer(width, height, [8, 8, 10], {
+    yStart: 16,
+    yEnd: 383,
+  });
+
+  const res = detectPhotoBoundsFromRGBA(buf, width, height);
+  assert.equal(res.hasTrimmableBorder, true);
+  assert.ok(Math.abs(res.cropBox.y - 0.04) <= 0.015, `expected y ~0.04, got ${res.cropBox.y}`);
+  assert.ok(Math.abs(res.cropBox.height - 0.92) <= 0.02, `expected h ~0.92, got ${res.cropBox.height}`);
+});
+
 

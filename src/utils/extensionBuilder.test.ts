@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.5.0');
+  assert.equal(EXTENSION_VERSION, '1.7.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.equal(manifest.commands.crop_and_describe.suggested_key.default, 'Alt+Shift+X');
   assert.equal(manifest.commands.crop_only.suggested_key.default, 'Alt+W');
@@ -38,6 +38,8 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(manifest.host_permissions.includes('https://example.run.app/*'));
 
   const contentJs = files.find((f) => f.path === 'content.js')?.content ?? '';
+  const backgroundJs = files.find((f) => f.path === 'background.js')?.content ?? '';
+  const cropEngineJs = files.find((f) => f.path === 'crop-engine.js')?.content ?? '';
   assert.ok(contentJs.includes('initFloatingLightboxBadge'), 'content.js must include floating lightbox badge');
   assert.ok(contentJs.includes('inspectGrabHandles'), 'content.js must inspect Google Photos grab handles');
   assert.ok(contentJs.includes('waitForEditorCanvasReady'), 'content.js must wait for WebGL canvas paint before clicking Pangkas');
@@ -46,8 +48,17 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(contentJs.includes('waitForHandlesStable'), 'content.js must wait for auto-zoom reflow between drags');
   assert.ok(contentJs.includes('closedLoopSource'), 'content.js must perform closed-loop auto-zoom calibration');
   assert.ok(contentJs.includes('snapCropBoxToStandardAspectRatio'), 'content.js must snap crop boxes to standard ratios');
-  assert.ok(contentJs.includes('inspectCroppedFrameEdgesRGBA'), 'content.js must visually inspect post-crop frame edges');
+  assert.ok(contentJs.includes('inspectCropInsideAndOutsideRGBA'), 'content.js must visually inspect BOTH inside & outside frame edges');
+  assert.ok(contentJs.includes('captureAndInspectCropDualZone'), 'content.js must capture expanded inside+outside region after Pass 1');
+  assert.ok(contentJs.includes('zeroPinchAnchored'), 'content.js must anchor uncropped edges outside handle center to prevent horizontal pinch/zoom');
+  assert.ok(contentJs.includes('full_bleed_horizontal_guard'), 'content.js must guard full-bleed horizontal mobile screenshots against jitter');
+  assert.ok(contentJs.includes('plainPhotoFallback'), 'content.js must support non-failing plain-photo fallback when username/text is absent');
+  assert.ok(contentJs.includes('alreadyCleanPhoto'), 'content.js must finish cleanly on already-clean plain photos without error');
+  assert.ok(!contentJs.includes('hadDescWarning'), 'content.js must NOT fail crop workflows with hadDescWarning when username is absent');
+  assert.ok(cropEngineJs.includes('hasTrimmableBorder'), 'crop-engine.js must detect thin Clear Mode / plain-photo trimmable borders');
+  assert.ok(cropEngineJs.includes('TikTok @'), 'crop-engine.js must support TikTok @username formatting');
   assert.ok(contentJs.includes('verify_crop'), 'content.js must support Vision post-crop visual verification');
+  assert.ok(backgroundJs.includes('reqBody.frameBox'), 'background.js must forward frameBox for dual-zone verify_crop');
   assert.ok(contentJs.includes('performTwoHandleCropPass'), 'content.js must run Pass 1 and Pass 2 via reusable two-handle pass');
   assert.ok(contentJs.includes('copyTextToClipboard'), 'content.js must auto-copy detected description to clipboard');
   assert.ok(contentJs.includes('getSafeHandleGrabPoint'), 'content.js must grab exposed outer handle corner');
@@ -114,7 +125,8 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
       data: Uint8ClampedArray,
       w: number,
       h: number,
-    ) => { isSocialScreenshot: boolean; cropBox: { x: number; y: number; width: number; height: number } };
+    ) => { isSocialScreenshot: boolean; hasTrimmableBorder: boolean; cropBox: { x: number; y: number; width: number; height: number } };
+    formatDescription: (platform: string, rawAccount: string) => string | null;
     snapCropBoxToStandardAspectRatio: (
       box: { x: number; y: number; width: number; height: number },
       imageAspect: number,
@@ -126,6 +138,18 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
       h: number,
       opts?: { origBgRgb?: [number, number, number] },
     ) => { clean: boolean; needsRefine: boolean; residual: { top: number; bottom: number; left: number; right: number } };
+    inspectCropInsideAndOutsideRGBA: (
+      data: Uint8ClampedArray,
+      w: number,
+      h: number,
+      frameBoxPx: { x: number; y: number; width: number; height: number },
+      opts?: { origBgRgb?: [number, number, number] },
+    ) => {
+      clean: boolean;
+      overcropped: boolean;
+      undercropped: boolean;
+      edgeAdjustments: { left: number; top: number; right: number; bottom: number };
+    };
   };
 
   // 1. Simulate 300x200 black Google Photos editor stage with 100x200 portrait screenshot centered at x=100..199
@@ -203,6 +227,62 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
   assert.equal(edgeRes.clean, false);
   assert.equal(edgeRes.needsRefine, true);
   assert.ok(edgeRes.residual.top >= 0.04 && edgeRes.residual.top <= 0.06);
+
+  // 5. Dual-zone inside+outside check in generated crop-engine.js (detects dimmed over-cropped photo above top border)
+  const DW = 240;
+  const DH = 300;
+  const dual = new Uint8ClampedArray(DW * DH * 4);
+  const fBox = { x: 30, y: 40, width: 180, height: 220 };
+  for (let y = 0; y < DH; y++) {
+    for (let x = 0; x < DW; x++) {
+      const i = (y * DW + x) * 4;
+      const inFrame = x >= fBox.x && x < fBox.x + fBox.width && y >= fBox.y && y < fBox.y + fBox.height;
+      const inPhoto = x >= fBox.x && x < fBox.x + fBox.width && y >= 22 && y < fBox.y + fBox.height;
+      let r = 14, g = 14, b = 16;
+      if (inPhoto) {
+        r = (80 + ((x * 5 + y * 3) % 150)) & 0xff;
+        g = (60 + ((x * 3 + y * 6) % 150)) & 0xff;
+        b = (50 + ((x * 4 + y * 2) % 160)) & 0xff;
+      }
+      if (!inFrame) {
+        r = Math.round(r * 0.45);
+        g = Math.round(g * 0.45);
+        b = Math.round(b * 0.45);
+      }
+      dual[i] = r; dual[i + 1] = g; dual[i + 2] = b; dual[i + 3] = 255;
+    }
+  }
+  const dualRes = engine.inspectCropInsideAndOutsideRGBA(dual, DW, DH, fBox, { origBgRgb: [14, 14, 16] });
+  assert.equal(dualRes.clean, false);
+  assert.equal(dualRes.overcropped, true);
+  assert.ok(dualRes.edgeAdjustments.top < -0.04, `expected negative top expand, got ${dualRes.edgeAdjustments.top}`);
+
+  // 6. Verify TikTok formatDescription & IG Story comment-pill boundary inside generated crop-engine.js
+  assert.equal(engine.formatDescription('tiktok', '@creator.id · Follow'), 'TikTok @creator.id');
+
+  const IGW = 200;
+  const IGH = 400;
+  const story = new Uint8ClampedArray(IGW * IGH * 4);
+  for (let y = 0; y < IGH; y++) {
+    for (let x = 0; x < IGW; x++) {
+      const i = (y * IGW + x) * 4;
+      if (y >= 16 && y <= 347) {
+        story[i] = (80 + ((x * 3 + y * 2) % 160)) & 0xff;
+        story[i + 1] = (60 + ((x * 5 + y) % 150)) & 0xff;
+        story[i + 2] = (45 + ((x * 2 + y * 4) % 170)) & 0xff;
+      } else if ((y === 351 || y === 352 || y === 375 || y === 376) && x >= 14 && x < 186) {
+        story[i] = 175; story[i + 1] = 175; story[i + 2] = 178;
+      } else {
+        story[i] = 10; story[i + 1] = 10; story[i + 2] = 12;
+      }
+      story[i + 3] = 255;
+    }
+  }
+  const storyBounds = engine.detectPhotoBoundsFromRGBA(story, IGW, IGH);
+  assert.equal(storyBounds.isSocialScreenshot, true);
+  assert.equal(storyBounds.hasTrimmableBorder, true);
+  const storyBottom = storyBounds.cropBox.y + storyBounds.cropBox.height;
+  assert.ok(storyBottom >= 0.855 && storyBottom <= 0.88, `expected VM IG Story bottom ~0.87, got ${storyBottom}`);
 });
 
 test('sanitizeExtensionApiUrl blocks unsafe protocols and accepts https or localhost', () => {

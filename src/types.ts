@@ -1,4 +1,4 @@
-export type Platform = 'instagram' | 'facebook' | 'unknown';
+export type Platform = 'instagram' | 'facebook' | 'tiktok' | 'unknown';
 
 export interface CropBox {
   /** Normalized 0..1 from left edge */

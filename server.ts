@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import { DEFAULT_EXTENSION_API_URL, EXTENSION_VERSION } from './src/utils/extensionBuilder.ts';
 import { buildExtensionZipBuffer } from './src/utils/extensionZip.ts';
+import { computeSignedEdgeAdjustmentsFromDualZone } from './src/utils/cropEngine.ts';
 import { formatPhotoDescription, validateCropBox } from './src/utils/formatter.ts';
 import type { CropBox, Platform, ShortcutBinding } from './src/types.ts';
 
@@ -89,11 +90,32 @@ async function startServer() {
     let payloadBytes = 0;
 
     try {
-      const { imageBase64, mimeType, mode } = req.body ?? {};
+      const { imageBase64, mimeType, mode, frameBox } = req.body ?? {};
       safeMode =
         mode === 'crop_only' || mode === 'describe_only' || mode === 'verify_crop'
           ? mode
           : 'crop_and_describe';
+
+      const parsedFrameBox: CropBox | null =
+        frameBox &&
+        typeof frameBox === 'object' &&
+        Number.isFinite(Number(frameBox.x)) &&
+        Number.isFinite(Number(frameBox.y)) &&
+        Number.isFinite(Number(frameBox.width)) &&
+        Number.isFinite(Number(frameBox.height)) &&
+        Number(frameBox.width) >= 0.25 &&
+        Number(frameBox.height) >= 0.25 &&
+        Number(frameBox.x) >= 0 &&
+        Number(frameBox.y) >= 0 &&
+        Number(frameBox.x) + Number(frameBox.width) <= 1.01 &&
+        Number(frameBox.y) + Number(frameBox.height) <= 1.01
+          ? {
+              x: Math.max(0, Math.min(1, Number(frameBox.x))),
+              y: Math.max(0, Math.min(1, Number(frameBox.y))),
+              width: Math.max(0.25, Math.min(1, Number(frameBox.width))),
+              height: Math.max(0.25, Math.min(1, Number(frameBox.height))),
+            }
+          : null;
 
       if (typeof imageBase64 !== 'string' || imageBase64.length < 64) {
         res.status(400).json({
@@ -163,53 +185,89 @@ async function startServer() {
           );
         });
 
+      const frameYmin1000 = parsedFrameBox ? Math.round(parsedFrameBox.y * 1000) : 0;
+      const frameXmin1000 = parsedFrameBox ? Math.round(parsedFrameBox.x * 1000) : 0;
+      const frameYmax1000 = parsedFrameBox
+        ? Math.round(Math.min(1, parsedFrameBox.y + parsedFrameBox.height) * 1000)
+        : 1000;
+      const frameXmax1000 = parsedFrameBox
+        ? Math.round(Math.min(1, parsedFrameBox.x + parsedFrameBox.width) * 1000)
+        : 1000;
+
       const promptText =
-        safeMode === 'verify_crop'
-          ? 'Gambar ini adalah HASIL CROP TAHAP 1 dari sebuah screenshot. Tugas Anda adalah VERIFIKASI VISUAL ketat pada keempat tepi gambar (atas, bawah, kiri, kanan).\n' +
-            'Periksa apakah MASIH ADA sisa antarmuka aplikasi (strip hitam/putih tipis, sisa header/username, ikon like/komentar, garis pembatas, teks caption, atau bilah hitam letterbox) yang tertinggal di tepi gambar.\n' +
-            '- Jika keempat tepi SUDAH BERSIH berisi foto utuh (jangan memotong objek atau latar alami foto!), isi cropClean=true dan ymin=0, xmin=0, ymax=1000, xmax=1000.\n' +
-            '- Jika MASIH ADA sisa bilah/UI di satu atau lebih tepi, isi cropClean=false dan berikan kotak batas ketat [ymin, xmin, ymax, xmax] dalam skala 0..1000 yang hanya menyisakan foto murni tanpa sisa UI.\n' +
-            'Isi platform="other", accountName="", confidence (0..1), dan reasoning singkat Bahasa Indonesia.'
-          : safeMode === 'crop_only'
-            ? 'Analisis screenshot ini (bisa dari aplikasi apa saja: Instagram, Facebook, TikTok, Story, Reels, X/Twitter, Threads, WhatsApp, Pinterest, galeri, atau web). ' +
-              'Tugas utama Anda: deteksi kotak batas (bounding box) tepat di sekeliling area FOTO/GAMBAR utama saja — buang status bar HP, header aplikasi, tombol reaksi/like/komentar, teks caption, dan bilah navigasi bawah. Jangan sisakan garis hitam/putih tipis di tepi atas atau bawah foto (foto umumnya berasio standar seperti 3:4, 4:5, 1:1, 4:3, 3:2, 16:9, atau 9:16).\n' +
-              'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
-              '- ymin (tepi atas foto, 0..1000)\n' +
-              '- xmin (tepi kiri foto, 0..1000)\n' +
-              '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
-              '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
-              'Contoh: jika foto berada di tengah layar dengan header atas 16% dan footer bawah 24%, maka ymin=160, xmin=0, ymax=760, xmax=1000.\n' +
-              'Isi juga platform ("instagram", "facebook", atau "other"), sourceApp (nama aplikasi seperti "tiktok", "instagram_story", "x", "whatsapp", dll), accountName jika terlihat (boleh kosong), dan alasan singkat dalam Bahasa Indonesia.'
-            : 'Analisis gambar ini. Tentukan apakah ini screenshot postingan Instagram atau Facebook (atau aplikasi lain / bukan screenshot).\n' +
-              '1. Identifikasi platform ("instagram", "facebook", atau "unknown"). Jika bukan screenshot sosmed IG/FB, isi "unknown".\n' +
-              '2. Baca persis username (untuk Instagram, tanpa @) atau nama akun/halaman (untuk Facebook) dari header postingan.\n' +
-              '3. Deteksi kotak batas (bounding box) tepat di sekeliling area FOTO utama saja (buang status bar, header akun, tombol like/komentar, caption, dan bilah navigasi bawah). Jangan sisakan strip latar gelap/terang tipis di tepi atas atau bawah foto (foto umumnya mengikuti rasio standar seperti 3:4, 4:5, 1:1, 4:3, 3:2, 16:9, atau 9:16).\n' +
-              'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
-              '- ymin (tepi atas foto, 0..1000)\n' +
-              '- xmin (tepi kiri foto, 0..1000)\n' +
-              '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
-              '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
-              'Contoh: jika foto berada di tengah layar dengan header atas 16% dan footer bawah 24%, maka ymin=160, xmin=0, ymax=760, xmax=1000.\n' +
-              'Berikan alasan singkat dalam Bahasa Indonesia.';
+        safeMode === 'verify_crop' && parsedFrameBox
+          ? 'Gambar ini adalah tangkapan layar editor crop Google Photos SETELAH CROP TAHAP 1, yang sengaja menampilkan DUA ZONA sekaligus:\n' +
+            `1. AREA DALAM BINGKAI CROP (terang, dibatasi garis putih dengan sudut L) yang saat ini berada di koordinat [ymin=${frameYmin1000}, xmin=${frameXmin1000}, ymax=${frameYmax1000}, xmax=${frameXmax1000}] dalam skala 0..1000.\n` +
+            '2. AREA LUAR BINGKAI CROP (lebih redup/gelap di luar keempat garis putih: atas, bawah, kiri, kanan).\n\n' +
+            'Tugas Anda: VERIFIKASI VISUAL KETAT pada KEEMPAT TEPI (atas, bawah, kiri, kanan) dengan membandingkan area dalam DAN area luar bingkai putih!\n' +
+            '- CEK OVER-CROP / TERPOTONG / ZOOM (PRIORITAS TINGGI): Lihat area redup tepat di luar garis putih atas, bawah, kiri, dan kanan. Apakah ada bagian FOTO ASLI yang terpotong keluar dari garis putih (misalnya ujung rambut/objek/latar foto yang masih berlanjut di area redup, bagian bawah foto Instagram Story / TikTok yang terpotong terlalu tinggi, atau tepi kiri/kanan foto ikut terjepit ke dalam sehingga gambar terlihat sedikit ter-zoom)? Jika YA, set overcropped=true, cropClean=false, dan PERLEBAR kotak [ymin, xmin, ymax, xmax] keluar hingga mencakup SELURUH foto utuh tanpa memotong gambar!\n' +
+            '- CEK SISA UI DI DALAM BINGKAI: Lihat area terang tepat di dalam garis putih atas, bawah, kiri, dan kanan. Apakah masih ada strip hitam/putih tipis, sisa header/username, garis kotak komentar "Kirim pesan" / "Send message" (Instagram Story) atau "Tambahkan komentar" (TikTok LIVE), ikon like/komentar, teks caption, bilah navigasi TikTok, atau status bar HP di dalam bingkai? Jika YA, set undercropped=true, cropClean=false, dan PERSEMPIT sisi tersebut ke dalam agar bersih tepat di atas garis komentar/UI.\n' +
+            '- JIKA SUDAH PAS & BERSIH: Keempat garis putih sudah tepat berada di batas foto asli (tidak ada foto yang terpotong di area redup luar DAN tidak ada sisa UI/garis komentar di area terang dalam). Set cropClean=true, overcropped=false, undercropped=false, dan kembalikan koordinat bingkai saat ini ' +
+            `[ymin=${frameYmin1000}, xmin=${frameXmin1000}, ymax=${frameYmax1000}, xmax=${frameXmax1000}].\n` +
+            'Berikan koordinat ideal FOTO UTUH [ymin, xmin, ymax, xmax] dalam skala 0..1000 relatif terhadap seluruh gambar ini, platform="other", accountName="", confidence (0..1), dan reasoning singkat Bahasa Indonesia.'
+          : safeMode === 'verify_crop'
+            ? 'Gambar ini adalah HASIL CROP TAHAP 1 dari sebuah screenshot. Tugas Anda adalah VERIFIKASI VISUAL ketat pada keempat tepi gambar (atas, bawah, kiri, kanan).\n' +
+              'Periksa apakah MASIH ADA sisa antarmuka aplikasi (strip hitam/putih tipis, sisa header/username, garis kotak "Kirim pesan" Instagram Story / "Tambahkan komentar" TikTok LIVE, ikon like/komentar, bilah navigasi bawah, teks caption, atau bilah hitam letterbox) yang tertinggal di tepi gambar.\n' +
+              '- Jika keempat tepi SUDAH BERSIH berisi foto utuh (jangan memotong objek atau latar alami foto!), isi cropClean=true, overcropped=false, undercropped=false dan ymin=0, xmin=0, ymax=1000, xmax=1000.\n' +
+              '- Jika MASIH ADA sisa bilah/UI di satu atau lebih tepi, isi cropClean=false, undercropped=true dan berikan kotak batas ketat [ymin, xmin, ymax, xmax] dalam skala 0..1000 yang hanya menyisakan foto murni tanpa sisa UI.\n' +
+              'Isi platform="other", accountName="", confidence (0..1), dan reasoning singkat Bahasa Indonesia.'
+            : safeMode === 'crop_only'
+              ? 'Analisis gambar/screenshot ini (bisa dari Instagram Feed, Instagram Story, Facebook, TikTok biasa, TikTok LIVE, TikTok mode Clear tanpa teks, Reels, X/Twitter, WhatsApp, Pinterest, galeri, maupun foto biasa).\n' +
+                'ATURAN KHUSUS PER JENIS TAMPILAN:\n' +
+                '- INSTAGRAM STORY: Hentikan ymax BERSIH TEPAT DI ATAS garis/kotak kolom balasan "Kirim pesan" / "Send message" + ikon hati/pesawat + bilah navigasi bawah (JANGAN pernah menyisakan garis atas kotak komentar di dalam crop, dan jangan memotong naik ke dalam foto Story!). Buang status bar HP/strip hitam tipis di atas. Jika Story menampilkan kartu foto lebih kecil di tengah latar polos/gradien, crop ketat ke kartu foto tersebut.\n' +
+                '- TIKTOK (BIASA, LIVE, & MODE CLEAR TANPA TEKS):\n' +
+                '  * TikTok Biasa: buang status bar HP di atas dan bilah navigasi hitam bawah (Beranda/Teman/+/Kotak Masuk/Profil) + bilah sistem bawah. Jika konten berupa foto/video di tengah bilah hitam letterbox (3:4, 4:5, 1:1, 16:9), crop ketat ke bingkai foto/videonya saja.\n' +
+                '  * TikTok LIVE: buang status bar HP di atas dan kolom input "Tambahkan komentar..." / "Add comment..." + baris ikon hadiah/bagikan + bilah sistem bawah (hentikan ymax bersih di atas garis kotak komentar!). Jika video LIVE berada di tengah bilah gelap, crop ketat ke area videonya.\n' +
+                '  * TikTok Mode Clear (tanpa teks/username) & FOTO BIASA: meski tidak ada teks/username sama sekali, tetap buang status bar HP di atas, bilah gestur/navigasi bawah, atau margin hitam/putih jika ada. Jika seluruh gambar sudah merupakan foto penuh yang bersih tanpa bilah/margin apa pun, kembalikan ymin=0, xmin=0, ymax=1000, xmax=1000.\n' +
+                '- JANGAN memotong bagian foto asli sedikit pun; jika foto melebar penuh dari kiri ke kanan layar, pastikan xmin=0 dan xmax=1000.\n' +
+                'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
+                '- ymin (tepi atas foto, 0..1000)\n' +
+                '- xmin (tepi kiri foto, 0..1000)\n' +
+                '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
+                '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
+                'Isi platform ("instagram", "facebook", "tiktok", atau "unknown"), sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "plain_photo", dll), accountName jika terlihat (boleh kosong ""), dan alasan singkat dalam Bahasa Indonesia.'
+              : 'Analisis gambar ini — bisa berupa screenshot Instagram Feed, Instagram Story, Facebook, TikTok (tampilan biasa, LIVE, atau mode Clear tanpa teks), aplikasi lain, maupun FOTO BIASA tanpa teks/username.\n' +
+                '1. Identifikasi platform ("instagram", "facebook", "tiktok", atau "unknown") dan sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "plain_photo", dll). Jika tidak ada teks/UI sosmed (misal TikTok mode Clear atau foto biasa), isi platform="unknown" dan accountName="" — TETAP tentukan batas crop foto dengan akurat!\n' +
+                '2. Jika terlihat jelas, baca persis username (untuk Instagram/Instagram Story/TikTok, tanpa @) atau nama akun/halaman (untuk Facebook). Jika tidak ada teks atau username, biarkan accountName="".\n' +
+                '3. Deteksi kotak batas (bounding box) tepat di sekeliling area FOTO/GAMBAR utama saja:\n' +
+                '   - INSTAGRAM FEED / FACEBOOK: buang status bar, header akun, tombol like/komentar, caption, dan bilah navigasi bawah.\n' +
+                '   - INSTAGRAM STORY: Hentikan ymax BERSIH TEPAT DI ATAS garis atas kotak balasan "Kirim pesan" / "Send message" + ikon hati/pesawat + bilah sistem bawah (JANGAN pernah menyisakan garis kotak komentar di dalam crop, dan jangan memotong naik ke dalam foto!). Buang status bar HP/strip hitam tipis di atas. Jika Story membungkus foto lebih kecil di tengah latar polos/gradien, crop tepat pada foto tersebut.\n' +
+                '   - TIKTOK BIASA / TIKTOK LIVE: buang status bar HP di atas serta bilah navigasi hitam bawah TikTok atau kolom "Tambahkan komentar..." + ikon hadiah/bagikan pada TikTok LIVE (hentikan ymax bersih di atas garis kotak komentar!). Jika video/foto berada di tengah bilah gelap letterbox, crop ketat ke area fotonya.\n' +
+                '   - TIKTOK MODE CLEAR (TANPA TEKS) / FOTO BIASA: meski tanpa username/teks, tetap buang status bar HP, bilah gestur/navigasi bawah, atau margin letterbox/pillarbox jika ada. Jika seluruh gambar sudah bersih penuh tanpa bilah/margin apa pun, kembalikan ymin=0, xmin=0, ymax=1000, xmax=1000.\n' +
+                '   - JANGAN memotong bagian foto asli; jika foto melebar penuh dari kiri ke kanan layar, pastikan xmin=0 dan xmax=1000. Jangan sisakan strip hitam/putih tipis di tepi foto.\n' +
+                'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
+                '- ymin (tepi atas foto, 0..1000)\n' +
+                '- xmin (tepi kiri foto, 0..1000)\n' +
+                '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
+                '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
+                'Berikan alasan singkat dalam Bahasa Indonesia.';
 
       const responseSchema = {
         type: Type.OBJECT,
         properties: {
           platform: {
             type: Type.STRING,
-            description: 'instagram, facebook, other, or unknown',
+            description: 'instagram, facebook, tiktok, or unknown',
           },
           sourceApp: {
             type: Type.STRING,
-            description: 'Detected app name e.g. instagram, facebook, tiktok, instagram_story, x, whatsapp, gallery',
+            description: 'Detected app/layout e.g. instagram_feed, instagram_story, facebook, tiktok, tiktok_live, tiktok_clear, plain_photo, gallery',
           },
           accountName: {
             type: Type.STRING,
-            description: 'Instagram username (without @) or Facebook account/page name, empty string if none',
+            description: 'Instagram/TikTok username (without @) or Facebook account/page name; empty string if not visible or clear mode',
           },
           cropClean: {
             type: Type.BOOLEAN,
-            description: 'Only for verify_crop mode: true if cropped image has zero leftover UI bars/margins on all 4 edges',
+            description: 'Only for verify_crop mode: true if all 4 edges sit accurately on the photo boundary (neither over-cropped nor leaving UI inside)',
+          },
+          overcropped: {
+            type: Type.BOOLEAN,
+            description: 'Only for verify_crop mode: true if real photo pixels are cut off outside the white crop frame on any edge',
+          },
+          undercropped: {
+            type: Type.BOOLEAN,
+            description: 'Only for verify_crop mode: true if leftover app UI bars/margins remain inside the white crop frame',
           },
           ymin: { type: Type.NUMBER, description: 'Top edge of photo in 0..1000 scale' },
           xmin: { type: Type.NUMBER, description: 'Left edge of photo in 0..1000 scale' },
@@ -311,6 +369,8 @@ async function startServer() {
         sourceApp?: string;
         accountName?: string;
         cropClean?: boolean;
+        overcropped?: boolean;
+        undercropped?: boolean;
         ymin?: number;
         xmin?: number;
         ymax?: number;
@@ -340,15 +400,67 @@ async function startServer() {
       };
       const rawVisionBox = { ymin: rawYmin, xmin: rawXmin, ymax: rawYmax, xmax: rawXmax, scale };
 
+      const rawPlatform = String(parsed.platform || '').toLowerCase().trim();
+      const rawSourceApp = String(parsed.sourceApp || '').toLowerCase().trim();
       const platform: Platform =
-        parsed.platform === 'instagram' || parsed.platform === 'facebook'
-          ? parsed.platform
-          : 'unknown';
+        rawPlatform === 'instagram' || rawSourceApp.startsWith('instagram')
+          ? 'instagram'
+          : rawPlatform === 'facebook' || rawSourceApp.startsWith('facebook')
+            ? 'facebook'
+            : rawPlatform === 'tiktok' || rawSourceApp.startsWith('tiktok')
+              ? 'tiktok'
+              : 'unknown';
 
       const boxCheck = validateCropBox(cropBox);
+      const alreadyClean = cropBox.width >= 0.985 && cropBox.height >= 0.985;
 
-      // Post-crop visual verification mode: inspects an already-cropped image for leftover edge bars
+      // Post-crop visual verification mode:
+      // - Dual-zone mode (when frameBox is provided): inspects BOTH inside & outside the white crop border
+      //   and returns signed bidirectional edgeAdjustments (>0 trim inward, <0 expand outward).
+      // - Legacy inside-only mode (when frameBox is omitted): trims leftover UI bars inward.
       if (safeMode === 'verify_crop') {
+        if (parsedFrameBox) {
+          const dualCalc = computeSignedEdgeAdjustmentsFromDualZone(cropBox, parsedFrameBox, {
+            deadzone: 0.009,
+            maxTrim: 0.2,
+            maxExpand: 0.16,
+          });
+          const explicitClean =
+            parsed.cropClean === true && !parsed.overcropped && !parsed.undercropped;
+          const isVisuallyClean = explicitClean || !dualCalc.hasAdjustment || !boxCheck.valid;
+          const finalEdgeAdjustments = isVisuallyClean
+            ? { left: 0, top: 0, right: 0, bottom: 0 }
+            : dualCalc.edgeAdjustments;
+
+          res.status(200).json({
+            platform: 'unknown',
+            sourceApp: 'verify_crop_dual_zone',
+            accountName: '',
+            formattedDescription: '',
+            cropClean: isVisuallyClean,
+            overcropped: !isVisuallyClean && (Boolean(parsed.overcropped) || dualCalc.overcropped),
+            undercropped: !isVisuallyClean && (Boolean(parsed.undercropped) || dualCalc.undercropped),
+            edgeAdjustments: finalEdgeAdjustments,
+            hasAdjustment: !isVisuallyClean && dualCalc.hasAdjustment,
+            frameBox: parsedFrameBox,
+            cropBox: boxCheck.valid ? boxCheck.clamped : parsedFrameBox,
+            cropBoxValid: !isVisuallyClean && dualCalc.hasAdjustment && boxCheck.valid,
+            rawVisionBox,
+            confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.88))),
+            engineUsed: 'gemini',
+            modelUsed,
+            serverTiming: buildServerTiming(),
+            reasoning:
+              parsed.reasoning ||
+              (isVisuallyClean
+                ? 'Verifikasi visual dalam & luar bingkai: keempat tepi foto sudah pas dan bersih.'
+                : dualCalc.overcropped
+                  ? 'Verifikasi visual dalam & luar bingkai: sebagian tepi foto terpotong keluar, perlu dilebarkan.'
+                  : 'Verifikasi visual dalam & luar bingkai: ditemukan sisa tepi UI di dalam bingkai.'),
+          });
+          return;
+        }
+
         const trimLeft = cropBox.x;
         const trimTop = cropBox.y;
         const trimRight = Math.max(0, 1 - (cropBox.x + cropBox.width));
@@ -371,6 +483,17 @@ async function startServer() {
           accountName: '',
           formattedDescription: '',
           cropClean: isVisuallyClean,
+          overcropped: false,
+          undercropped: safeRefinement,
+          edgeAdjustments: safeRefinement
+            ? {
+                left: Number(boxCheck.clamped.x.toFixed(4)),
+                top: Number(boxCheck.clamped.y.toFixed(4)),
+                right: Number(Math.max(0, 1 - (boxCheck.clamped.x + boxCheck.clamped.width)).toFixed(4)),
+                bottom: Number(Math.max(0, 1 - (boxCheck.clamped.y + boxCheck.clamped.height)).toFixed(4)),
+              }
+            : { left: 0, top: 0, right: 0, bottom: 0 },
+          hasAdjustment: safeRefinement,
           cropBox: safeRefinement ? boxCheck.clamped : { x: 0, y: 0, width: 1, height: 1 },
           cropBoxValid: safeRefinement,
           rawVisionBox,
@@ -387,23 +510,29 @@ async function startServer() {
         return;
       }
 
-      // In crop_only mode, ANY app screenshot is accepted as long as we have a valid photo cropBox
+      // In crop_only mode, ANY app screenshot or plain photo is accepted
       if (safeMode === 'crop_only') {
         if (!boxCheck.valid) {
           res.status(200).json({
             platform,
-            sourceApp: parsed.sourceApp || parsed.platform || 'other',
+            sourceApp: parsed.sourceApp || parsed.platform || 'plain_photo',
             accountName: '',
             formattedDescription: '',
-            cropBox: null,
-            cropBoxValid: false,
-            cropBoxError: boxCheck.error.detail,
+            cropBox: alreadyClean ? { x: 0, y: 0, width: 1, height: 1 } : null,
+            cropBoxValid: alreadyClean,
+            alreadyClean,
+            plainPhotoFallback: platform === 'unknown',
+            cropBoxError: alreadyClean ? undefined : boxCheck.error.detail,
             rawVisionBox,
-            confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.5))),
+            confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? (alreadyClean ? 0.88 : 0.5)))),
             engineUsed: 'gemini',
             modelUsed,
             serverTiming: buildServerTiming(),
-            reasoning: parsed.reasoning || 'Batas foto tidak valid dari Vision; akan memakai deteksi lokal.',
+            reasoning:
+              parsed.reasoning ||
+              (alreadyClean
+                ? 'Foto sudah bersih penuh tanpa bilah UI yang perlu dipotong.'
+                : 'Batas foto tidak valid dari Vision; akan memakai deteksi lokal.'),
           });
           return;
         }
@@ -415,6 +544,8 @@ async function startServer() {
           formattedDescription: '',
           cropBox: boxCheck.clamped,
           cropBoxValid: true,
+          alreadyClean: false,
+          plainPhotoFallback: platform === 'unknown',
           rawVisionBox,
           confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.9))),
           engineUsed: 'gemini',
@@ -428,33 +559,41 @@ async function startServer() {
       if (platform === 'unknown') {
         res.status(200).json({
           platform: 'unknown',
-          sourceApp: parsed.sourceApp || 'unknown',
+          sourceApp: parsed.sourceApp || 'plain_photo',
           accountName: '',
           formattedDescription: '',
-          cropBox: boxCheck.valid ? boxCheck.clamped : null,
-          cropBoxValid: boxCheck.valid,
+          cropBox: boxCheck.valid ? boxCheck.clamped : alreadyClean ? { x: 0, y: 0, width: 1, height: 1 } : null,
+          cropBoxValid: boxCheck.valid || alreadyClean,
+          alreadyClean,
+          plainPhotoFallback: true,
           rawVisionBox,
-          confidence: Number(parsed.confidence ?? 0.1),
+          confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.78))),
           engineUsed: 'gemini',
           modelUsed,
           serverTiming: buildServerTiming(),
-          reasoning: parsed.reasoning || 'Gambar tidak terdeteksi sebagai screenshot Instagram atau Facebook.',
+          reasoning:
+            parsed.reasoning ||
+            (alreadyClean
+              ? 'Tidak ada teks/username sosmed dan foto sudah bersih penuh (prosedur foto biasa).'
+              : 'Tidak ada teks/username sosmed terdeteksi; batas crop tetap dihitung memakai prosedur foto biasa.'),
         });
         return;
       }
 
       const descCheck = formatPhotoDescription(platform, parsed.accountName ?? '');
 
-      // Never discard a valid username/description just because the Vision cropBox was out of bounds!
-      // The client will write the description AND fall back to the local pixel-border cropBox.
+      // Never discard a valid cropBox or username: if username is absent (e.g. TikTok Clear Mode / cropped Story),
+      // plainPhotoFallback=true signals the client to proceed cleanly with cropping without failing!
       res.status(200).json({
         platform,
         sourceApp: parsed.sourceApp || platform,
-        accountName: descCheck.ok ? descCheck.cleanAccount : (parsed.accountName ?? ''),
+        accountName: descCheck.ok ? descCheck.cleanAccount : '',
         formattedDescription: descCheck.ok ? descCheck.text : '',
-        cropBox: boxCheck.valid ? boxCheck.clamped : null,
-        cropBoxValid: boxCheck.valid,
-        cropBoxError: boxCheck.valid ? undefined : boxCheck.error.detail,
+        cropBox: boxCheck.valid ? boxCheck.clamped : alreadyClean ? { x: 0, y: 0, width: 1, height: 1 } : null,
+        cropBoxValid: boxCheck.valid || alreadyClean,
+        alreadyClean,
+        plainPhotoFallback: !descCheck.ok,
+        cropBoxError: boxCheck.valid || alreadyClean ? undefined : boxCheck.error.detail,
         rawVisionBox,
         confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.9))),
         engineUsed: 'gemini',

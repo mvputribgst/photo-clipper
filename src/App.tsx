@@ -398,7 +398,7 @@ export default function App() {
             return;
           }
 
-          if (mode !== 'crop_only' && json.platform === 'unknown') {
+          if (mode === 'describe_only' && json.platform === 'unknown') {
             failWith(
               createStructuredError('ERR_NOT_SOCIAL_SCREENSHOT', json.reasoning),
               'DETECT',
@@ -408,14 +408,21 @@ export default function App() {
 
           let formattedDescription = '';
           let cleanAccount = json.accountName ?? '';
-          if (mode !== 'crop_only') {
+          if (mode !== 'crop_only' && json.platform !== 'unknown') {
             const descCheck = formatPhotoDescription(json.platform, json.accountName ?? '');
-            if (!descCheck.ok) {
+            if (descCheck.ok) {
+              formattedDescription = descCheck.text;
+              cleanAccount = descCheck.cleanAccount;
+            } else if (mode === 'describe_only') {
               failWith(descCheck.error, 'DETECT');
               return;
             }
-            formattedDescription = descCheck.text;
-            cleanAccount = descCheck.cleanAccount;
+          } else if (mode === 'describe_only') {
+            failWith(
+              createStructuredError('ERR_USERNAME_NOT_FOUND', json.reasoning),
+              'DETECT',
+            );
+            return;
           }
 
           let resolvedBox: CropBox | null = null;
@@ -423,23 +430,18 @@ export default function App() {
             const boxCheck = validateCropBox(json.cropBox);
             if (boxCheck.valid) resolvedBox = boxCheck.clamped;
           }
-          if (!resolvedBox && mode !== 'describe_only') {
+          if (!resolvedBox && !json.alreadyClean && mode !== 'describe_only') {
             resolvedBox = runLocalPixelFallback();
           }
-          if (!resolvedBox && mode !== 'describe_only') {
-            failWith(
-              createStructuredError(
-                'ERR_CROP_BOUNDS_INVALID',
-                json.cropBoxError || 'Koordinat area foto tidak dapat dideteksi secara akurat.',
-              ),
-              'DETECT',
-            );
-            return;
-          }
+
+          const resolvedPlatform =
+            json.platform === 'instagram' || json.platform === 'facebook' || json.platform === 'tiktok'
+              ? json.platform
+              : 'unknown';
 
           detection = {
-            platform: json.platform === 'instagram' || json.platform === 'facebook' ? json.platform : 'unknown',
-            accountName: cleanAccount || '(tanpa deskripsi)',
+            platform: resolvedPlatform,
+            accountName: cleanAccount || '(tanpa username · prosedur foto biasa)',
             formattedDescription,
             cropBox: resolvedBox ?? FULL_FRAME_BOX,
             confidence: json.confidence ?? 0.92,
@@ -469,7 +471,7 @@ export default function App() {
         await sleep(260);
         if (runCounterRef.current !== runId) return;
 
-        if (mode !== 'crop_only' && !localScan.isSocialScreenshot) {
+        if (mode === 'describe_only' && !localScan.isSocialScreenshot) {
           failWith(
             createStructuredError('ERR_NOT_SOCIAL_SCREENSHOT', localScan.reasoning),
             'DETECT',
@@ -478,45 +480,52 @@ export default function App() {
         }
 
         const boxCheck = validateCropBox(localScan.cropBox);
-        if (!boxCheck.valid) {
-          failWith(boxCheck.error, 'DETECT');
-          return;
-        }
+        const resolvedLocalBox = boxCheck.valid ? boxCheck.clamped : FULL_FRAME_BOX;
 
         if (mode === 'crop_only') {
           detection = {
             platform: uploadedImageUrl ? 'unknown' : selectedSample.platform,
             accountName: '(mode crop saja)',
             formattedDescription: '',
-            cropBox: boxCheck.clamped,
+            cropBox: resolvedLocalBox,
+            confidence: localScan.confidence,
+            engineUsed: 'local',
+            theme: localScan.theme,
+            reasoning: localScan.reasoning,
+          };
+        } else if (uploadedImageUrl) {
+          if (mode === 'describe_only') {
+            failWith(
+              createStructuredError(
+                'ERR_USERNAME_NOT_FOUND',
+                'Pembacaan teks username pada gambar unggahan memerlukan mesin Gemini Vision.',
+              ),
+              'DETECT',
+            );
+            return;
+          }
+          detection = {
+            platform: 'unknown',
+            accountName: '(tanpa username · prosedur foto biasa)',
+            formattedDescription: '',
+            cropBox: resolvedLocalBox,
             confidence: localScan.confidence,
             engineUsed: 'local',
             theme: localScan.theme,
             reasoning: localScan.reasoning,
           };
         } else {
-          if (uploadedImageUrl) {
-            failWith(
-              createStructuredError(
-                'ERR_USERNAME_NOT_FOUND',
-                'Koordinat crop terdeteksi secara lokal, namun pembacaan teks username pada gambar unggahan memerlukan mesin Gemini Vision (atau pilih mode Crop Saja).',
-              ),
-              'DETECT',
-            );
-            return;
-          }
-
           const descCheck = formatPhotoDescription(selectedSample.platform, selectedSample.accountName);
-          if (!descCheck.ok) {
+          if (!descCheck.ok && mode === 'describe_only') {
             failWith(descCheck.error, 'DETECT');
             return;
           }
 
           detection = {
-            platform: selectedSample.platform,
-            accountName: descCheck.cleanAccount,
-            formattedDescription: descCheck.text,
-            cropBox: boxCheck.clamped,
+            platform: descCheck.ok ? selectedSample.platform : 'unknown',
+            accountName: descCheck.ok ? descCheck.cleanAccount : '(tanpa username · prosedur foto biasa)',
+            formattedDescription: descCheck.ok ? descCheck.text : '',
+            cropBox: resolvedLocalBox,
             confidence: localScan.confidence,
             engineUsed: 'local',
             theme: localScan.theme,
@@ -534,7 +543,9 @@ export default function App() {
         message:
           mode === 'crop_only'
             ? `Area foto terdeteksi (mode Crop Saja — tanpa isi deskripsi)`
-            : `Terdeteksi ${detection.platform.toUpperCase()} — "${detection.formattedDescription}"`,
+            : detection.formattedDescription
+              ? `Terdeteksi ${detection.platform.toUpperCase()} — "${detection.formattedDescription}"`
+              : `Tidak ada teks/username sosmed — melanjutkan crop dengan prosedur foto biasa`,
         details: {
           engine: detection.engineUsed,
           mode,
@@ -543,8 +554,8 @@ export default function App() {
         },
       });
 
-      // Step 3 & 4: Open Google Photos Info Panel & type description (skipped in crop_only mode)
-      if (mode !== 'crop_only') {
+      // Step 3 & 4: Open Google Photos Info Panel & type description (skipped when crop_only or plain-photo fallback without description)
+      if (mode !== 'crop_only' && detection.formattedDescription) {
         setPhase('opening_info');
         setBadge(getBadgeState('running', 'Membuka panel Info Google Photos...'));
         await sleep(240);
@@ -630,7 +641,9 @@ export default function App() {
           'success',
           mode === 'crop_only'
             ? 'Selesai: Crop area foto selesai (tanpa deskripsi)'
-            : `Selesai: ${detection.formattedDescription}`,
+            : detection.formattedDescription
+              ? `Selesai: ${detection.formattedDescription}`
+              : 'Selesai: Crop selesai (prosedur foto biasa · tanpa username)',
         ),
       );
       addLog({

@@ -18,8 +18,8 @@ export function sanitizeAccountName(platform: Platform, rawName: string): string
 
   if (!trimmed) return '';
 
-  if (platform === 'instagram') {
-    // Strip leading @, trailing follow/verified text, keep valid IG username chars
+  if (platform === 'instagram' || platform === 'tiktok') {
+    // Strip leading @, trailing follow/verified text, keep valid handle chars
     const withoutFollow = trimmed
       .replace(/\s*[·•]\s*(ikuti|follow|mengikuti|following).*$/i, '')
       .replace(/^@+/, '')
@@ -63,7 +63,9 @@ export function formatPhotoDescription(
         'ERR_USERNAME_NOT_FOUND',
         platform === 'instagram'
           ? 'Username Instagram tidak dapat dibaca dari header postingan.'
-          : 'Nama akun Facebook tidak dapat dibaca dari header postingan.',
+          : platform === 'tiktok'
+            ? 'Username TikTok tidak dapat dibaca dari layar.'
+            : 'Nama akun Facebook tidak dapat dibaca dari header postingan.',
       ),
     };
   }
@@ -73,6 +75,14 @@ export function formatPhotoDescription(
       ok: true,
       cleanAccount,
       text: `Instagram @${cleanAccount}`,
+    };
+  }
+
+  if (platform === 'tiktok') {
+    return {
+      ok: true,
+      cleanAccount,
+      text: `TikTok @${cleanAccount}`,
     };
   }
 
@@ -120,13 +130,15 @@ export function validateCropBox(
     };
   }
 
-  // If the crop box covers virtually the entire screenshot (>96% area), there is nothing to trim.
-  if (cw * ch > 0.96) {
+  // Allow thin status/gesture bar trims (e.g., TikTok Clear Mode or Instagram Story at 92-98% height)
+  // while still rejecting full-frame no-op boxes (>98.5% area with <1.5% trim on every side).
+  const maxEdgeTrim = Math.max(cx, cy, Math.max(0, 1 - (cx + cw)), Math.max(0, 1 - (cy + ch)));
+  if (cw * ch > 0.985 || (cw * ch > 0.96 && maxEdgeTrim < 0.015)) {
     return {
       valid: false,
       error: createStructuredError(
         'ERR_NOT_SOCIAL_SCREENSHOT',
-        'Area foto mencakup hampir seluruh gambar tanpa bilah UI screenshot Instagram/Facebook.',
+        'Area foto mencakup hampir seluruh gambar tanpa bilah UI yang perlu dipotong.',
       ),
     };
   }

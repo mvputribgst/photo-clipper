@@ -44,9 +44,23 @@ test('sanitizeAccountName strips duplicate @ and whitespace', () => {
   assert.equal(sanitizeAccountName('facebook', 'Komunitas   Fotografi  · Ikuti'), 'Komunitas Fotografi');
 });
 
-test('validateCropBox accepts valid photo bounds and rejects tiny or full-frame boxes', () => {
+test('formats TikTok username strictly as "TikTok @username"', () => {
+  const res = formatPhotoDescription('tiktok', '@kreator.harian · Ikuti');
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.text, 'TikTok @kreator.harian');
+    assert.equal(res.cleanAccount, 'kreator.harian');
+  }
+  assert.equal(sanitizeAccountName('tiktok', '@@studio_malam'), 'studio_malam');
+});
+
+test('validateCropBox accepts valid photo bounds including thin Clear Mode status bars and rejects tiny or full-frame boxes', () => {
   const good = validateCropBox({ x: 0, y: 0.15, width: 1, height: 0.62 });
   assert.equal(good.valid, true);
+
+  // TikTok Clear Mode / IG Story with thin 3.5% status bar trim
+  const thinBar = validateCropBox({ x: 0, y: 0.035, width: 1, height: 0.965 });
+  assert.equal(thinBar.valid, true);
 
   const tooSmall = validateCropBox({ x: 0.2, y: 0.2, width: 0.08, height: 0.1 });
   assert.equal(tooSmall.valid, false);
