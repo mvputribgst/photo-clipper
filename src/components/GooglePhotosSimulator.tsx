@@ -305,7 +305,7 @@ export function GooglePhotosSimulator({
                 onChange={(e) => onChangeEngine(e.target.value as DetectionEngine)}
                 className="border border-slate-300 rounded-md px-2 py-1 text-xs text-slate-800 bg-white focus:outline-none focus:border-[#1A73E8]"
               >
-                <option value="local">Lokal Cepat (Piksel + Metadata)</option>
+                <option value="local">Lokal Offline (Piksel + OCR Username)</option>
                 <option value="gemini">Gemini Vision (Server AI)</option>
               </select>
             </label>

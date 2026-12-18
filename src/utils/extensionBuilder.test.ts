@@ -28,8 +28,13 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.7.0');
+  assert.equal(EXTENSION_VERSION, '1.8.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
+  assert.ok(manifest.permissions.includes('offscreen'), 'offscreen permission required for MV3 offline OCR worker');
+  assert.ok(
+    manifest.content_security_policy?.extension_pages?.includes('wasm-unsafe-eval'),
+    'MV3 CSP must allow wasm-unsafe-eval for offline Tesseract WASM',
+  );
   assert.equal(manifest.commands.crop_and_describe.suggested_key.default, 'Alt+Shift+X');
   assert.equal(manifest.commands.crop_only.suggested_key.default, 'Alt+W');
   assert.equal(manifest.commands.describe_only.suggested_key.default, 'Alt+S');
@@ -40,6 +45,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const contentJs = files.find((f) => f.path === 'content.js')?.content ?? '';
   const backgroundJs = files.find((f) => f.path === 'background.js')?.content ?? '';
   const cropEngineJs = files.find((f) => f.path === 'crop-engine.js')?.content ?? '';
+  const offscreenJs = files.find((f) => f.path === 'ocr-offscreen.js')?.content ?? '';
   assert.ok(contentJs.includes('initFloatingLightboxBadge'), 'content.js must include floating lightbox badge');
   assert.ok(contentJs.includes('inspectGrabHandles'), 'content.js must inspect Google Photos grab handles');
   assert.ok(contentJs.includes('waitForEditorCanvasReady'), 'content.js must wait for WebGL canvas paint before clicking Pangkas');
@@ -55,8 +61,14 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(contentJs.includes('plainPhotoFallback'), 'content.js must support non-failing plain-photo fallback when username/text is absent');
   assert.ok(contentJs.includes('alreadyCleanPhoto'), 'content.js must finish cleanly on already-clean plain photos without error');
   assert.ok(!contentJs.includes('hadDescWarning'), 'content.js must NOT fail crop workflows with hadDescWarning when username is absent');
+  assert.ok(contentJs.includes('runLocalUsernameOcr'), 'content.js must run offline local username OCR');
+  assert.ok(backgroundJs.includes('RUN_LOCAL_OCR'), 'background.js must route RUN_LOCAL_OCR to offscreen document');
+  assert.ok(backgroundJs.includes('ensureOffscreenOcrDocument'), 'background.js must manage offscreen OCR document');
+  assert.ok(offscreenJs.includes('tesseract-core-lstm.wasm.js'), 'ocr-offscreen.js must load local bundled Tesseract WASM core');
   assert.ok(cropEngineJs.includes('hasTrimmableBorder'), 'crop-engine.js must detect thin Clear Mode / plain-photo trimmable borders');
   assert.ok(cropEngineJs.includes('TikTok @'), 'crop-engine.js must support TikTok @username formatting');
+  assert.ok(cropEngineJs.includes('detectStoriesTrayInStripRGBA'), 'crop-engine.js must reject Stories circles tray');
+  assert.ok(cropEngineJs.includes('parseLocalUsernameFromOcr'), 'crop-engine.js must parse post-anchored local OCR usernames');
   assert.ok(contentJs.includes('verify_crop'), 'content.js must support Vision post-crop visual verification');
   assert.ok(backgroundJs.includes('reqBody.frameBox'), 'background.js must forward frameBox for dual-zone verify_crop');
   assert.ok(contentJs.includes('performTwoHandleCropPass'), 'content.js must run Pass 1 and Pass 2 via reusable two-handle pass');
@@ -84,6 +96,8 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
     'content.js',
     'crop-engine.js',
     'logger.js',
+    'ocr-offscreen.html',
+    'ocr-offscreen.js',
     'popup.html',
     'popup.js',
     'options.html',
@@ -149,6 +163,20 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
       overcropped: boolean;
       undercropped: boolean;
       edgeAdjustments: { left: number; top: number; right: number; bottom: number };
+    };
+    detectStoriesTrayInStripRGBA: (
+      data: Uint8ClampedArray,
+      w: number,
+      h: number,
+      bgRgb: [number, number, number],
+    ) => { isStoriesTray: boolean; avatarClusterCount: number; reason: string };
+    parseLocalUsernameFromOcr: (
+      regions: Array<{ zone: string; text: string; storiesTrayDetected?: boolean }>,
+      opts?: { platformHint?: string },
+    ) => {
+      found: boolean;
+      formattedDescription: string;
+      rejectedStoriesTray: boolean;
     };
   };
 
@@ -283,6 +311,41 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
   assert.equal(storyBounds.hasTrimmableBorder, true);
   const storyBottom = storyBounds.cropBox.y + storyBounds.cropBox.height;
   assert.ok(storyBottom >= 0.855 && storyBottom <= 0.88, `expected VM IG Story bottom ~0.87, got ${storyBottom}`);
+
+  // 7. Verify offline local OCR parsing & Stories circles tray rejection inside generated crop-engine.js
+  const TW = 320;
+  const TH = 64;
+  const trayBuf = new Uint8ClampedArray(TW * TH * 4);
+  for (let i = 0; i < trayBuf.length; i += 4) {
+    trayBuf[i] = 14; trayBuf[i + 1] = 14; trayBuf[i + 2] = 16; trayBuf[i + 3] = 255;
+  }
+  [40, 120, 200, 280].forEach((cx, idx) => {
+    const r = idx % 2 === 0 ? 230 : 60;
+    const g = idx % 2 === 0 ? 70 : 175;
+    const b = idx % 2 === 0 ? 130 : 235;
+    for (let y = 6; y < 44; y++) {
+      for (let x = cx - 19; x <= cx + 19; x++) {
+        if ((x - cx) * (x - cx) + (y - 25) * (y - 25) <= 19 * 19 && x >= 0 && x < TW) {
+          const p = (y * TW + x) * 4;
+          trayBuf[p] = r; trayBuf[p + 1] = g; trayBuf[p + 2] = b; trayBuf[p + 3] = 255;
+        }
+      }
+    }
+  });
+  const vmTrayCheck = engine.detectStoriesTrayInStripRGBA(trayBuf, TW, TH, [14, 14, 16]);
+  assert.equal(vmTrayCheck.isStoriesTray, true, 'VM crop-engine.js must flag 4 colorful Stories avatars');
+
+  const vmRejected = engine.parseLocalUsernameFromOcr([
+    { zone: 'post_header', text: 'Cerita Anda  budi_99  siti.k' },
+  ]);
+  assert.equal(vmRejected.found, false);
+  assert.equal(vmRejected.rejectedStoriesTray, true);
+
+  const vmParsed = engine.parseLocalUsernameFromOcr([
+    { zone: 'post_header', text: 'kopisenja.jkt · Ikuti\nKemang, Jakarta Selatan' },
+  ]);
+  assert.equal(vmParsed.found, true);
+  assert.equal(vmParsed.formattedDescription, 'Instagram @kopisenja.jkt');
 });
 
 test('sanitizeExtensionApiUrl blocks unsafe protocols and accepts https or localhost', () => {
@@ -345,6 +408,12 @@ test('buildExtensionZipBuffer stores every file inside a single photoclipper-ext
   }
 
   assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/manifest.json`]);
+  assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/ocr-offscreen.html`]);
+  assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/ocr-offscreen.js`]);
+  assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/ocr/tesseract.min.js`]);
+  assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/ocr/worker.min.js`]);
+  assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/ocr/tesseract-core-lstm.wasm.js`]);
+  assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/ocr/eng.traineddata.gz`]);
   assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/icons/icon16.png`]);
   assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/icons/icon48.png`]);
   assert.ok(loaded.files[`${EXTENSION_ZIP_ROOT_FOLDER}/icons/icon128.png`]);

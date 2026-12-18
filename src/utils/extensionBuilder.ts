@@ -13,7 +13,7 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.7.0';
+export const EXTENSION_VERSION = '1.8.0';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -57,7 +57,10 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     version: EXTENSION_VERSION,
     description:
       'Potong otomatis hasil screenshot Instagram/Facebook langsung di Google Photos dan tulis deskripsi akun secara otomatis.',
-    permissions: ['activeTab', 'storage', 'scripting'],
+    permissions: ['activeTab', 'storage', 'scripting', 'offscreen'],
+    content_security_policy: {
+      extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+    },
     host_permissions: [
       '<all_urls>',
       'https://photos.google.com/*',
@@ -1202,6 +1205,444 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     return null;
   }
 
+  const STORIES_TRAY_KEYWORDS = [
+    'cerita anda',
+    'your story',
+    'buat cerita',
+    'create story',
+    'tambah ke cerita',
+    'add to story',
+    'cerita lainnya',
+    'close friends',
+  ];
+
+  const UI_NOISE_EXACT = new Set([
+    'instagram', 'facebook', 'tiktok', 'reels', 'stories', 'story',
+    'beranda', 'home', 'explore', 'jelajahi', 'cari', 'search', 'profil', 'profile',
+    'sponsored', 'bersponsor', 'iklan', 'ad', 'ads', 'ikuti', 'follow', 'mengikuti', 'following',
+    'disarankan', 'suggested', 'original', 'audio', 'live', 'suka', 'likes', 'like',
+    'komentar', 'comments', 'bagikan', 'share', 'teman', 'friends', 'untuk', 'for', 'you',
+    'inbox', 'kotak', 'masuk', 'kirim', 'pesan', 'send', 'message',
+  ]);
+
+  const UI_NOISE_PHRASES = [
+    /^sponsored$/i,
+    /^bersponsor$/i,
+    /^disarankan untuk anda/i,
+    /^suggested for you/i,
+    /^paid partnership/i,
+    /^kemitraan berbayar/i,
+    /^original audio/i,
+    /^audio asli/i,
+    /^disukai oleh/i,
+    /^liked by/i,
+    /^lihat semua/i,
+    /^view all/i,
+    /^lihat terjemahan/i,
+    /^see translation/i,
+    /^kirim pesan/i,
+    /^send message/i,
+    /^tambahkan komentar/i,
+    /^add a? ?comment/i,
+    /^for you$/i,
+    /^untuk anda$/i,
+    /^\\d[\\d.,\\s]*(k|m|rb|jt)?\\s*(suka|likes?|komentar|comments?|tayangan|views?)\\b/i,
+    /^\\d{1,2}[:.]\\d{2}\\b/,
+  ];
+
+  const COMMON_CAPTION_NON_HANDLES = new Set([
+    'the', 'this', 'that', 'with', 'from', 'just', 'when', 'what', 'your', 'have', 'more',
+    'today', 'photo', 'video', 'good', 'morning', 'night', 'yang', 'dan', 'ini', 'itu',
+    'dari', 'untuk', 'dengan', 'pada', 'hari', 'pagi', 'siang', 'sore', 'malam', 'selamat',
+    'cahaya', 'foto', 'kali', 'baru', 'lagi', 'bisa', 'tidak', 'sudah', 'kalau', 'ketika',
+    'saat', 'disukai', 'liked',
+  ]);
+
+  function planLocalUsernameRois(cropBox) {
+    const rois = [];
+    const topBar = Math.max(0, cropBox.y);
+    const bottomEdge = Math.min(1, cropBox.y + cropBox.height);
+    const bottomBar = Math.max(0, 1 - bottomEdge);
+
+    if (topBar >= 0.065) {
+      const stripTop = Math.max(0.032, topBar - 0.088);
+      const stripHeight = Math.max(0.035, topBar - stripTop - 0.004);
+      if (stripHeight >= 0.03) {
+        rois.push({
+          zone: 'post_header',
+          x: 0.11,
+          y: Number(stripTop.toFixed(4)),
+          width: 0.72,
+          height: Number(stripHeight.toFixed(4)),
+          fullStripY: Number(stripTop.toFixed(4)),
+          fullStripHeight: Number(stripHeight.toFixed(4)),
+        });
+      }
+    }
+
+    if (bottomBar >= 0.095 && bottomEdge <= 0.905) {
+      const capTop = Math.min(0.875, bottomEdge + 0.042);
+      const capHeight = Math.min(0.11, Math.max(0, 0.945 - capTop));
+      if (capHeight >= 0.04) {
+        rois.push({
+          zone: 'post_caption',
+          x: 0.015,
+          y: Number(capTop.toFixed(4)),
+          width: 0.72,
+          height: Number(capHeight.toFixed(4)),
+        });
+      }
+    }
+
+    if (topBar <= 0.085 && cropBox.height >= 0.7) {
+      const storyTop = Math.min(0.14, cropBox.y + 0.016);
+      rois.push({
+        zone: 'story_header',
+        x: 0.11,
+        y: Number(storyTop.toFixed(4)),
+        width: 0.62,
+        height: 0.072,
+      });
+    }
+
+    return rois;
+  }
+
+  function detectStoriesTrayInStripRGBA(data, width, height, bgRgb) {
+    if (width < 60 || height < 10 || data.length < width * height * 4) {
+      return {
+        isStoriesTray: false,
+        avatarClusterCount: 0,
+        midChromaRatio: 0,
+        reason: 'Strip terlalu kecil untuk pemeriksaan baris Stories.',
+      };
+    }
+
+    const bg = Array.isArray(bgRgb) && bgRgb.length >= 3 ? bgRgb : [16, 16, 18];
+    const bins = 24;
+    const binWidth = width / bins;
+    const avatarYEnd = Math.max(4, Math.floor(height * 0.68));
+    const stepY = Math.max(1, Math.floor(avatarYEnd / 18));
+
+    const binNonBg = new Float32Array(bins);
+    const binChroma = new Float32Array(bins);
+    let midSamples = 0;
+    let midChromaHits = 0;
+
+    for (let b = 0; b < bins; b++) {
+      const x0 = Math.floor(b * binWidth);
+      const x1 = Math.min(width, Math.floor((b + 1) * binWidth));
+      const stepX = Math.max(1, Math.floor((x1 - x0) / 6));
+      let n = 0, nonBg = 0, chroma = 0;
+
+      for (let y = 1; y < avatarYEnd; y += stepY) {
+        for (let x = x0; x < x1; x += stepX) {
+          const i = (y * width + x) * 4;
+          const r = data[i], g = data[i + 1], bl = data[i + 2];
+          const diff = Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(bl - bg[2]);
+          const sat = Math.max(r, g, bl) - Math.min(r, g, bl);
+          if (diff > 55) nonBg++;
+          if (sat >= 34 && diff > 45) chroma++;
+          if (b >= 6 && b <= 19) {
+            midSamples++;
+            if (sat >= 34 && diff > 45) midChromaHits++;
+          }
+          n++;
+        }
+      }
+
+      binNonBg[b] = nonBg / Math.max(1, n);
+      binChroma[b] = chroma / Math.max(1, n);
+    }
+
+    let clusters = 0;
+    let inCluster = false;
+    let clusterWidthBins = 0;
+    let clusterHasChroma = false;
+
+    for (let b = 0; b < bins; b++) {
+      const isAvatarBin = binNonBg[b] >= 0.34 && binChroma[b] >= 0.16;
+      if (isAvatarBin) {
+        if (!inCluster) {
+          inCluster = true;
+          clusterWidthBins = 1;
+          clusterHasChroma = binChroma[b] >= 0.18;
+        } else {
+          clusterWidthBins++;
+          if (binChroma[b] >= 0.18) clusterHasChroma = true;
+        }
+      } else if (inCluster) {
+        if (clusterWidthBins >= 2 && clusterHasChroma) clusters++;
+        inCluster = false;
+        clusterWidthBins = 0;
+        clusterHasChroma = false;
+      }
+    }
+    if (inCluster && clusterWidthBins >= 2 && clusterHasChroma) clusters++;
+
+    const midChromaRatio = Number((midChromaHits / Math.max(1, midSamples)).toFixed(3));
+    const isStoriesTray = clusters >= 3 || (clusters >= 2 && midChromaRatio >= 0.28);
+
+    return {
+      isStoriesTray,
+      avatarClusterCount: clusters,
+      midChromaRatio,
+      reason: isStoriesTray
+        ? 'Terdeteksi ' + clusters + ' lingkaran avatar berwarna sejajar (baris Stories) di atas foto — diabaikan agar tidak salah ambil username.'
+        : 'Strip header sesuai pola avatar tunggal milik postingan.',
+    };
+  }
+
+  function isOcrNoiseLine(line) {
+    const trimmed = String(line || '').trim();
+    if (!trimmed || trimmed.length < 2) return true;
+    const lower = trimmed.toLowerCase();
+    if (UI_NOISE_EXACT.has(lower)) return true;
+    for (let i = 0; i < UI_NOISE_PHRASES.length; i++) {
+      if (UI_NOISE_PHRASES[i].test(trimmed)) return true;
+    }
+    return false;
+  }
+
+  function isLikelyInstagramHandle(token) {
+    const clean = String(token || '').replace(/^@+/, '').replace(/[,:;!?]+$/, '');
+    if (clean.length < 3 || clean.length > 30) return false;
+    if (!/^[a-z0-9][a-z0-9._]*[a-z0-9_]$/.test(clean)) return false;
+    if (/\\.\\./.test(clean)) return false;
+    const letters = clean.replace(/[^a-z]/g, '');
+    if (letters.length < 2) return false;
+    if (UI_NOISE_EXACT.has(clean)) return false;
+    return true;
+  }
+
+  function hasStoriesTrayTextCue(fullText, lines) {
+    const lowerAll = String(fullText || '').toLowerCase();
+    for (let i = 0; i < STORIES_TRAY_KEYWORDS.length; i++) {
+      if (lowerAll.indexOf(STORIES_TRAY_KEYWORDS[i]) !== -1) return true;
+    }
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const trimmedLine = String(line.text || '').trim();
+      if (!trimmedLine || trimmedLine.indexOf(',') !== -1) continue;
+      const tokens = trimmedLine
+        .split(/\\s+/)
+        .map((t) => t.replace(/^[^a-zA-Z0-9@_]+|[^a-zA-Z0-9._]+$/g, ''))
+        .filter(Boolean);
+      const handleTokens = tokens.filter((t) => t === t.toLowerCase() && isLikelyInstagramHandle(t));
+      if (handleTokens.length >= 3) return true;
+      if (Array.isArray(line.words) && line.words.length >= 3) {
+        const validWords = line.words.filter((w) => w && String(w.text || '').trim().length >= 3 && w.bbox);
+        if (validWords.length >= 3) {
+          const minX = Math.min.apply(null, validWords.map((w) => w.bbox.x0));
+          const maxX = Math.max.apply(null, validWords.map((w) => w.bbox.x1));
+          const handlesInWords = validWords.filter((w) => {
+            const clean = String(w.text || '').trim().replace(/^[^a-zA-Z0-9@_]+|[^a-zA-Z0-9._]+$/g, '');
+            return clean === clean.toLowerCase() && isLikelyInstagramHandle(clean);
+          });
+          if (handlesInWords.length >= 3 && maxX - minX > 120) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function parseLocalUsernameFromOcr(regions, options) {
+    const opts = options || {};
+    const platformHint = opts.platformHint || 'unknown';
+    let rejectedStoriesTray = false;
+    const list = Array.isArray(regions) ? regions : [];
+
+    const headerRegion = list.find((r) => r && r.zone === 'post_header');
+    const captionRegion = list.find((r) => r && r.zone === 'post_caption');
+    const storyRegion = list.find((r) => r && r.zone === 'story_header');
+
+    let headerCandidate = null;
+    if (headerRegion) {
+      const headerLines = Array.isArray(headerRegion.lines) && headerRegion.lines.length > 0
+        ? headerRegion.lines
+        : String(headerRegion.text || '').split(/\\r?\\n/).map((text) => ({ text }));
+
+      if (headerRegion.storiesTrayDetected || hasStoriesTrayTextCue(headerRegion.text || '', headerLines)) {
+        rejectedStoriesTray = true;
+      } else {
+        const cleanedLines = headerLines
+          .map((l) => String(l.text || '').replace(/[|•·]/g, ' · ').replace(/\\s+/g, ' ').trim())
+          .filter((l) => !isOcrNoiseLine(l));
+        if (cleanedLines.length > 0) {
+          const firstLine = cleanedLines[0]
+            .replace(/\\s*[·•]\\s*(ikuti|follow|mengikuti|following|sponsored|bersponsor).*$/i, '')
+            .replace(/\\s+(ikuti|follow|mengikuti|following)\\s*$/i, '')
+            .replace(/\\s*[·•]\\s*\\d+\\s*(s|m|h|j|d|w|hr|jam|mnt|hari)\\b.*$/i, '')
+            .replace(/\\s*[©®✓✔]+\\s*$/g, '')
+            .replace(/\\s+\\.\\.\\.\\s*$/g, '')
+            .trim();
+          if (firstLine && !isOcrNoiseLine(firstLine)) {
+            const words = firstLine.split(/\\s+/).filter(Boolean);
+            const firstTokenRaw = words.length ? words[0].replace(/^[^a-zA-Z0-9@_]+|[^a-zA-Z0-9._]+$/g, '') : '';
+            const firstTokenLower = firstTokenRaw.toLowerCase();
+
+            if (platformHint === 'tiktok' || firstTokenRaw.startsWith('@')) {
+              const cleanHandle = firstTokenLower.replace(/^@+/, '');
+              if (isLikelyInstagramHandle(cleanHandle)) {
+                headerCandidate = { platform: platformHint === 'instagram' ? 'instagram' : 'tiktok', accountName: cleanHandle, confidence: 0.84 };
+              }
+            }
+
+            if (!headerCandidate && platformHint !== 'facebook') {
+              const hasLowerShape =
+                isLikelyInstagramHandle(firstTokenRaw) &&
+                (firstTokenRaw === firstTokenLower || /[._]/.test(firstTokenRaw)) &&
+                (words.length === 1 || /^(ikuti|follow|mengikuti|following|\\d+[smhjdw]|·|•|\\.\\.\\.)$/i.test(words[1]) || platformHint === 'instagram');
+              if (hasLowerShape) {
+                headerCandidate = { platform: 'instagram', accountName: firstTokenLower, confidence: /[._]/.test(firstTokenLower) ? 0.88 : 0.8 };
+              }
+            }
+
+            if (!headerCandidate) {
+              const fbCandidate = firstLine
+                .replace(/^[^a-zA-Z0-9]+/, '')
+                .replace(/\\s+\\d+\\s*(m|h|j|d|hr|jam|mnt|hari)\\b.*$/i, '')
+                .replace(/[^a-zA-Z0-9\\s.&'-]+/g, ' ')
+                .replace(/\\s+/g, ' ')
+                .trim();
+              const fbWords = fbCandidate.split(/\\s+/).filter(Boolean);
+              const looksDisplay =
+                fbCandidate.length >= 3 &&
+                fbCandidate.length <= 45 &&
+                fbWords.length >= 1 &&
+                fbWords.length <= 5 &&
+                /[A-Za-z]{2,}/.test(fbCandidate) &&
+                !isOcrNoiseLine(fbCandidate);
+              if (looksDisplay && (platformHint === 'facebook' || (fbWords.length >= 2 && /[A-Z]/.test(fbCandidate[0])))) {
+                headerCandidate = { platform: 'facebook', accountName: fbCandidate, confidence: platformHint === 'facebook' ? 0.84 : 0.74 };
+              } else if (platformHint === 'instagram' && isLikelyInstagramHandle(firstTokenLower)) {
+                headerCandidate = { platform: 'instagram', accountName: firstTokenLower, confidence: 0.78 };
+              }
+            }
+          }
+        }
+      }
+    }
+
+    let captionCandidate = null;
+    if (captionRegion && platformHint !== 'facebook') {
+      const capLines = Array.isArray(captionRegion.lines) && captionRegion.lines.length > 0
+        ? captionRegion.lines.map((l) => l.text)
+        : String(captionRegion.text || '').split(/\\r?\\n/);
+      for (let i = 0; i < capLines.length; i++) {
+        const line = String(capLines[i] || '').trim();
+        if (!line || isOcrNoiseLine(line)) continue;
+        if (/^(disukai|liked)\\b/i.test(line)) continue;
+        const tokens = line.split(/\\s+/).filter(Boolean);
+        if (tokens.length < 2) continue;
+        const firstToken = tokens[0].replace(/^@+/, '').replace(/[^a-zA-Z0-9._]/g, '');
+        if (
+          firstToken === firstToken.toLowerCase() &&
+          isLikelyInstagramHandle(firstToken) &&
+          !COMMON_CAPTION_NON_HANDLES.has(firstToken) &&
+          (/[._0-9]/.test(firstToken) || firstToken.length >= 5)
+        ) {
+          captionCandidate = { platform: 'instagram', accountName: firstToken, confidence: /[._]/.test(firstToken) ? 0.82 : 0.7 };
+          break;
+        }
+      }
+    }
+
+    if (headerCandidate && captionCandidate && headerCandidate.accountName.toLowerCase() === captionCandidate.accountName.toLowerCase()) {
+      const desc = formatDescription(headerCandidate.platform, headerCandidate.accountName);
+      if (desc) {
+        return {
+          found: true,
+          platform: headerCandidate.platform,
+          accountName: headerCandidate.accountName,
+          formattedDescription: desc,
+          source: 'post_header',
+          rejectedStoriesTray,
+          confidence: 0.95,
+          reasoning: 'Username "' + desc + '" terkonfirmasi lokal di header postingan dan awal caption.',
+        };
+      }
+    }
+
+    if (headerCandidate) {
+      const desc = formatDescription(headerCandidate.platform, headerCandidate.accountName);
+      if (desc) {
+        return {
+          found: true,
+          platform: headerCandidate.platform,
+          accountName: headerCandidate.accountName,
+          formattedDescription: desc,
+          source: 'post_header',
+          rejectedStoriesTray,
+          confidence: headerCandidate.confidence,
+          reasoning: 'Username "' + desc + '" terdeteksi lokal dari header postingan tepat di atas foto.',
+        };
+      }
+    }
+
+    if (captionCandidate) {
+      const desc = formatDescription(captionCandidate.platform, captionCandidate.accountName);
+      if (desc) {
+        return {
+          found: true,
+          platform: captionCandidate.platform,
+          accountName: captionCandidate.accountName,
+          formattedDescription: desc,
+          source: 'post_caption',
+          rejectedStoriesTray,
+          confidence: captionCandidate.confidence,
+          reasoning: rejectedStoriesTray
+            ? 'Baris Stories di atas diabaikan; username "' + desc + '" diambil dari awal caption postingan.'
+            : 'Username "' + desc + '" terdeteksi lokal dari awal caption tepat di bawah foto.',
+        };
+      }
+    }
+
+    if (storyRegion) {
+      const stLines = Array.isArray(storyRegion.lines) && storyRegion.lines.length > 0
+        ? storyRegion.lines.map((l) => l.text)
+        : String(storyRegion.text || '').split(/\\r?\\n/);
+      for (let i = 0; i < stLines.length; i++) {
+        const line = String(stLines[i] || '').trim();
+        if (!line || isOcrNoiseLine(line)) continue;
+        const hasCue = /\\b\\d{1,2}\\s*(s|m|h|j|d|w|jam|mnt)\\b/i.test(line) || /^@[a-z0-9][a-z0-9._]{2,29}\\b/i.test(line);
+        if (!hasCue && platformHint === 'unknown') continue;
+        const tokens = line.split(/\\s+/).filter(Boolean);
+        if (!tokens.length) continue;
+        const tok = tokens[0].replace(/^@+/, '').replace(/[^a-zA-Z0-9._]/g, '').toLowerCase();
+        if (isLikelyInstagramHandle(tok) && !COMMON_CAPTION_NON_HANDLES.has(tok)) {
+          const plat = platformHint === 'tiktok' ? 'tiktok' : 'instagram';
+          const desc = formatDescription(plat, tok);
+          if (desc) {
+            return {
+              found: true,
+              platform: plat,
+              accountName: tok,
+              formattedDescription: desc,
+              source: 'story_header',
+              rejectedStoriesTray,
+              confidence: hasCue ? 0.82 : 0.72,
+              reasoning: 'Username "' + desc + '" terdeteksi lokal dari header Story/overlay kiri atas.',
+            };
+          }
+        }
+      }
+    }
+
+    return {
+      found: false,
+      platform: 'unknown',
+      accountName: '',
+      formattedDescription: '',
+      source: 'none',
+      rejectedStoriesTray,
+      confidence: 0,
+      reasoning: rejectedStoriesTray
+        ? 'Baris lingkaran Stories terdeteksi di atas foto (foto kemungkinan diperbesar/zoom); username dikosongkan agar tidak salah akun.'
+        : 'OCR lokal tidak menemukan username yang menempel langsung pada postingan foto utama.',
+    };
+  }
+
   globalScope.PhotoClipperEngine = {
     STANDARD_ASPECT_RATIOS,
     detectPhotoBoundsFromRGBA,
@@ -1212,6 +1653,9 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     measureEffectiveOriginFromAspect,
     computeBidirectionalBRTargetFractions,
     inspectCropInsideAndOutsideRGBA,
+    planLocalUsernameRois,
+    detectStoriesTrayInStripRGBA,
+    parseLocalUsernameFromOcr,
     formatDescription,
   };
 })(typeof self !== 'undefined' ? self : window);
@@ -1676,6 +2120,78 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       });
 
       sendResponse(result);
+    })();
+    return true;
+  }
+
+  let creatingOffscreenPromise = null;
+  async function ensureOffscreenOcrDocument() {
+    if (!chrome.offscreen) {
+      throw new Error('Browser tidak mendukung chrome.offscreen API (perlu Chrome 109+ / Brave terbaru).');
+    }
+    if (chrome.runtime.getContexts) {
+      const contexts = await chrome.runtime.getContexts({
+        contextTypes: ['OFFSCREEN_DOCUMENT'],
+        documentUrls: [chrome.runtime.getURL('ocr-offscreen.html')],
+      });
+      if (contexts && contexts.length > 0) return;
+    }
+    if (!creatingOffscreenPromise) {
+      creatingOffscreenPromise = chrome.offscreen
+        .createDocument({
+          url: 'ocr-offscreen.html',
+          reasons: ['WORKERS'],
+          justification: 'Offline local Tesseract.js OCR to read social media usernames from screenshot headers without external APIs.',
+        })
+        .catch((err) => {
+          const msg = String(err && err.message || err);
+          if (!/single offscreen document|already exists/i.test(msg)) {
+            throw err;
+          }
+        })
+        .finally(() => {
+          creatingOffscreenPromise = null;
+        });
+    }
+    await creatingOffscreenPromise;
+  }
+
+  if (msg.type === 'RUN_LOCAL_OCR') {
+    (async () => {
+      const startedAt = Date.now();
+      const reqRunId = msg.runId || undefined;
+      try {
+        await ensureOffscreenOcrDocument();
+        const ocrResp = await chrome.runtime.sendMessage({
+          type: 'OFFSCREEN_RUN_LOCAL_OCR',
+          runId: reqRunId,
+          regions: Array.isArray(msg.regions) ? msg.regions : [],
+        });
+        const elapsed = Date.now() - startedAt;
+        await appendBgLog({
+          runId: reqRunId,
+          level: ocrResp && ocrResp.ok ? 'STEP' : 'WARN',
+          stage: 'DETECT',
+          durationMs: elapsed,
+          message: ocrResp && ocrResp.ok
+            ? 'OCR lokal offline selesai (' + elapsed + 'ms, ' + ((ocrResp.results && ocrResp.results.length) || 0) + ' zona).'
+            : 'OCR lokal offline gagal: ' + ((ocrResp && ocrResp.error) || 'tidak ada respons offscreen'),
+          details: ocrResp && ocrResp.ok
+            ? { regions: (ocrResp.results || []).map((r) => ({ zone: r.zone, text: (r.text || '').slice(0, 120), confidence: r.confidence })) }
+            : { error: ocrResp && ocrResp.error },
+        });
+        sendResponse(ocrResp || { ok: false, error: 'Offscreen OCR tidak merespons.' });
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        await appendBgLog({
+          runId: reqRunId,
+          level: 'WARN',
+          stage: 'DETECT',
+          durationMs: Date.now() - startedAt,
+          message: 'Gagal menjalankan OCR lokal offline: ' + errMsg,
+        });
+        sendResponse({ ok: false, error: errMsg });
+      }
     })();
     return true;
   }
@@ -3912,14 +4428,126 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         };
       }
 
-      if (isDescribeOnly && engine === 'local') {
-        throw {
-          code: 'ERR_USERNAME_NOT_FOUND',
-          title: 'Mode Lokal Tidak Membaca Username',
-          detail: 'Mesin deteksi saat ini diatur ke Lokal (offline) yang khusus mendeteksi batas area crop tanpa OCR akun.',
-          recovery: 'Klik "Auto" atau "Vision" pada pilihan Mesin di badge melayang atau menu Opsi untuk membaca username.',
-        };
-      }
+      const buildPreprocessedOcrStripDataUrl = (canvasEl, roi, theme) => {
+        const sw = Math.max(12, Math.round(roi.width * canvasEl.width));
+        const sh = Math.max(10, Math.round(roi.height * canvasEl.height));
+        const sx = Math.max(0, Math.min(canvasEl.width - sw, Math.round(roi.x * canvasEl.width)));
+        const sy = Math.max(0, Math.min(canvasEl.height - sh, Math.round(roi.y * canvasEl.height)));
+        const scale = sh < 45 ? 3 : 2.2;
+        const pad = 14;
+        const dw = Math.round(sw * scale);
+        const dh = Math.round(sh * scale);
+
+        const out = document.createElement('canvas');
+        out.width = dw + pad * 2;
+        out.height = dh + pad * 2;
+        const octx = out.getContext('2d', { willReadFrequently: true });
+        octx.fillStyle = '#ffffff';
+        octx.fillRect(0, 0, out.width, out.height);
+        octx.imageSmoothingEnabled = true;
+        octx.imageSmoothingQuality = 'high';
+        octx.drawImage(canvasEl, sx, sy, sw, sh, pad, pad, dw, dh);
+
+        const img = octx.getImageData(pad, pad, dw, dh);
+        const d = img.data;
+        let lumaSum = 0;
+        const pxCount = dw * dh;
+        for (let i = 0; i < d.length; i += 16) {
+          lumaSum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        }
+        const meanLuma = lumaSum / Math.max(1, pxCount / 4);
+        const shouldInvert = theme === 'dark' || meanLuma < 115;
+
+        for (let i = 0; i < d.length; i += 4) {
+          let luma = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          if (shouldInvert) luma = 255 - luma;
+          const stretched = Math.max(0, Math.min(255, (luma - 128) * 1.45 + 135));
+          d[i] = stretched;
+          d[i + 1] = stretched;
+          d[i + 2] = stretched;
+          d[i + 3] = 255;
+        }
+        octx.putImageData(img, pad, pad);
+        return { dataUrl: out.toDataURL('image/png'), stripWidth: out.width };
+      };
+
+      const runLocalUsernameOcr = async (canvasEl, boxForRoi, localScanInfo, hintObj, currentRunId) => {
+        if (!window.PhotoClipperEngine || !window.PhotoClipperEngine.planLocalUsernameRois) {
+          return { found: false, platform: 'unknown', accountName: '', formattedDescription: '', source: 'none', rejectedStoriesTray: false, reasoning: 'Engine OCR lokal tidak tersedia.' };
+        }
+        const rois = window.PhotoClipperEngine.planLocalUsernameRois(boxForRoi);
+        if (!rois.length) {
+          return { found: false, platform: 'unknown', accountName: '', formattedDescription: '', source: 'none', rejectedStoriesTray: false, reasoning: 'Tidak ada strip header/caption di sekitar foto.' };
+        }
+
+        const srcCtx = canvasEl.getContext('2d', { willReadFrequently: true });
+        const regionsToSend = [];
+        const preRejected = [];
+
+        for (let i = 0; i < rois.length; i++) {
+          const roi = rois[i];
+          if (roi.zone === 'post_header' && srcCtx && roi.fullStripY != null && roi.fullStripHeight != null) {
+            const sy = Math.max(0, Math.round(roi.fullStripY * canvasEl.height));
+            const sh = Math.max(10, Math.min(canvasEl.height - sy, Math.round(roi.fullStripHeight * canvasEl.height)));
+            if (sh >= 10 && canvasEl.width >= 60) {
+              const stripImg = srcCtx.getImageData(0, sy, canvasEl.width, sh);
+              const trayCheck = window.PhotoClipperEngine.detectStoriesTrayInStripRGBA(
+                stripImg.data,
+                canvasEl.width,
+                sh,
+                localScanInfo && localScanInfo.bgRgb
+              );
+              if (trayCheck && trayCheck.isStoriesTray) {
+                preRejected.push({ zone: roi.zone, text: '', storiesTrayDetected: true });
+                await window.PhotoClipperLogger.appendLog({
+                  runId: currentRunId,
+                  level: 'INFO',
+                  stage: 'DETECT',
+                  message: 'Pelindung baris Stories (Lokal): ' + trayCheck.reason,
+                  details: trayCheck,
+                });
+                continue;
+              }
+            }
+          }
+          const prep = buildPreprocessedOcrStripDataUrl(canvasEl, roi, (localScanInfo && localScanInfo.theme) || 'dark');
+          regionsToSend.push({ zone: roi.zone, dataUrl: prep.dataUrl, stripWidth: prep.stripWidth });
+        }
+
+        let ocrResults = [];
+        if (regionsToSend.length > 0) {
+          const resp = await chrome.runtime.sendMessage({
+            type: 'RUN_LOCAL_OCR',
+            runId: currentRunId,
+            regions: regionsToSend,
+          });
+          if (resp && resp.ok && Array.isArray(resp.results)) {
+            ocrResults = resp.results;
+          }
+        }
+
+        const parsed = window.PhotoClipperEngine.parseLocalUsernameFromOcr(
+          preRejected.concat(ocrResults),
+          { platformHint: (hintObj && hintObj.platformHint) || 'unknown' }
+        );
+        await window.PhotoClipperLogger.appendLog({
+          runId: currentRunId,
+          level: parsed.found ? 'SUCCESS' : 'INFO',
+          stage: 'DETECT',
+          message: 'OCR Lokal Username: ' + parsed.reasoning,
+          details: {
+            found: parsed.found,
+            platform: parsed.platform,
+            accountName: parsed.accountName,
+            formattedDescription: parsed.formattedDescription,
+            source: parsed.source,
+            rejectedStoriesTray: parsed.rejectedStoriesTray,
+            confidence: parsed.confidence,
+            rawZones: ocrResults.map((r) => ({ zone: r.zone, text: (r.text || '').trim().slice(0, 120) })),
+          },
+        });
+        return parsed;
+      };
 
       const media = inspectMediaTargets();
       const inEditPath = /\\/edit(\\/|$)/.test(window.location.pathname) || media.isInEditCanvas;
@@ -4062,7 +4690,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           runId,
           level: 'INFO',
           stage: 'DETECT',
-          message: 'Mesin deteksi diatur ke Lokal (offline) — melewati panggilan Gemini Vision API.',
+          message: 'Mesin deteksi diatur ke Lokal (offline) — memindai batas foto & OCR username lokal tanpa API.',
           details: { hasUsableLocalBox, hasTrimmableBorder: Boolean(localResult.hasTrimmableBorder), localCropBox: localResult.cropBox },
         });
         if (needsCrop && !hasUsableLocalBox) {
@@ -4077,6 +4705,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             message: 'Pemindai lokal tidak menemukan bilah UI/tepi yang perlu dipotong; melanjutkan dengan prosedur foto biasa yang sudah utuh.',
             details: { reasoning: localResult.reasoning },
           });
+        }
+        if (needsDesc) {
+          updateFloatingBadgeState('scanning', 'OCR username lokal (offline)...');
+          const boxForOcr = hasUsableLocalBox ? localResult.cropBox : { x: 0, y: 0, width: 1, height: 1 };
+          const localOcr = await runLocalUsernameOcr(photoCanvas, boxForOcr, localResult, pageHint, runId);
+          markStep('local_ocr', {
+            found: localOcr.found,
+            source: localOcr.source,
+            rejectedStoriesTray: localOcr.rejectedStoriesTray,
+            description: localOcr.formattedDescription,
+          });
+          if (localOcr.found && localOcr.formattedDescription) {
+            finalPlatform = localOcr.platform || finalPlatform;
+            sourceApp = 'local_ocr_' + (localOcr.source || 'header');
+            finalDescription = localOcr.formattedDescription;
+            plainPhotoFallback = false;
+          } else {
+            plainPhotoFallback = true;
+          }
         }
       } else {
         // Downscale image to max 720px JPEG 0.78 for fast Vision API response (~18-28KB)
@@ -4096,6 +4743,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           visionSize: visionPayload.visionSize,
           model: apiResp && apiResp.data && apiResp.data.modelUsed,
           sourceApp: apiResp && apiResp.data && apiResp.data.sourceApp,
+          usernameSource: apiResp && apiResp.data && apiResp.data.usernameSource,
           alreadyClean: Boolean(apiResp && apiResp.data && apiResp.data.alreadyClean),
           plainPhotoFallback: Boolean(apiResp && apiResp.data && apiResp.data.plainPhotoFallback),
           error: apiResp && !apiResp.ok ? apiResp.error : undefined,
@@ -4165,7 +4813,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             };
           }
 
-          // Engine === 'auto': use local fallback whenever local crop box is usable
+          // Engine === 'auto': offline OCR username fallback whenever Vision API is unreachable!
+          if (needsDesc) {
+            updateFloatingBadgeState('scanning', 'Vision sibuk · OCR username lokal...');
+            const boxForOcr = hasUsableLocalBox ? localResult.cropBox : { x: 0, y: 0, width: 1, height: 1 };
+            const localOcr = await runLocalUsernameOcr(photoCanvas, boxForOcr, localResult, pageHint, runId);
+            markStep('local_ocr_fallback', {
+              found: localOcr.found,
+              source: localOcr.source,
+              rejectedStoriesTray: localOcr.rejectedStoriesTray,
+              description: localOcr.formattedDescription,
+            });
+            if (localOcr.found && localOcr.formattedDescription) {
+              finalPlatform = localOcr.platform || finalPlatform;
+              sourceApp = 'local_ocr_fallback_' + (localOcr.source || 'header');
+              finalDescription = localOcr.formattedDescription;
+            }
+          }
+
           if (needsCrop && hasUsableLocalBox) {
             cropBoxSource = 'local_fallback_after_api_error';
             plainPhotoFallback = !finalDescription;
@@ -4173,12 +4838,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               runId,
               level: 'WARN',
               stage: 'DETECT',
-              message: 'Vision API gagal (' + apiErrorSummary + '); beralih otomatis ke deteksi batas piksel lokal.',
-              details: { localCropBox: localResult.cropBox, httpStatus },
+              message: 'Vision API gagal (' + apiErrorSummary + '); beralih otomatis ke deteksi batas piksel & OCR lokal.',
+              details: { localCropBox: localResult.cropBox, finalDescription, httpStatus },
             });
           } else if (needsCrop && !isApiServerOrNetworkErr) {
             alreadyCleanPhoto = true;
-            plainPhotoFallback = true;
+            plainPhotoFallback = !finalDescription;
             finalCropBox = { x: 0, y: 0, width: 1, height: 1 };
             cropBoxSource = 'plain_photo_fallback_after_api';
             await window.PhotoClipperLogger.appendLog({
@@ -4189,20 +4854,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               details: { apiErrorSummary, localReasoning: localResult.reasoning },
             });
           } else if (isDescribeOnly) {
-            throw {
-              code: isApiServerOrNetworkErr ? 'ERR_NETWORK_API' : 'ERR_NOT_SOCIAL_SCREENSHOT',
-              title: apiResp && apiResp.authBlocked
-                ? 'Layanan Analisis Vision Memerlukan Akses'
-                : apiResp && apiResp.timeout
-                  ? 'Server Vision Tidak Merespons Tepat Waktu'
-                  : isApiServerOrNetworkErr
-                    ? 'Server Gemini Vision Sedang Sibuk (HTTP ' + (httpStatus || 'ERR') + ')'
-                    : 'Username / Nama Akun Tidak Terdeteksi',
-              detail: apiErrorSummary + ' | Lokal: ' + localResult.reasoning,
-              recovery: isApiServerOrNetworkErr
-                ? 'Coba ulang sebentar lagi atau periksa koneksi endpoint di Opsi.'
-                : 'Pastikan teks username Instagram, TikTok, atau nama akun Facebook terlihat di gambar.',
-            };
+            if (!finalDescription) {
+              throw {
+                code: isApiServerOrNetworkErr ? 'ERR_NETWORK_API' : 'ERR_NOT_SOCIAL_SCREENSHOT',
+                title: apiResp && apiResp.authBlocked
+                  ? 'Layanan Analisis Vision Memerlukan Akses'
+                  : apiResp && apiResp.timeout
+                    ? 'Server Vision Tidak Merespons Tepat Waktu'
+                    : isApiServerOrNetworkErr
+                      ? 'Server Gemini Vision Sedang Sibuk & OCR Lokal Tidak Menemukan Username'
+                      : 'Username / Nama Akun Tidak Terdeteksi',
+                detail: apiErrorSummary + ' | Lokal: ' + localResult.reasoning,
+                recovery: isApiServerOrNetworkErr
+                  ? 'Coba ulang sebentar lagi atau periksa koneksi endpoint di Opsi.'
+                  : 'Pastikan teks username Instagram, TikTok, atau nama akun Facebook terlihat pada header postingan utama.',
+              };
+            }
           } else {
             throw {
               code: 'ERR_NETWORK_API',
@@ -4212,7 +4879,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                   ? 'Server Vision Tidak Merespons Tepat Waktu'
                   : 'Server Gemini Vision Sedang Sibuk (HTTP ' + (httpStatus || 'ERR') + ')',
               detail: apiErrorSummary + ' | Lokal: ' + localResult.reasoning,
-              recovery: 'Coba ulang sebentar lagi atau ubah Mesin ke "Lokal" di badge melayang untuk crop cepat.',
+              recovery: 'Coba ulang sebentar lagi atau ubah Mesin ke "Lokal" di badge melayang untuk crop & OCR offline.',
             };
           }
         }
@@ -4470,14 +5137,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         successSummary = wroteDescription
           ? 'Deskripsi "' + finalDescription + '" ditulis' + (copiedToClipboard ? ' & disalin ke clipboard.' : '.')
           : 'Disalin ke clipboard: "' + finalDescription + '" — tekan Ctrl+V di kolom Deskripsi setelah keluar dari Edit.';
-      } else if (engine === 'local') {
-        successSummary = 'Bingkai crop terverifikasi via Mesin Lokal' + cropMetaStr + '.';
+      } else if (engine === 'local' && !finalDescription) {
+        successSummary = 'Bingkai crop terverifikasi via Mesin Lokal (tanpa username)' + cropMetaStr + '.';
       } else if (!finalDescription || plainPhotoFallback) {
         successSummary = 'Bingkai crop terverifikasi (prosedur foto biasa · tanpa username)' + cropMetaStr + '.';
       } else if (wroteDescription) {
-        successSummary = 'Deskripsi "' + finalDescription + '" ditulis' + (copiedToClipboard ? ' & disalin' : '') + ' · Crop terverifikasi' + cropMetaStr + '.';
+        successSummary = 'Deskripsi "' + finalDescription + '" ditulis' + (copiedToClipboard ? ' & disalin' : '') + ' · Crop terverifikasi' + (engine === 'local' ? ' (Lokal)' : '') + cropMetaStr + '.';
       } else {
-        successSummary = 'Crop terverifikasi' + cropMetaStr + ' · Disalin ke clipboard: "' + finalDescription + '" (Ctrl+V setelah Simpan).';
+        successSummary = 'Crop terverifikasi' + (engine === 'local' ? ' (Lokal)' : '') + cropMetaStr + ' · Disalin ke clipboard: "' + finalDescription + '" (Ctrl+V setelah Simpan).';
       }
 
       await chrome.runtime.sendMessage({
@@ -5675,60 +6342,177 @@ document.getElementById('btn-chrome-shortcuts').addEventListener('click', () => 
    - Badge melayang PhotoClipper akan otomatis muncul di halaman lightbox foto.
    - Seret badge untuk memindahkan posisinya (tersimpan otomatis).
    - Pilih Mesin Deteksi langsung di badge melayang, popup, atau Opsi:
-     * Auto   : Gemini Vision + cadangan Mesin Lokal otomatis
-     * Lokal  : 100% offline & instan di browser tanpa API
+     * Auto   : Gemini Vision + cadangan Mesin Lokal & OCR Offline otomatis
+     * Lokal  : 100% offline di browser (crop + OCR username header postingan) tanpa API
      * Vision : Khusus Gemini Vision API
    - Pintasan cepat 1 tombol (otomatis mati saat mengetik):
      * Crop & Deskripsi / Salin (IG/FB/TikTok) : ${cropShortcut} (cadangan: ${manifestCropShortcut})
      * Crop Saja (Semua Aplikasi / Foto Biasa) : ${cropOnlyShortcut} (cadangan: ${manifestCropOnlyShortcut})
      * Deteksi & Salin Deskripsi Saja          : ${descShortcut} (cadangan: ${manifestDescShortcut})
 
-4. Dukungan IG Story, TikTok (Biasa / LIVE / Mode Clear), & Prosedur Foto Biasa (Baru di v${EXTENSION_VERSION}):
-   - Instagram Story: berhenti bersih tepat DI ATAS bilah kotak komentar ("Kirim pesan" / "Send message") tanpa memotong tepi bawah foto.
-   - TikTok: mendukung tampilan biasa, TikTok LIVE (memotong rapi di atas kotak komentar), dan TikTok Mode Clear tanpa teks (memotong bilah status/gestur tipis).
-   - Prosedur Foto Biasa Tanpa Gagal: jika tidak ada teks atau username pada gambar, proses crop tetap berlanjut mulus tanpa gagal; jika foto sudah utuh tanpa bilah UI, ekstensi menyelesaikannya dengan aman.
-   - Verifikasi visual 2 tahap (dalam & luar bingkai) + anti-zoom + snap rasio standar Google Photos.
+4. OCR Username Lokal Offline + Pelindung Baris Stories & Foto Zoom (Baru di v${EXTENSION_VERSION}):
+   - Mesin Lokal kini dilengkapi OCR offline (Tesseract.js WASM lokal, 100% tanpa internet) yang membaca zona sempit header/caption tepat menempel pada foto utama.
+   - Pelindung anti salah akun (baik di Gemini Vision maupun Mesin Lokal): secara tegas mengabaikan deretan lingkaran Stories ("Cerita Anda" / Stories tray) dan mengosongkan username jika foto sedang di-zoom sehingga menutupi header akun aslinya.
+   - Tetap mendukung penuh Instagram Story (berhenti rapi di atas "Kirim pesan"), TikTok (biasa, LIVE, mode Clear tanpa teks), prosedur foto biasa tanpa gagal, verifikasi visual 2 tahap (dalam & luar bingkai), anti-zoom, dan snap rasio standar Google Photos.
 
 5. Auto-Copy Deskripsi ke Clipboard:
-   - Setiap kali akun Instagram (@username), TikTok (@username), atau Facebook (Nama Akun) terdeteksi,
+   - Setiap kali akun Instagram (@username), TikTok (@username), atau Facebook (Nama Akun) terdeteksi (baik lewat Vision maupun OCR Lokal),
      teks otomatis disalin ke clipboard (dan tombol cepat "📋 Salin" muncul di badge).
    - Saat foto sedang di mode Edit (/edit), Anda cukup klik Simpan lalu tempel (Ctrl+V)
      di kolom "Tambahkan deskripsi" Google Photos.
 
 6. Untuk debugging lebih lanjut, klik "Ekspor Log" di badge melayang atau popup.
-   File JSON mencatat status API, rasio standar, hasil verifikasi visual tahap 1 & 2,
-   koordinat absolut 4 tuas, dan kalibrasi auto-zoom.
+   File JSON mencatat status API, hasil OCR lokal & pelindung baris Stories, rasio standar,
+   verifikasi visual tahap 1 & 2, koordinat absolut 4 tuas, dan kalibrasi auto-zoom.
+`;
+
+  const ocrOffscreenHtml = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>PhotoClipper Offline OCR Worker</title>
+</head>
+<body>
+  <script src="ocr/tesseract.min.js"></script>
+  <script src="ocr-offscreen.js"></script>
+</body>
+</html>
+`;
+
+  const ocrOffscreenJs = `// PhotoClipper v${EXTENSION_VERSION} — Offline Local OCR Offscreen Worker (Tesseract.js WASM)
+// Berjalan 100% lokal menggunakan berkas di folder ocr/ tanpa koneksi internet atau CDN eksternal.
+
+let workerPromise = null;
+let idleTimer = null;
+const IDLE_TERMINATE_MS = 90000;
+
+function resetIdleTimer() {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(async () => {
+    if (workerPromise) {
+      try {
+        const w = await workerPromise;
+        await w.terminate();
+      } catch {}
+      workerPromise = null;
+    }
+  }, IDLE_TERMINATE_MS);
+}
+
+async function getOcrWorker() {
+  resetIdleTimer();
+  if (!workerPromise) {
+    workerPromise = (async () => {
+      if (typeof Tesseract === 'undefined' || !Tesseract.createWorker) {
+        throw new Error('Tesseract.js lokal tidak termuat di dokumen offscreen.');
+      }
+      const worker = await Tesseract.createWorker('eng', 1, {
+        workerPath: chrome.runtime.getURL('ocr/worker.min.js'),
+        corePath: chrome.runtime.getURL('ocr/tesseract-core-lstm.wasm.js'),
+        langPath: chrome.runtime.getURL('ocr'),
+        workerBlobURL: false,
+        gzip: true,
+        cacheMethod: 'none',
+      });
+      await worker.setParameters({
+        tessedit_pageseg_mode: '6',
+      });
+      return worker;
+    })().catch((err) => {
+      workerPromise = null;
+      throw err;
+    });
+  }
+  return workerPromise;
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || msg.type !== 'OFFSCREEN_RUN_LOCAL_OCR') return false;
+
+  (async () => {
+    const startedAt = Date.now();
+    try {
+      const worker = await getOcrWorker();
+      const regions = Array.isArray(msg.regions) ? msg.regions : [];
+      const results = [];
+
+      for (let i = 0; i < regions.length; i++) {
+        const reg = regions[i];
+        if (!reg || !reg.dataUrl) continue;
+        const out = await worker.recognize(reg.dataUrl);
+        const data = (out && out.data) || {};
+        results.push({
+          zone: reg.zone,
+          text: data.text || '',
+          confidence: typeof data.confidence === 'number' ? data.confidence : 0,
+          stripWidth: reg.stripWidth || 0,
+          lines: Array.isArray(data.lines)
+            ? data.lines.map((l) => ({
+                text: l.text || '',
+                words: Array.isArray(l.words)
+                  ? l.words.map((w) => ({ text: w.text || '', bbox: w.bbox || null }))
+                  : [],
+              }))
+            : [],
+        });
+      }
+
+      resetIdleTimer();
+      sendResponse({ ok: true, results, durationMs: Date.now() - startedAt });
+    } catch (err) {
+      sendResponse({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        durationMs: Date.now() - startedAt,
+      });
+    }
+  })();
+
+  return true;
+});
 `;
 
   return [
     {
       path: 'manifest.json',
       language: 'json',
-      summary: `Konfigurasi Manifest V3 v${EXTENSION_VERSION}, izin scripting auto-inject, & pintasan keyboard termasuk Crop Saja.`,
+      summary: `Konfigurasi Manifest V3 v${EXTENSION_VERSION}, izin scripting + offscreen OCR WASM, & pintasan keyboard.`,
       content: JSON.stringify(manifestObj, null, 2),
     },
     {
       path: 'background.js',
       language: 'javascript',
-      summary: 'Service worker: badge status, auto-inject content script, timeout API, & log HTTP API detail.',
+      summary: 'Service worker: badge status, auto-inject, offscreen OCR lokal offline, timeout API, & log HTTP detail.',
       content: backgroundJs,
     },
     {
       path: 'content.js',
       language: 'javascript',
-      summary: 'Otomasi In-Place Google Photos + badge melayang lightbox (drag & hover) + strategi multi-handle crop.',
+      summary: 'Otomasi In-Place Google Photos + badge melayang + OCR username lokal & anti-Stories-tray.',
       content: contentJs,
     },
     {
       path: 'crop-engine.js',
       language: 'javascript',
-      summary: 'Detektor batas foto lokal + pemindai pillarbox kanvas editor Google Photos.',
+      summary: 'Detektor batas foto lokal + pelindung baris Stories + parser OCR username post-anchored.',
       content: cropEngineJs,
+    },
+    {
+      path: 'ocr-offscreen.html',
+      language: 'html',
+      summary: 'Dokumen Offscreen MV3 untuk menjalankan Tesseract.js OCR 100% offline.',
+      content: ocrOffscreenHtml,
+    },
+    {
+      path: 'ocr-offscreen.js',
+      language: 'javascript',
+      summary: 'Worker Tesseract.js WASM lokal (tanpa CDN) untuk membaca username header/caption postingan.',
+      content: ocrOffscreenJs,
     },
     {
       path: 'logger.js',
       language: 'javascript',
-      summary: 'Pencatat log aktivitas terstruktur (chrome.storage.local + console) hingga 600 entri.',
+      summary: 'Pencatat log aktivitas terstruktur (chrome.storage.local + console) hingga 800 entri.',
       content: loggerJs,
     },
     {
@@ -5764,7 +6548,7 @@ document.getElementById('btn-chrome-shortcuts').addEventListener('click', () => 
     {
       path: 'README-INSTALASI.txt',
       language: 'text',
-      summary: 'Panduan instalasi, badge melayang lightbox, mode Crop Saja, dan debugging di Chrome/Brave.',
+      summary: 'Panduan instalasi, OCR lokal offline, pelindung baris Stories, dan debugging di Chrome/Brave.',
       content: readmeTxt,
     },
   ];

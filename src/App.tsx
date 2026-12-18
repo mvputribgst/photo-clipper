@@ -24,6 +24,7 @@ import type {
 } from './types';
 import { SAMPLE_SCREENSHOTS } from './data/samples';
 import { detectPhotoBoundsFromRGBA } from './utils/cropEngine';
+import { detectUsernameLocallyFromCanvas } from './utils/localOcrBrowser';
 import {
   createStructuredError,
   formatPhotoDescription,
@@ -494,26 +495,74 @@ export default function App() {
             reasoning: localScan.reasoning,
           };
         } else if (uploadedImageUrl) {
-          if (mode === 'describe_only') {
-            failWith(
-              createStructuredError(
-                'ERR_USERNAME_NOT_FOUND',
-                'Pembacaan teks username pada gambar unggahan memerlukan mesin Gemini Vision.',
-              ),
-              'DETECT',
-            );
-            return;
+          setBadge(getBadgeState('running', 'Membaca username lokal (OCR offline)...'));
+          let ocrResult: Awaited<ReturnType<typeof detectUsernameLocallyFromCanvas>> | null = null;
+          try {
+            ocrResult = await detectUsernameLocallyFromCanvas(canvas, resolvedLocalBox, {
+              theme: localScan.theme,
+              bgRgb: localScan.bgRgb,
+            });
+          } catch (ocrErr) {
+            addLog({
+              level: 'WARN',
+              stage: 'DETECT',
+              message: `OCR lokal gagal dijalankan: ${ocrErr instanceof Error ? ocrErr.message : String(ocrErr)}`,
+            });
           }
-          detection = {
-            platform: 'unknown',
-            accountName: '(tanpa username · prosedur foto biasa)',
-            formattedDescription: '',
-            cropBox: resolvedLocalBox,
-            confidence: localScan.confidence,
-            engineUsed: 'local',
-            theme: localScan.theme,
-            reasoning: localScan.reasoning,
-          };
+
+          if (runCounterRef.current !== runId) return;
+
+          if (ocrResult) {
+            addLog({
+              level: ocrResult.found ? 'SUCCESS' : 'INFO',
+              stage: 'DETECT',
+              durationMs: ocrResult.durationMs,
+              message: `OCR Lokal Offline: ${ocrResult.reasoning}`,
+              details: {
+                found: ocrResult.found,
+                source: ocrResult.source,
+                rejectedStoriesTray: ocrResult.rejectedStoriesTray,
+                confidence: ocrResult.confidence,
+              },
+            });
+          }
+
+          if (ocrResult?.found && ocrResult.formattedDescription) {
+            detection = {
+              platform: ocrResult.platform,
+              accountName: ocrResult.accountName,
+              formattedDescription: ocrResult.formattedDescription,
+              cropBox: resolvedLocalBox,
+              confidence: Math.max(localScan.confidence, ocrResult.confidence),
+              engineUsed: 'local',
+              theme: localScan.theme,
+              reasoning: `${localScan.reasoning} ${ocrResult.reasoning}`,
+            };
+          } else {
+            if (mode === 'describe_only') {
+              failWith(
+                createStructuredError(
+                  'ERR_USERNAME_NOT_FOUND',
+                  ocrResult?.reasoning ||
+                    'OCR lokal tidak menemukan username yang menempel pada foto utama.',
+                ),
+                'DETECT',
+              );
+              return;
+            }
+            detection = {
+              platform: 'unknown',
+              accountName: '(tanpa username · prosedur foto biasa)',
+              formattedDescription: '',
+              cropBox: resolvedLocalBox,
+              confidence: localScan.confidence,
+              engineUsed: 'local',
+              theme: localScan.theme,
+              reasoning: ocrResult
+                ? `${localScan.reasoning} ${ocrResult.reasoning}`
+                : localScan.reasoning,
+            };
+          }
         } else {
           const descCheck = formatPhotoDescription(selectedSample.platform, selectedSample.accountName);
           if (!descCheck.ok && mode === 'describe_only') {
@@ -787,6 +836,7 @@ export default function App() {
         <div className="p-4 border-t border-slate-200 text-xs text-slate-500 space-y-1.5">
           <div className="font-semibold text-slate-700">Format Deskripsi Otomatis</div>
           <div className="font-mono text-[11px] text-slate-600">Instagram @username</div>
+          <div className="font-mono text-[11px] text-slate-600">TikTok @username</div>
           <div className="font-mono text-[11px] text-slate-600">Facebook: Nama Akun</div>
         </div>
       </aside>

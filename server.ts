@@ -57,6 +57,33 @@ async function startServer() {
     next();
   });
 
+  // Serve local Tesseract.js offline assets for the web simulator (zero external CDN calls)
+  const ocrAssetMap: Record<string, { filePath: string; contentType: string }> = {
+    '/ocr/tesseract.min.js': {
+      filePath: path.join(__dirname, 'node_modules/tesseract.js/dist/tesseract.min.js'),
+      contentType: 'application/javascript; charset=utf-8',
+    },
+    '/ocr/worker.min.js': {
+      filePath: path.join(__dirname, 'node_modules/tesseract.js/dist/worker.min.js'),
+      contentType: 'application/javascript; charset=utf-8',
+    },
+    '/ocr/tesseract-core-lstm.wasm.js': {
+      filePath: path.join(__dirname, 'node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js'),
+      contentType: 'application/javascript; charset=utf-8',
+    },
+    '/ocr/eng.traineddata.gz': {
+      filePath: path.join(__dirname, 'node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz'),
+      contentType: 'application/octet-stream',
+    },
+  };
+  for (const [routePath, asset] of Object.entries(ocrAssetMap)) {
+    app.get(routePath, (_req, res) => {
+      res.setHeader('Content-Type', asset.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.sendFile(asset.filePath);
+    });
+  }
+
   app.get('/api/health', (_req, res) => {
     const hasGeminiKey = Boolean(
       process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY',
@@ -225,12 +252,22 @@ async function startServer() {
                 '- xmin (tepi kiri foto, 0..1000)\n' +
                 '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
                 '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
-                'Isi platform ("instagram", "facebook", "tiktok", atau "unknown"), sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "plain_photo", dll), accountName jika terlihat (boleh kosong ""), dan alasan singkat dalam Bahasa Indonesia.'
+                'Isi platform ("instagram", "facebook", "tiktok", atau "unknown"), sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "plain_photo", dll), accountName="", usernameSource="none", dan alasan singkat dalam Bahasa Indonesia.'
               : 'Analisis gambar ini — bisa berupa screenshot Instagram Feed, Instagram Story, Facebook, TikTok (tampilan biasa, LIVE, atau mode Clear tanpa teks), aplikasi lain, maupun FOTO BIASA tanpa teks/username.\n' +
-                '1. Identifikasi platform ("instagram", "facebook", "tiktok", atau "unknown") dan sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "plain_photo", dll). Jika tidak ada teks/UI sosmed (misal TikTok mode Clear atau foto biasa), isi platform="unknown" dan accountName="" — TETAP tentukan batas crop foto dengan akurat!\n' +
-                '2. Jika terlihat jelas, baca persis username (untuk Instagram/Instagram Story/TikTok, tanpa @) atau nama akun/halaman (untuk Facebook). Jika tidak ada teks atau username, biarkan accountName="".\n' +
+                '1. Identifikasi platform ("instagram", "facebook", "tiktok", atau "unknown") dan sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "plain_photo", dll). Jika tidak ada teks/UI sosmed (misal TikTok mode Clear atau foto biasa), isi platform="unknown", accountName="", usernameSource="none" — TETAP tentukan batas crop foto dengan akurat!\n' +
+                '2. ATURAN SANGAT KETAT DETEKSI USERNAME (WAJIB DIPATUHI):\n' +
+                '   - HANYA baca username/nama akun PEMILIK FOTO UTAMA dari lokasi yang MENEMPEL LANGSUNG pada postingan foto utama:\n' +
+                '     * Instagram Feed: HANYA dari baris header satu-avatar yang berada TEPAT di atas tepi atas foto utama (sebelah avatar bulat kecil di kiri), ATAU dari kata pertama berhuruf tebal pada awal caption tepat di bawah tombol Like/Komentar/Bagikan milik foto tersebut.\n' +
+                '     * Instagram Story: HANYA dari pojok kiri atas di dalam kartu Story utama (sebelah avatar + waktu seperti "2j", "5m").\n' +
+                '     * Facebook: HANYA dari nama akun/halaman yang menempel langsung di kiri atas kartu postingan foto utama.\n' +
+                '     * TikTok / TikTok LIVE: HANYA dari nama akun/@username pembuat video utama (pojok kiri bawah TikTok biasa atau pil kiri atas TikTok LIVE).\n' +
+                '   - LARANGAN KERAS — JANGAN PERNAH mengambil username dari:\n' +
+                '     * BARIS LINGKARAN STORIES (Stories tray: deretan horizontal 3–5 avatar bulat dengan cincin warna-warni / "Cerita Anda" / "Your story" di bagian atas Beranda Instagram atau kartu Stories di atas Facebook)! Nama di bawah lingkaran Stories adalah akun ORANG LAIN, BUKAN pemilik foto utama!\n' +
+                '     * FOTO YANG DIPERBESAR (PINCH-ZOOM / OVERLAY): Jika foto utama sedang diperbesar/di-zoom sehingga menutupi baris header akun aslinya (sementara baris lingkaran Stories atau nama orang lain masih mengintip di atas/belakang layar), WAJIB kosongkan accountName="" dan set usernameSource="zoomed_occluded"! Jangan pernah menebak atau mencomot username dari baris Stories!\n' +
+                '     * Baris "Disukai oleh ..." / "Liked by ...", nama pemberi komentar, atau postingan lain yang terpotong di atas/bawah.\n' +
+                '   - Isi usernameSource dengan salah satu: "post_header", "post_caption", "story_header", "tiktok_overlay", "zoomed_occluded", "stories_tray", atau "none". Jika tidak yakin 100% bahwa username itu milik foto utama, set accountName="" dan usernameSource="none".\n' +
                 '3. Deteksi kotak batas (bounding box) tepat di sekeliling area FOTO/GAMBAR utama saja:\n' +
-                '   - INSTAGRAM FEED / FACEBOOK: buang status bar, header akun, tombol like/komentar, caption, dan bilah navigasi bawah.\n' +
+                '   - INSTAGRAM FEED / FACEBOOK: buang status bar, baris lingkaran Stories, header akun, tombol like/komentar, caption, dan bilah navigasi bawah.\n' +
                 '   - INSTAGRAM STORY: Hentikan ymax BERSIH TEPAT DI ATAS garis atas kotak balasan "Kirim pesan" / "Send message" + ikon hati/pesawat + bilah sistem bawah (JANGAN pernah menyisakan garis kotak komentar di dalam crop, dan jangan memotong naik ke dalam foto!). Buang status bar HP/strip hitam tipis di atas. Jika Story membungkus foto lebih kecil di tengah latar polos/gradien, crop tepat pada foto tersebut.\n' +
                 '   - TIKTOK BIASA / TIKTOK LIVE: buang status bar HP di atas serta bilah navigasi hitam bawah TikTok atau kolom "Tambahkan komentar..." + ikon hadiah/bagikan pada TikTok LIVE (hentikan ymax bersih di atas garis kotak komentar!). Jika video/foto berada di tengah bilah gelap letterbox, crop ketat ke area fotonya.\n' +
                 '   - TIKTOK MODE CLEAR (TANPA TEKS) / FOTO BIASA: meski tanpa username/teks, tetap buang status bar HP, bilah gestur/navigasi bawah, atau margin letterbox/pillarbox jika ada. Jika seluruh gambar sudah bersih penuh tanpa bilah/margin apa pun, kembalikan ymin=0, xmin=0, ymax=1000, xmax=1000.\n' +
@@ -255,7 +292,11 @@ async function startServer() {
           },
           accountName: {
             type: Type.STRING,
-            description: 'Instagram/TikTok username (without @) or Facebook account/page name; empty string if not visible or clear mode',
+            description: 'Main post author username (Instagram/TikTok without @) or Facebook account/page name; MUST be empty string if header is occluded by zoom or only Stories-tray usernames are visible',
+          },
+          usernameSource: {
+            type: Type.STRING,
+            description: 'Exact provenance of accountName: post_header, post_caption, story_header, tiktok_overlay, zoomed_occluded, stories_tray, or none',
           },
           cropClean: {
             type: Type.BOOLEAN,
@@ -368,6 +409,7 @@ async function startServer() {
         platform?: string;
         sourceApp?: string;
         accountName?: string;
+        usernameSource?: string;
         cropClean?: boolean;
         overcropped?: boolean;
         undercropped?: boolean;
@@ -580,13 +622,22 @@ async function startServer() {
         return;
       }
 
-      const descCheck = formatPhotoDescription(platform, parsed.accountName ?? '');
+      const rawUsernameSource = String(parsed.usernameSource || '').toLowerCase().trim();
+      const disallowedUsernameSource =
+        rawUsernameSource === 'none' ||
+        rawUsernameSource === 'stories_tray' ||
+        rawUsernameSource === 'zoomed_occluded' ||
+        rawUsernameSource === 'comment';
 
-      // Never discard a valid cropBox or username: if username is absent (e.g. TikTok Clear Mode / cropped Story),
+      const safeRawAccount = disallowedUsernameSource ? '' : (parsed.accountName ?? '');
+      const descCheck = formatPhotoDescription(platform, safeRawAccount);
+
+      // Never discard a valid cropBox or username: if username is absent or occluded by zoom/Stories tray,
       // plainPhotoFallback=true signals the client to proceed cleanly with cropping without failing!
       res.status(200).json({
         platform,
         sourceApp: parsed.sourceApp || platform,
+        usernameSource: rawUsernameSource || (descCheck.ok ? 'post_header' : 'none'),
         accountName: descCheck.ok ? descCheck.cleanAccount : '',
         formattedDescription: descCheck.ok ? descCheck.text : '',
         cropBox: boxCheck.valid ? boxCheck.clamped : alreadyClean ? { x: 0, y: 0, width: 1, height: 1 } : null,

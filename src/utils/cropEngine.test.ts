@@ -430,5 +430,3 @@ test('TikTok Clear Mode (no text/username, thin top status bar + bottom gesture 
   assert.ok(Math.abs(res.cropBox.y - 0.04) <= 0.015, `expected y ~0.04, got ${res.cropBox.y}`);
   assert.ok(Math.abs(res.cropBox.height - 0.92) <= 0.02, `expected h ~0.92, got ${res.cropBox.height}`);
 });
-
-
