@@ -88,19 +88,21 @@ export function ExtensionIconBadge({
         <div
           role="dialog"
           aria-label="Popup Ekstensi PhotoClipper"
-          className="absolute right-0 top-full mt-2 w-80 rounded-lg border border-slate-200 bg-white text-slate-900 shadow-xl z-40"
+          className="absolute right-0 top-full mt-2 w-80 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 shadow-xl z-40"
         >
-          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-2">
               <span className="flex h-6 w-6 items-center justify-center rounded bg-[#1A73E8] text-white">
                 <Crop className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
-              <span className="text-sm font-semibold text-slate-900">PhotoClipper</span>
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">PhotoClipper</span>
             </div>
             <div className="flex items-center gap-2">
               <span
-                className="text-xs font-semibold"
-                style={{ color: badge.status === 'idle' ? '#1A73E8' : badge.color }}
+                className={`text-xs font-semibold ${
+                  badge.status === 'idle' ? 'text-[#1A73E8] dark:text-blue-400' : ''
+                }`}
+                style={badge.status === 'idle' ? undefined : { color: badge.color }}
               >
                 {statusTextMap[badge.status]}
               </span>
@@ -108,7 +110,7 @@ export function ExtensionIconBadge({
                 type="button"
                 onClick={onTogglePopup}
                 aria-label="Tutup popup ekstensi"
-                className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -116,7 +118,7 @@ export function ExtensionIconBadge({
           </div>
 
           <div className="p-4 space-y-3">
-            <p className="text-xs text-slate-600 leading-relaxed">
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               {badge.tooltip}
             </p>
 
@@ -141,10 +143,10 @@ export function ExtensionIconBadge({
                   onTogglePopup();
                   onRunCropOnly();
                 }}
-                className="w-full flex items-center justify-between px-3.5 py-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-xs font-medium transition-colors text-left whitespace-nowrap"
+                className="w-full flex items-center justify-between px-3.5 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-slate-800 dark:text-slate-200 text-xs font-medium transition-colors text-left whitespace-nowrap"
               >
                 <span>Crop Saja (Semua Aplikasi)</span>
-                <kbd className="font-mono text-[11px] text-slate-500">{cropOnlyShortcut}</kbd>
+                <kbd className="font-mono text-[11px] text-slate-500 dark:text-slate-400">{cropOnlyShortcut}</kbd>
               </button>
 
               <button
@@ -154,15 +156,15 @@ export function ExtensionIconBadge({
                   onTogglePopup();
                   onRunDescribeOnly();
                 }}
-                className="w-full px-3.5 py-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-xs font-medium transition-colors text-left whitespace-nowrap"
+                className="w-full px-3.5 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-slate-800 dark:text-slate-200 text-xs font-medium transition-colors text-left whitespace-nowrap"
               >
                 Isi Deskripsi Akun Saja
               </button>
             </div>
 
             {lastDescription && !lastError && (
-              <div className="flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-900">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="flex items-start gap-2 rounded-md border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50 dark:bg-emerald-950/45 p-2.5 text-xs text-emerald-900 dark:text-emerald-200">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="min-w-0">
                   <div className="font-semibold">Deskripsi tersimpan</div>
                   <div className="font-mono text-[11px] truncate">{lastDescription}</div>
@@ -171,23 +173,23 @@ export function ExtensionIconBadge({
             )}
 
             {lastError && (
-              <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-900">
-                <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="flex items-start gap-2 rounded-md border border-red-200 dark:border-red-800/80 bg-red-50 dark:bg-red-950/45 p-2.5 text-xs text-red-900 dark:text-red-200">
+                <AlertCircle className="h-4 w-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="min-w-0">
                   <div className="font-semibold">{lastError.title}</div>
-                  <div className="text-red-800 mt-0.5">{lastError.detail}</div>
+                  <div className="text-red-800 dark:text-red-300 mt-0.5">{lastError.detail}</div>
                 </div>
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => {
                   onTogglePopup();
                   onExportLogs();
                 }}
-                className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-slate-900 underline underline-offset-2 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 underline underline-offset-2 whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Ekspor Log</span>
@@ -198,7 +200,7 @@ export function ExtensionIconBadge({
                   onTogglePopup();
                   onOpenShortcuts();
                 }}
-                className="inline-flex items-center gap-1.5 text-xs text-slate-600 hover:text-slate-900 underline underline-offset-2 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 underline underline-offset-2 whitespace-nowrap"
               >
                 <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Atur Pintasan</span>

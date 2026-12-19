@@ -212,18 +212,18 @@ export function GooglePhotosSimulator({
   return (
     <div className="space-y-5">
       {/* Control Toolbar: Sample Switcher, Upload, Engine & Failure Test */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-3">
         <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-base font-bold text-slate-900 tracking-tight">
+          <div className="min-w-0 max-w-full">
+            <h1 className="text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight">
               Simulator In-Place Google Photos
             </h1>
-            <p className="text-xs text-slate-500 mt-0.5 truncate max-w-xl">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 lg:truncate max-w-xl">
               Uji deteksi screenshot IG/FB, pengetikan deskripsi otomatis di panel Info, dan pergeseran bingkai crop bawaan.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 max-w-full lg:shrink-0">
             <input
               ref={fileInputRef}
               type="file"
@@ -238,7 +238,7 @@ export function GooglePhotosSimulator({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Unggah Screenshot</span>
@@ -248,9 +248,9 @@ export function GooglePhotosSimulator({
               type="button"
               disabled={isBusy || !canvasReady}
               onClick={() => onRunWorkflow('crop_only', canvasRef.current)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-55 rounded-md transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-55 rounded-md transition-colors whitespace-nowrap shrink-0"
             >
-              <Crop className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
+              <Crop className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" aria-hidden="true" />
               <span>Crop Saja</span>
             </button>
 
@@ -274,8 +274,12 @@ export function GooglePhotosSimulator({
         </div>
 
         {/* Sample Selector + Engine + Scenario Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg" role="group" aria-label="Pilih contoh screenshot">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div
+            className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg"
+            role="group"
+            aria-label="Pilih contoh screenshot"
+          >
             {SAMPLE_SCREENSHOTS.map((sample) => {
               const isSelected = !uploadedImageUrl && selectedSample.id === sample.id;
               return (
@@ -286,8 +290,8 @@ export function GooglePhotosSimulator({
                   onClick={() => onSelectSample(sample)}
                   className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     isSelected
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
                   {sample.label}
@@ -296,27 +300,27 @@ export function GooglePhotosSimulator({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <label className="inline-flex items-center gap-1.5 text-slate-600">
+          <div className="flex flex-wrap items-center gap-3 text-xs max-w-full">
+            <label className="inline-flex flex-wrap sm:flex-nowrap items-center gap-1.5 text-slate-600 dark:text-slate-400 max-w-full">
               <span className="whitespace-nowrap">Mesin Deteksi:</span>
               <select
                 aria-label="Pilih mesin deteksi"
                 value={detectionEngine}
                 onChange={(e) => onChangeEngine(e.target.value as DetectionEngine)}
-                className="border border-slate-300 rounded-md px-2 py-1 text-xs text-slate-800 bg-white focus:outline-none focus:border-[#1A73E8]"
+                className="max-w-full min-w-0 border border-slate-300 dark:border-slate-700 rounded-md px-2 py-1 text-xs text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 focus:outline-none focus:border-[#1A73E8]"
               >
                 <option value="local">Lokal Offline (Piksel + OCR Username)</option>
                 <option value="gemini">Gemini Vision (Server AI)</option>
               </select>
             </label>
 
-            <label className="inline-flex items-center gap-1.5 text-slate-600">
+            <label className="inline-flex flex-wrap sm:flex-nowrap items-center gap-1.5 text-slate-600 dark:text-slate-400 max-w-full">
               <span className="whitespace-nowrap">Skenario Uji:</span>
               <select
                 aria-label="Pilih skenario pengujian kegagalan"
                 value={failureInjection}
                 onChange={(e) => onChangeFailureInjection(e.target.value as FailureInjectionMode)}
-                className="border border-slate-300 rounded-md px-2 py-1 text-xs text-slate-800 bg-white focus:outline-none focus:border-[#1A73E8]"
+                className="max-w-full min-w-0 border border-slate-300 dark:border-slate-700 rounded-md px-2 py-1 text-xs text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 focus:outline-none focus:border-[#1A73E8]"
               >
                 <option value="none">Normal (Stabil)</option>
                 <option value="info_timeout">Simulasi: Panel Info Timeout</option>
@@ -333,18 +337,18 @@ export function GooglePhotosSimulator({
         <div
           role="alert"
           data-testid="error-banner"
-          className="bg-red-50 border border-red-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+          className="bg-red-50 dark:bg-red-950/45 border border-red-200 dark:border-red-800/80 rounded-lg p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
         >
           <div className="flex items-start gap-3">
-            <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-red-900">
+              <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-red-900 dark:text-red-200">
                 <span>{lastError.title}</span>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono text-xs text-red-700">{lastError.code}</span>
+                <span className="font-mono text-xs text-red-700 dark:text-red-300">{lastError.code}</span>
               </div>
-              <p className="text-xs text-red-800 leading-relaxed">{lastError.detail}</p>
-              <p className="text-xs text-red-700">
+              <p className="text-xs text-red-800 dark:text-red-300 leading-relaxed">{lastError.detail}</p>
+              <p className="text-xs text-red-700 dark:text-red-300">
                 <span className="font-semibold">Solusi:</span> {lastError.recovery}
               </p>
             </div>
@@ -354,14 +358,14 @@ export function GooglePhotosSimulator({
             <button
               type="button"
               onClick={onGoToLogs}
-              className="px-3 py-1.5 text-xs font-medium text-red-800 bg-white border border-red-300 rounded-md hover:bg-red-100/60 transition-colors whitespace-nowrap"
+              className="px-3 py-1.5 text-xs font-medium text-red-800 dark:text-red-200 bg-white dark:bg-slate-900 border border-red-300 dark:border-red-800 rounded-md hover:bg-red-100/60 dark:hover:bg-red-950/70 transition-colors whitespace-nowrap"
             >
               Lihat Log Debug
             </button>
             <button
               type="button"
               onClick={onReset}
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap"
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
             >
               Reset
             </button>
@@ -370,7 +374,7 @@ export function GooglePhotosSimulator({
       )}
 
       {/* Simulated Chrome / Brave Browser Window hosting Google Photos */}
-      <div className="rounded-lg border border-slate-300 overflow-hidden bg-[#111317] shadow-sm">
+      <div className="rounded-lg border border-slate-300 dark:border-slate-700/80 overflow-hidden bg-[#111317] shadow-sm">
         {/* Browser Chrome Bar + Extension Status Indicator */}
         <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-[#1F232B] border-b border-slate-700/80">
           <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -402,14 +406,14 @@ export function GooglePhotosSimulator({
         </div>
 
         {/* Google Photos In-Place Top Bar */}
-        <div className="flex items-center justify-between gap-4 px-4 py-2.5 bg-[#111317] border-b border-slate-800 text-slate-200">
-          <div className="flex items-center gap-2 text-xs text-slate-300 min-w-0">
-            <span className="font-semibold text-white whitespace-nowrap">Google Photos</span>
-            <span aria-hidden="true" className="text-slate-600">/</span>
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 bg-[#111317] border-b border-slate-800 text-slate-200">
+          <div className="flex items-center gap-2 text-xs text-slate-300 min-w-0 max-w-full">
+            <span className="font-semibold text-white whitespace-nowrap shrink-0">Google Photos</span>
+            <span aria-hidden="true" className="text-slate-600 shrink-0">/</span>
             <span className="font-mono text-slate-400 truncate">{activeFileName}</span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
             <button
               type="button"
               onClick={onToggleEditMode}
@@ -564,19 +568,19 @@ export function GooglePhotosSimulator({
             <aside
               aria-label="Panel Info Google Photos"
               data-testid="google-photos-info-panel"
-              className="lg:col-span-4 bg-white border-t lg:border-t-0 lg:border-l border-slate-200 p-5 flex flex-col justify-between text-slate-900"
+              className="lg:col-span-4 bg-white dark:bg-[#161B22] border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between text-slate-900 dark:text-slate-100"
             >
               <div className="space-y-5">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-                  <h2 className="text-sm font-bold text-slate-900">Info</h2>
-                  <span className="text-xs text-slate-500">Panel Google Photos</span>
+                <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Info</h2>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">Panel Google Photos</span>
                 </div>
 
                 {/* Native "Tambahkan deskripsi" textarea */}
                 <div className="space-y-1.5">
                   <label
                     htmlFor="gp-description-input"
-                    className="block text-xs font-semibold text-slate-700"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                   >
                     Tambahkan deskripsi
                   </label>
@@ -587,82 +591,82 @@ export function GooglePhotosSimulator({
                     rows={3}
                     value={descriptionText}
                     onChange={(e) => onChangeDescriptionText(e.target.value)}
-                    className={`w-full rounded-md border px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition-colors ${
+                    className={`w-full rounded-md border px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none transition-colors ${
                       phase === 'typing_description'
-                        ? 'border-[#1A73E8] ring-2 ring-[#1A73E8]/20 bg-blue-50/40'
-                        : 'border-slate-300 focus:border-[#1A73E8]'
+                        ? 'border-[#1A73E8] ring-2 ring-[#1A73E8]/20 bg-blue-50/40 dark:bg-blue-950/30'
+                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1117] focus:border-[#1A73E8]'
                     }`}
                   />
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
                     <span>
                       {phase === 'typing_description'
                         ? 'Mengetik otomatis ke Google Photos...'
                         : descriptionText
                           ? 'Tersimpan otomatis di panel Info'
-                          : 'Format: Instagram @username atau Facebook: Nama Akun'}
+                          : 'Format: Instagram @username, TikTok @username, atau Facebook: Nama Akun'}
                     </span>
                   </div>
                 </div>
 
                 {/* Detected Result Details */}
                 {lastDetection && (
-                  <div className="space-y-2.5 pt-3 border-t border-slate-200">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <div className="space-y-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
                       {lastDetection.engineUsed === 'gemini' ? (
-                        <Sparkles className="h-3.5 w-3.5 text-[#1A73E8]" aria-hidden="true" />
+                        <Sparkles className="h-3.5 w-3.5 text-[#1A73E8] dark:text-blue-400" aria-hidden="true" />
                       ) : (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                       )}
                       <span>Hasil Deteksi Otomatis</span>
                     </div>
 
                     <dl className="grid grid-cols-2 gap-y-2 text-xs">
-                      <dt className="text-slate-500">Platform</dt>
-                      <dd className="font-medium text-slate-900 text-right capitalize">
+                      <dt className="text-slate-500 dark:text-slate-400">Platform</dt>
+                      <dd className="font-medium text-slate-900 dark:text-slate-100 text-right capitalize">
                         {lastDetection.platform}
                       </dd>
 
-                      <dt className="text-slate-500">Akun Terbaca</dt>
-                      <dd className="font-mono text-slate-900 text-right truncate">
+                      <dt className="text-slate-500 dark:text-slate-400">Akun Terbaca</dt>
+                      <dd className="font-mono text-slate-900 dark:text-slate-100 text-right truncate">
                         {lastDetection.accountName}
                       </dd>
 
-                      <dt className="text-slate-500">Akurasi Deteksi</dt>
-                      <dd className="font-mono tabular-nums text-slate-900 text-right">
+                      <dt className="text-slate-500 dark:text-slate-400">Akurasi Deteksi</dt>
+                      <dd className="font-mono tabular-nums text-slate-900 dark:text-slate-100 text-right">
                         {Math.round(lastDetection.confidence * 100)}%
                       </dd>
 
-                      <dt className="text-slate-500">Koordinat Foto</dt>
-                      <dd className="font-mono tabular-nums text-slate-900 text-right">
+                      <dt className="text-slate-500 dark:text-slate-400">Koordinat Foto</dt>
+                      <dd className="font-mono tabular-nums text-slate-900 dark:text-slate-100 text-right">
                         {Math.round(lastDetection.cropBox.x * 100)}%, {Math.round(lastDetection.cropBox.y * 100)}% ({Math.round(lastDetection.cropBox.width * 100)}×{Math.round(lastDetection.cropBox.height * 100)}%)
                       </dd>
                     </dl>
 
-                    <p className="text-xs text-slate-600 leading-relaxed pt-1">
+                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed pt-1">
                       {lastDetection.reasoning}
                     </p>
                   </div>
                 )}
 
                 {/* Photo Technical Details */}
-                <div className="space-y-2 pt-3 border-t border-slate-200 text-xs">
-                  <div className="font-semibold text-slate-800">Detail Foto</div>
-                  <div className="flex justify-between gap-2 text-slate-600">
+                <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs">
+                  <div className="font-semibold text-slate-800 dark:text-slate-200">Detail Foto</div>
+                  <div className="flex justify-between gap-2 text-slate-600 dark:text-slate-400">
                     <span>Nama file</span>
-                    <span className="font-mono text-slate-900 truncate max-w-[180px]">{activeFileName}</span>
+                    <span className="font-mono text-slate-900 dark:text-slate-200 truncate max-w-[180px]">{activeFileName}</span>
                   </div>
-                  <div className="flex justify-between gap-2 text-slate-600">
+                  <div className="flex justify-between gap-2 text-slate-600 dark:text-slate-400">
                     <span>Dimensi</span>
-                    <span className="font-mono tabular-nums text-slate-900">{activeResLabel}</span>
+                    <span className="font-mono tabular-nums text-slate-900 dark:text-slate-200">{activeResLabel}</span>
                   </div>
                 </div>
               </div>
 
-              <div className="pt-4 mt-4 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+              <div className="pt-4 mt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                 <button
                   type="button"
                   onClick={onGoToLogs}
-                  className="inline-flex items-center gap-1.5 text-slate-700 hover:text-[#1A73E8] font-medium"
+                  className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 hover:text-[#1A73E8] dark:hover:text-blue-400 font-medium"
                 >
                   <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Buka Log Aktivitas</span>
@@ -679,33 +683,33 @@ export function GooglePhotosSimulator({
         {pipelineSteps.map((step) => (
           <div
             key={step.num}
-            className={`rounded-lg border px-4 py-3 bg-white transition-colors ${
+            className={`rounded-lg border px-4 py-3 transition-colors ${
               step.failed
-                ? 'border-red-300 bg-red-50/50'
+                ? 'border-red-300 dark:border-red-800/80 bg-red-50/50 dark:bg-red-950/35'
                 : step.active
-                  ? 'border-[#1A73E8] bg-blue-50/40'
+                  ? 'border-[#1A73E8] dark:border-blue-500 bg-blue-50/40 dark:bg-blue-950/35'
                   : step.done
-                    ? 'border-emerald-200'
-                    : 'border-slate-200'
+                    ? 'border-emerald-200 dark:border-emerald-800/80 bg-white dark:bg-[#111827]'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]'
             }`}
           >
             <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-mono tabular-nums text-slate-400">{step.num}</span>
+              <span className="font-mono tabular-nums text-slate-400 dark:text-slate-500">{step.num}</span>
               <span
                 className={`font-medium ${
                   step.failed
-                    ? 'text-red-700'
+                    ? 'text-red-700 dark:text-red-400'
                     : step.active
-                      ? 'text-[#1A73E8]'
+                      ? 'text-[#1A73E8] dark:text-blue-400'
                       : step.done
-                        ? 'text-emerald-700'
-                        : 'text-slate-400'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-slate-400 dark:text-slate-500'
                 }`}
               >
                 {step.failed ? 'Gagal' : step.active ? 'Berjalan' : step.done ? 'Selesai' : 'Menunggu'}
               </span>
             </div>
-            <div className="text-xs font-semibold text-slate-900">{step.label}</div>
+            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">{step.label}</div>
           </div>
         ))}
       </div>

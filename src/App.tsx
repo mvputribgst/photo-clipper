@@ -7,6 +7,11 @@ import {
   Keyboard,
   Loader2,
   Menu,
+  Monitor,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Sun,
   X,
 } from 'lucide-react';
 import type {
@@ -45,6 +50,16 @@ import {
   matchShortcutEvent,
   saveShortcuts,
 } from './utils/shortcuts';
+import {
+  getThemeModeLabel,
+  loadSidebarCollapsed,
+  loadThemeMode,
+  nextThemeMode,
+  resolveEffectiveTheme,
+  saveSidebarCollapsed,
+  saveThemeMode,
+  type ThemeMode,
+} from './utils/uiPreferences';
 import {
   GooglePhotosSimulator,
   type FailureInjectionMode,
@@ -110,12 +125,35 @@ export default function App() {
     ];
   });
 
+  // Theme & collapsible sidebar preferences
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => loadSidebarCollapsed());
+
   // Download state
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const runCounterRef = useRef(0);
+
+  // Sync theme mode with <html class="dark"> and system preference listener
+  useEffect(() => {
+    saveThemeMode(themeMode);
+    if (typeof window === 'undefined') return;
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const effective = resolveEffectiveTheme(themeMode, mql.matches);
+      document.documentElement.classList.toggle('dark', effective === 'dark');
+    };
+    apply();
+    if (themeMode !== 'system') return;
+    mql.addEventListener('change', apply);
+    return () => mql.removeEventListener('change', apply);
+  }, [themeMode]);
+
+  useEffect(() => {
+    saveSidebarCollapsed(sidebarCollapsed);
+  }, [sidebarCollapsed]);
 
   // Persist logs & shortcuts
   useEffect(() => {
@@ -790,41 +828,74 @@ export default function App() {
     package: 'Paket Ekstensi Chrome & Brave (MV3)',
   };
 
+  const themeOptions: Array<{ id: ThemeMode; label: string; icon: typeof Sun }> = [
+    { id: 'light', label: 'Terang', icon: Sun },
+    { id: 'dark', label: 'Gelap', icon: Moon },
+    { id: 'system', label: 'Sistem', icon: Monitor },
+  ];
+
+  const ActiveThemeIcon =
+    themeMode === 'dark' ? Moon : themeMode === 'light' ? Sun : Monitor;
+
   return (
-    <div className="min-h-screen flex bg-[#F8FAFC] text-slate-900">
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:flex-col md:w-64 shrink-0 bg-white border-r border-slate-200">
-        <div className="h-14 px-5 flex items-center gap-2.5 border-b border-slate-200">
+    <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 transition-colors">
+      {/* Desktop Collapsible Sidebar */}
+      <aside
+        aria-label="Panel navigasi kiri"
+        data-testid="desktop-sidebar"
+        data-collapsed={sidebarCollapsed ? 'true' : 'false'}
+        className={`hidden md:flex md:flex-col md:sticky md:top-0 md:h-screen shrink-0 bg-white dark:bg-[#111827] border-r border-slate-200 dark:border-slate-800 transition-[width] duration-200 ease-out overflow-hidden ${
+          sidebarCollapsed ? 'md:w-16' : 'md:w-64'
+        }`}
+      >
+        <div
+          className={`h-14 flex items-center border-b border-slate-200 dark:border-slate-800 shrink-0 ${
+            sidebarCollapsed ? 'justify-center px-2' : 'px-5 gap-2.5'
+          }`}
+        >
           <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[#1A73E8] text-white shrink-0">
             <Crop className="h-4 w-4" aria-hidden="true" />
           </span>
-          <span className="font-bold text-base tracking-tight text-slate-900 whitespace-nowrap">
-            PhotoClipper
-          </span>
+          {!sidebarCollapsed && (
+            <span className="font-bold text-base tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
+              PhotoClipper
+            </span>
+          )}
         </div>
 
-        <nav aria-label="Navigasi utama" className="flex-1 p-3 space-y-1">
+        <nav
+          aria-label="Navigasi utama"
+          className={`flex-1 overflow-y-auto space-y-1 ${sidebarCollapsed ? 'p-2' : 'p-3'}`}
+        >
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
+            const tooltip =
+              typeof item.count === 'number' ? `${item.label} (${item.count})` : item.label;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-xs font-medium transition-colors text-left ${
+                aria-label={sidebarCollapsed ? tooltip : undefined}
+                title={sidebarCollapsed ? tooltip : undefined}
+                className={`w-full flex items-center rounded-md text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1A73E8] ${
+                  sidebarCollapsed
+                    ? 'justify-center p-2.5'
+                    : 'justify-between gap-2 px-3 py-2.5 text-left'
+                } ${
                   isActive
-                    ? 'bg-blue-50 text-[#1558B0] font-semibold'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    ? 'bg-blue-50 text-[#1558B0] dark:bg-blue-500/15 dark:text-blue-400 font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                <span className="flex items-center gap-2.5 min-w-0">
+                <span className={`flex items-center min-w-0 ${sidebarCollapsed ? '' : 'gap-2.5'}`}>
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{item.label}</span>
+                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                 </span>
-                {typeof item.count === 'number' && (
-                  <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                {!sidebarCollapsed && typeof item.count === 'number' && (
+                  <span className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
                     {item.count}
                   </span>
                 )}
@@ -833,35 +904,93 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 text-xs text-slate-500 space-y-1.5">
-          <div className="font-semibold text-slate-700">Format Deskripsi Otomatis</div>
-          <div className="font-mono text-[11px] text-slate-600">Instagram @username</div>
-          <div className="font-mono text-[11px] text-slate-600">TikTok @username</div>
-          <div className="font-mono text-[11px] text-slate-600">Facebook: Nama Akun</div>
-        </div>
+        {sidebarCollapsed ? (
+          <div className="p-2 border-t border-slate-200 dark:border-slate-800 flex flex-col items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setThemeMode((prev) => nextThemeMode(prev))}
+              aria-label={`Ubah tema tampilan (saat ini: ${getThemeModeLabel(themeMode)})`}
+              title={`Tema: ${getThemeModeLabel(themeMode)} (klik untuk ganti)`}
+              className="p-2.5 rounded-md text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+            >
+              <ActiveThemeIcon className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        ) : (
+          <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                Tema Tampilan
+              </div>
+              <div
+                role="group"
+                aria-label="Pilih tema tampilan"
+                className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80"
+              >
+                {themeOptions.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = themeMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setThemeMode(opt.id)}
+                      aria-pressed={active}
+                      className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 space-y-1">
+              <div className="font-semibold text-slate-700 dark:text-slate-300">
+                Format Deskripsi Otomatis
+              </div>
+              <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                Instagram @username
+              </div>
+              <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                TikTok @username
+              </div>
+              <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                Facebook: Nama Akun
+              </div>
+            </div>
+          </div>
+        )}
       </aside>
 
       {/* Mobile Navigation Drawer */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-900/40"
+            className="fixed inset-0 bg-slate-950/55"
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative w-72 max-w-[85vw] bg-white h-full flex flex-col border-r border-slate-200 z-10">
-            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200">
+          <aside className="relative w-72 max-w-[85vw] bg-white dark:bg-[#111827] h-full flex flex-col border-r border-slate-200 dark:border-slate-800 z-10">
+            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[#1A73E8] text-white">
                   <Crop className="h-4 w-4" aria-hidden="true" />
                 </span>
-                <span className="font-bold text-sm text-slate-900">PhotoClipper</span>
+                <span className="font-bold text-sm text-slate-900 dark:text-slate-100">
+                  PhotoClipper
+                </span>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
                 aria-label="Tutup menu navigasi"
-                className="p-1.5 text-slate-500 hover:text-slate-900 rounded"
+                className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -881,8 +1010,8 @@ export default function App() {
                     }}
                     className={`w-full flex items-center justify-between px-3 py-2.5 rounded-md text-sm font-medium ${
                       isActive
-                        ? 'bg-blue-50 text-[#1558B0] font-semibold'
-                        : 'text-slate-700 hover:bg-slate-50'
+                        ? 'bg-blue-50 text-[#1558B0] dark:bg-blue-500/15 dark:text-blue-400 font-semibold'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/70'
                     }`}
                   >
                     <span className="flex items-center gap-2.5">
@@ -890,7 +1019,7 @@ export default function App() {
                       <span>{item.label}</span>
                     </span>
                     {typeof item.count === 'number' && (
-                      <span className="font-mono tabular-nums text-xs text-slate-400">
+                      <span className="font-mono tabular-nums text-xs text-slate-400 dark:text-slate-500">
                         {item.count}
                       </span>
                     )}
@@ -898,6 +1027,38 @@ export default function App() {
                 );
               })}
             </nav>
+
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                Tema Tampilan
+              </div>
+              <div
+                role="group"
+                aria-label="Pilih tema tampilan seluler"
+                className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80"
+              >
+                {themeOptions.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = themeMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setThemeMode(opt.id)}
+                      aria-pressed={active}
+                      className={`inline-flex items-center justify-center gap-1 px-2 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </aside>
         </div>
       )}
@@ -905,59 +1066,90 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Workspace Top Bar */}
-        <header className="h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-14 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Buka menu navigasi"
-              className="md:hidden p-1.5 text-slate-600 hover:text-slate-900 rounded-md"
+              className="md:hidden p-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
 
-            <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-500 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              aria-label={sidebarCollapsed ? 'Perluas panel kiri' : 'Ciutkan panel kiri'}
+              aria-expanded={!sidebarCollapsed}
+              title={sidebarCollapsed ? 'Perluas panel kiri' : 'Ciutkan panel kiri'}
+              className="hidden md:inline-flex items-center justify-center p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1A73E8]"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
+            <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-500 dark:text-slate-400 min-w-0">
               <span className="hidden sm:inline whitespace-nowrap">Ekstensi Chrome &amp; Brave</span>
-              <span className="hidden sm:inline text-slate-300" aria-hidden="true">/</span>
-              <span className="font-semibold text-slate-900 truncate">
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
+              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
                 {breadcrumbMap[activeTab]}
               </span>
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={isDownloadingZip}
-            onClick={handleDownloadZip}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-55 rounded-md transition-colors whitespace-nowrap shrink-0"
-          >
-            {isDownloadingZip ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>Unduh Ekstensi (.zip)</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setThemeMode((prev) => nextThemeMode(prev))}
+              aria-label={`Ganti tema (saat ini: ${getThemeModeLabel(themeMode)})`}
+              title={`Tema: ${getThemeModeLabel(themeMode)}`}
+              className="inline-flex items-center justify-center h-9 w-9 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1A73E8]"
+            >
+              <ActiveThemeIcon className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              disabled={isDownloadingZip}
+              onClick={handleDownloadZip}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white disabled:opacity-55 rounded-md transition-colors whitespace-nowrap shrink-0"
+            >
+              {isDownloadingZip ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>Unduh Ekstensi (.zip)</span>
+            </button>
+          </div>
         </header>
 
         {downloadNotice && (
           <div
             role="status"
-            className="bg-blue-50 border-b border-blue-200 px-6 py-2 text-xs text-[#1558B0] flex items-center justify-between"
+            className="bg-blue-50 dark:bg-blue-950/50 border-b border-blue-200 dark:border-blue-900/70 px-6 py-2 text-xs text-[#1558B0] dark:text-blue-300 flex items-center justify-between"
           >
             <span>{downloadNotice}</span>
             <button
               type="button"
               onClick={() => setDownloadNotice(null)}
               aria-label="Tutup pemberitahuan unduhan"
-              className="text-slate-500 hover:text-slate-900 ml-4"
+              className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 ml-4"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[1280px] w-full mx-auto">
+        <main
+          className={`flex-1 p-4 sm:p-6 w-full mx-auto transition-[max-width] duration-200 ${
+            sidebarCollapsed ? 'max-w-[1400px]' : 'max-w-[1280px]'
+          }`}
+        >
           {activeTab === 'simulator' && (
             <GooglePhotosSimulator
               selectedSample={selectedSample}
