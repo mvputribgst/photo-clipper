@@ -8,7 +8,7 @@ import type {
 } from '../types.ts';
 
 /**
- * Clean raw account identifier extracted from Instagram or Facebook screenshot headers.
+ * Clean raw account identifier extracted from social screenshot headers/cards.
  */
 export function sanitizeAccountName(platform: Platform, rawName: string): string {
   const trimmed = rawName
@@ -28,6 +28,28 @@ export function sanitizeAccountName(platform: Platform, rawName: string): string
     return token.replace(/[^a-zA-Z0-9._]/g, '');
   }
 
+  if (platform === 'twitter') {
+    // Twitter/X handles use letters, digits, and underscores (no dots)
+    const withoutFollow = trimmed
+      .replace(/\s*[·•]\s*(ikuti|follow|mengikuti|following|subscribe|berlangganan|\d+\s*(s|m|h|j|d|w)).*$/i, '')
+      .replace(/^@+/, '')
+      .trim();
+    const token = withoutFollow.split(/\s+/)[0] ?? '';
+    return token.replace(/[^a-zA-Z0-9_]/g, '');
+  }
+
+  if (platform === 'tinder') {
+    // Strip Tinder verified icons, distance/activity pills, and trailing adult age (e.g. "Nadia 24 ✓ · 3 km away" -> "Nadia")
+    return trimmed
+      .replace(/[✓✔✔︎☑️✅🔥✨]+/g, ' ')
+      .replace(/\s*[·•|]\s*(recently active|aktif baru-baru ini|verified|terverifikasi|\d+\s*(km|kilometer|miles?|mi)\b).*$/i, '')
+      .replace(/\s+(recently active|aktif baru-baru ini|lives in\b|tinggal di\b|\d+\s*(km|kilometer|miles?|mi)\s*(away|dari sini)?).*$/i, '')
+      .replace(/(?:,\s*|\s+)(?:1[89]|[2-8]\d)(?:\s|$).*$/, '')
+      .replace(/[^a-zA-Z0-9\s.'-]+/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
   if (platform === 'facebook') {
     // Strip trailing Facebook UI tokens such as "· Ikuti", "· Follow", "bersama ..."
     return trimmed
@@ -40,9 +62,12 @@ export function sanitizeAccountName(platform: Platform, rawName: string): string
 }
 
 /**
- * Format description text strictly according to the user specification:
+ * Format description text strictly according to platform conventions:
  * - Instagram -> "Instagram @username"
+ * - TikTok    -> "TikTok @username"
+ * - Twitter/X -> "X @username"
  * - Facebook  -> "Facebook: Nama Akun"
+ * - Tinder    -> "Tinder: Nama"
  */
 export function formatPhotoDescription(
   platform: Platform,
@@ -65,7 +90,11 @@ export function formatPhotoDescription(
           ? 'Username Instagram tidak dapat dibaca dari header postingan.'
           : platform === 'tiktok'
             ? 'Username TikTok tidak dapat dibaca dari layar.'
-            : 'Nama akun Facebook tidak dapat dibaca dari header postingan.',
+            : platform === 'twitter'
+              ? 'Username X (Twitter) tidak dapat dibaca dari header postingan.'
+              : platform === 'tinder'
+                ? 'Nama profil Tinder tidak dapat dibaca dari kartu foto.'
+                : 'Nama akun Facebook tidak dapat dibaca dari header postingan.',
       ),
     };
   }
@@ -83,6 +112,22 @@ export function formatPhotoDescription(
       ok: true,
       cleanAccount,
       text: `TikTok @${cleanAccount}`,
+    };
+  }
+
+  if (platform === 'twitter') {
+    return {
+      ok: true,
+      cleanAccount,
+      text: `X @${cleanAccount}`,
+    };
+  }
+
+  if (platform === 'tinder') {
+    return {
+      ok: true,
+      cleanAccount,
+      text: `Tinder: ${cleanAccount}`,
     };
   }
 
@@ -166,9 +211,9 @@ const ERROR_CATALOG: Record<ErrorCode, Omit<StructuredError, 'code'>> = {
     recovery: 'Tunggu gambar tampil sempurna atau muat ulang halaman Google Photos, lalu coba lagi.',
   },
   ERR_NOT_SOCIAL_SCREENSHOT: {
-    title: 'Bukan Screenshot Postingan Instagram / Facebook',
-    detail: 'Tidak terdeteksi bingkai UI postingan Instagram atau Facebook yang dapat dipotong secara aman.',
-    recovery: 'Pastikan gambar yang dibuka adalah screenshot utuh postingan Instagram atau Facebook, bukan foto kamera biasa.',
+    title: 'Bukan Screenshot Postingan Media Sosial',
+    detail: 'Tidak terdeteksi bingkai UI Instagram, Facebook, TikTok, X (Twitter), atau Tinder yang dapat dipotong secara aman.',
+    recovery: 'Pastikan gambar yang dibuka adalah screenshot utuh dari aplikasi media sosial, bukan foto kamera biasa.',
   },
   ERR_USERNAME_NOT_FOUND: {
     title: 'Username / Nama Akun Tidak Terbaca',

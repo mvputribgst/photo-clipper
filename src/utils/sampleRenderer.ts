@@ -206,6 +206,151 @@ export async function renderSampleToCanvas(
     // Bottom gray card separator
     ctx.fillStyle = divider;
     ctx.fillRect(0, afterY + 66, W, 10);
+  } else if (sample.platform === 'twitter') {
+    const photoX = Math.round(sample.expectedCropBox.x * W);
+    const photoW = Math.round(sample.expectedCropBox.width * W);
+
+    // X / Twitter top navigation bar ("←  Post")
+    ctx.fillStyle = textPrimary;
+    ctx.font = '700 20px system-ui, -apple-system, sans-serif';
+    ctx.fillText('←   Post', 22, 78);
+
+    ctx.fillStyle = divider;
+    ctx.fillRect(0, 92, W, 1);
+
+    // Tweet author row (avatar + Display Name + @handle + Follow pill)
+    const headerY = 110;
+    ctx.beginPath();
+    ctx.arc(42, headerY + 20, 20, 0, Math.PI * 2);
+    ctx.fillStyle = '#1D9BF0';
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 14px system-ui, sans-serif';
+    ctx.fillText('RK', 31, headerY + 25);
+
+    ctx.fillStyle = textPrimary;
+    ctx.font = '700 16px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Ruang Kopi ID', 74, headerY + 16);
+
+    ctx.fillStyle = textMuted;
+    ctx.font = '400 14px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`@${sample.accountName}`, 74, headerY + 36);
+
+    // Tweet text above photo
+    ctx.fillStyle = textPrimary;
+    ctx.font = '400 16px system-ui, -apple-system, sans-serif';
+    ctx.fillText(sample.caption.slice(0, 48), 22, headerY + 78);
+    if (sample.caption.length > 48) {
+      ctx.fillText(sample.caption.slice(48), 22, headerY + 102);
+    }
+
+    // Embedded photo inside tweet card
+    drawCover(ctx, img, photoX, photoY, photoW, photoH);
+
+    // Timestamp + Views + Engagement row below photo
+    const afterY = photoY + photoH + 30;
+    ctx.fillStyle = textMuted;
+    ctx.font = '400 13px system-ui, -apple-system, sans-serif';
+    ctx.fillText(sample.timeAgo, 22, afterY);
+
+    ctx.fillStyle = divider;
+    ctx.fillRect(22, afterY + 16, W - 44, 1);
+
+    ctx.fillStyle = textMuted;
+    ctx.font = '500 13px system-ui, -apple-system, sans-serif';
+    ctx.fillText(sample.likes, 22, afterY + 42);
+
+    ctx.fillStyle = divider;
+    ctx.fillRect(22, afterY + 58, W - 44, 1);
+
+    // Bottom X nav bar
+    ctx.fillStyle = divider;
+    ctx.fillRect(0, H - 64, W, 1);
+    const xNav = ['Beranda', 'Cari', 'Grok', 'Notifikasi'];
+    ctx.fillStyle = textMuted;
+    ctx.font = '500 12px system-ui, sans-serif';
+    xNav.forEach((label, idx) => {
+      ctx.fillText(label, 38 + idx * 124, H - 26);
+    });
+  } else if (sample.platform === 'tinder') {
+    const photoX = Math.round(sample.expectedCropBox.x * W);
+    const photoW = Math.round(sample.expectedCropBox.width * W);
+
+    // Tinder top header bar (coral-pink brand wordmark)
+    ctx.fillStyle = '#FE3C72';
+    ctx.font = '800 26px system-ui, -apple-system, sans-serif';
+    ctx.fillText('tinder', 24, 84);
+
+    // Profile photo card
+    drawCover(ctx, img, photoX, photoY, photoW, photoH);
+
+    // Top photo pagination indicator strips inside card
+    const segCount = 4;
+    const segGap = 6;
+    const segW = (photoW - 28 - segGap * (segCount - 1)) / segCount;
+    for (let s = 0; s < segCount; s++) {
+      ctx.fillStyle = s === 0 ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.35)';
+      ctx.fillRect(photoX + 14 + s * (segW + segGap), photoY + 10, segW, 4);
+    }
+
+    // Bottom dark gradient scrim + Name/Age overlay inside card
+    const scrimH = 148;
+    const scrimGrad = ctx.createLinearGradient(0, photoY + photoH - scrimH, 0, photoY + photoH);
+    scrimGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    scrimGrad.addColorStop(0.55, 'rgba(0,0,0,0.58)');
+    scrimGrad.addColorStop(1, 'rgba(0,0,0,0.88)');
+    ctx.fillStyle = scrimGrad;
+    ctx.fillRect(photoX, photoY + photoH - scrimH, photoW, scrimH);
+
+    ctx.fillStyle = '#22C55E';
+    ctx.beginPath();
+    ctx.arc(photoX + 26, photoY + photoH - 96, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillText(sample.likes || 'Recently Active', photoX + 38, photoY + photoH - 92);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 30px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`${sample.accountName} ${sample.timeAgo || '24'}`, photoX + 20, photoY + photoH - 54);
+
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = '400 14px system-ui, -apple-system, sans-serif';
+    ctx.fillText(sample.caption, photoX + 20, photoY + photoH - 26);
+
+    // 5 circular colored Tinder action buttons below card
+    const btnY = photoY + photoH + 54;
+    const buttons = [
+      { x: 78, r: 22, stroke: '#F59E0B', sym: '↺' },
+      { x: 168, r: 28, stroke: '#F43F5E', sym: '✕' },
+      { x: 270, r: 22, stroke: '#38BDF8', sym: '★' },
+      { x: 372, r: 28, stroke: '#10B981', sym: '♥' },
+      { x: 462, r: 22, stroke: '#A855F7', sym: '⚡' },
+    ];
+    for (const b of buttons) {
+      ctx.beginPath();
+      ctx.arc(b.x, btnY, b.r, 0, Math.PI * 2);
+      ctx.fillStyle = '#181B20';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = b.stroke;
+      ctx.stroke();
+      ctx.fillStyle = b.stroke;
+      ctx.font = '700 18px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(b.sym, b.x, btnY + 6);
+    }
+    ctx.textAlign = 'start';
+
+    // Bottom Tinder tab bar
+    ctx.fillStyle = divider;
+    ctx.fillRect(0, H - 56, W, 1);
+    const tNav = ['Tinder', 'Explore', 'Likes', 'Chat', 'Profil'];
+    ctx.fillStyle = textMuted;
+    ctx.font = '500 12px system-ui, sans-serif';
+    tNav.forEach((label, idx) => {
+      ctx.fillText(label, 32 + idx * 102, H - 22);
+    });
   }
 
   return { width: W, height: H };

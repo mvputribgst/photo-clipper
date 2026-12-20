@@ -52,13 +52,13 @@ function paintCircle(
   }
 }
 
-test('planLocalUsernameRois anchors post_header + post_caption for feed screenshots and story_header for tall Stories', () => {
+test('planLocalUsernameRois anchors post_header, tweet_header, post_caption, card_overlay_bottom, and story_header cleanly', () => {
   const feedRois = planLocalUsernameRois({ x: 0, y: 0.2, width: 1, height: 0.56 });
-  assert.deepEqual(
-    feedRois.map((r) => r.zone),
-    ['post_header', 'post_caption'],
-  );
-  const header = feedRois[0];
+  assert.ok(feedRois.some((r) => r.zone === 'post_header'));
+  assert.ok(feedRois.some((r) => r.zone === 'tweet_header'));
+  assert.ok(feedRois.some((r) => r.zone === 'post_caption'));
+  assert.ok(feedRois.some((r) => r.zone === 'card_overlay_bottom'));
+  const header = feedRois.find((r) => r.zone === 'post_header')!;
   assert.ok(header.y >= 0.1 && header.y + header.height < 0.2, 'post_header must sit directly above cropBox.y');
 
   const storyRois = planLocalUsernameRois({ x: 0, y: 0.04, width: 1, height: 0.83 });
@@ -227,4 +227,65 @@ test('parseLocalUsernameFromOcr extracts Instagram Story header with timestamp c
   assert.equal(res.found, true);
   assert.equal(res.source, 'story_header');
   assert.equal(res.formattedDescription, 'Instagram @senja.studio');
+});
+
+test('parseLocalUsernameFromOcr extracts Twitter/X @handle from tweet_header (Post Detail & Timeline)', () => {
+  const postDetail = parseLocalUsernameFromOcr([
+    {
+      zone: 'tweet_header',
+      text: 'Ruang Kopi ID\n@ruang_kopi',
+    },
+    {
+      zone: 'post_header',
+      text: 'Sudut kerja paling tenang buat ngopi pagi.',
+    },
+  ]);
+  assert.equal(postDetail.found, true);
+  assert.equal(postDetail.platform, 'twitter');
+  assert.equal(postDetail.source, 'tweet_header');
+  assert.equal(postDetail.formattedDescription, 'X @ruang_kopi');
+
+  const timeline = parseLocalUsernameFromOcr([
+    {
+      zone: 'tweet_header',
+      text: 'Raka Pratama @rakapratama · 3h\nPagi cerah di Bandung!',
+    },
+  ]);
+  assert.equal(timeline.found, true);
+  assert.equal(timeline.platform, 'twitter');
+  assert.equal(timeline.formattedDescription, 'X @rakapratama');
+});
+
+test('parseLocalUsernameFromOcr extracts Tinder profile name from Swipe Deck card_overlay_bottom and Expanded Profile post_caption', () => {
+  const swipeDeck = parseLocalUsernameFromOcr([
+    {
+      zone: 'card_overlay_bottom',
+      text: 'Recently Active\nNadia 24\n3 km away',
+    },
+  ]);
+  assert.equal(swipeDeck.found, true);
+  assert.equal(swipeDeck.platform, 'tinder');
+  assert.equal(swipeDeck.source, 'card_overlay_bottom');
+  assert.equal(swipeDeck.formattedDescription, 'Tinder: Nadia');
+
+  const expandedProfile = parseLocalUsernameFromOcr([
+    {
+      zone: 'post_caption',
+      text: 'Clarissa 26\nLives in Jakarta · 4 km away',
+    },
+  ]);
+  assert.equal(expandedProfile.found, true);
+  assert.equal(expandedProfile.platform, 'tinder');
+  assert.equal(expandedProfile.source, 'post_caption');
+  assert.equal(expandedProfile.formattedDescription, 'Tinder: Clarissa');
+});
+
+test('parseLocalUsernameFromOcr rejects non-Tinder calendar/random text inside card_overlay_bottom', () => {
+  const dateText = parseLocalUsernameFromOcr([
+    {
+      zone: 'card_overlay_bottom',
+      text: 'Dec 24\nCoffee Shop Promo',
+    },
+  ]);
+  assert.equal(dateText.found, false);
 });

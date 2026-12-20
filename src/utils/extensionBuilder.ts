@@ -13,7 +13,7 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.8.0';
+export const EXTENSION_VERSION = '1.9.0';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -56,7 +56,7 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     name: 'PhotoClipper — Auto Crop Google Photos',
     version: EXTENSION_VERSION,
     description:
-      'Potong otomatis hasil screenshot Instagram/Facebook langsung di Google Photos dan tulis deskripsi akun secara otomatis.',
+      'Potong otomatis hasil screenshot Instagram, Facebook, TikTok, X (Twitter), dan Tinder langsung di Google Photos beserta deskripsi akun otomatis.',
     permissions: ['activeTab', 'storage', 'scripting', 'offscreen'],
     content_security_policy: {
       extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
@@ -1199,6 +1199,25 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       const handle = cleaned.replace(/^@+/, '').split(/\\s+/)[0].replace(/[^a-zA-Z0-9._]/g, '');
       return handle.length >= 2 ? 'TikTok @' + handle : null;
     }
+    if (platform === 'twitter') {
+      const handle = cleaned
+        .replace(/\\s*[·•]\\s*(subscribe|berlangganan|\\d+\\s*(s|m|h|j|d|w)).*$/i, '')
+        .replace(/^@+/, '')
+        .split(/\\s+/)[0]
+        .replace(/[^a-zA-Z0-9_]/g, '');
+      return handle.length >= 2 ? 'X @' + handle : null;
+    }
+    if (platform === 'tinder') {
+      const name = cleaned
+        .replace(/[✓✔✔︎☑️✅🔥✨]+/g, ' ')
+        .replace(/\\s*[·•|]\\s*(recently active|aktif baru-baru ini|verified|terverifikasi|\\d+\\s*(km|kilometer|miles?|mi)\\b).*$/i, '')
+        .replace(/\\s+(recently active|aktif baru-baru ini|lives in\\b|tinggal di\\b|\\d+\\s*(km|kilometer|miles?|mi)\\s*(away|dari sini)?).*$/i, '')
+        .replace(/(?:,\\s*|\\s+)(?:1[89]|[2-8]\\d)(?:\\s|$).*$/, '')
+        .replace(/[^a-zA-Z0-9\\s.'-]+/g, ' ')
+        .replace(/\\s{2,}/g, ' ')
+        .trim();
+      return name.length >= 2 ? 'Tinder: ' + name : null;
+    }
     if (platform === 'facebook') {
       return 'Facebook: ' + cleaned;
     }
@@ -1217,12 +1236,15 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
   ];
 
   const UI_NOISE_EXACT = new Set([
-    'instagram', 'facebook', 'tiktok', 'reels', 'stories', 'story',
+    'instagram', 'facebook', 'tiktok', 'twitter', 'tinder', 'reels', 'stories', 'story',
     'beranda', 'home', 'explore', 'jelajahi', 'cari', 'search', 'profil', 'profile',
     'sponsored', 'bersponsor', 'iklan', 'ad', 'ads', 'ikuti', 'follow', 'mengikuti', 'following',
     'disarankan', 'suggested', 'original', 'audio', 'live', 'suka', 'likes', 'like',
     'komentar', 'comments', 'bagikan', 'share', 'teman', 'friends', 'untuk', 'for', 'you',
     'inbox', 'kotak', 'masuk', 'kirim', 'pesan', 'send', 'message',
+    'post', 'posts', 'repost', 'reposted', 'retweet', 'reply', 'replies', 'bookmark',
+    'views', 'tayangan', 'grok', 'subscribe', 'berlangganan', 'matches', 'match',
+    'super', 'boost', 'rewind', 'nope', 'verified', 'terverifikasi', 'about', 'tentang', 'passions', 'minat',
   ]);
 
   const UI_NOISE_PHRASES = [
@@ -1246,9 +1268,30 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     /^add a? ?comment/i,
     /^for you$/i,
     /^untuk anda$/i,
-    /^\\d[\\d.,\\s]*(k|m|rb|jt)?\\s*(suka|likes?|komentar|comments?|tayangan|views?)\\b/i,
+    /^recently active/i,
+    /^aktif baru-baru ini/i,
+    /^active today/i,
+    /^lives in\\b/i,
+    /^tinggal di\\b/i,
+    /^reposted$/i,
+    /^diposting ulang/i,
+    /^show more$/i,
+    /^tampilkan lebih banyak/i,
+    /^translate post/i,
+    /^terjemahkan postingan/i,
+    /^\\d+\\s*(km|kilometer|miles?|mi)\\s*(away|dari sini)?\\b/i,
+    /^\\d[\\d.,\\s]*(k|m|rb|jt)?\\s*(suka|likes?|komentar|comments?|tayangan|views?|reposts?|replies?)\\b/i,
     /^\\d{1,2}[:.]\\d{2}\\b/,
   ];
+
+  const CALENDAR_NON_NAMES = new Set([
+    'jan', 'feb', 'mar', 'apr', 'may', 'mei', 'jun', 'jul', 'aug', 'agu', 'sep', 'oct', 'okt', 'nov', 'dec', 'des',
+    'january', 'february', 'march', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+    'januari', 'februari', 'maret', 'agustus', 'oktober', 'desember',
+    'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun',
+    'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu', 'minggu',
+    'part', 'day', 'hari', 'episode', 'chapter', 'page', 'room', 'floor', 'level', 'no', 'top',
+  ]);
 
   const COMMON_CAPTION_NON_HANDLES = new Set([
     'the', 'this', 'that', 'with', 'from', 'just', 'when', 'what', 'your', 'have', 'more',
@@ -1280,6 +1323,23 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       }
     }
 
+    if (topBar >= 0.16) {
+      const upperTop = Math.max(0.042, topBar - 0.23);
+      const upperBottom = Math.max(upperTop + 0.04, topBar - 0.072);
+      const upperHeight = upperBottom - upperTop;
+      if (upperHeight >= 0.04) {
+        rois.push({
+          zone: 'tweet_header',
+          x: 0.04,
+          y: Number(upperTop.toFixed(4)),
+          width: 0.9,
+          height: Number(upperHeight.toFixed(4)),
+          fullStripY: Number(upperTop.toFixed(4)),
+          fullStripHeight: Number(upperHeight.toFixed(4)),
+        });
+      }
+    }
+
     if (bottomBar >= 0.095 && bottomEdge <= 0.905) {
       const capTop = Math.min(0.875, bottomEdge + 0.042);
       const capHeight = Math.min(0.11, Math.max(0, 0.945 - capTop));
@@ -1290,6 +1350,20 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
           y: Number(capTop.toFixed(4)),
           width: 0.72,
           height: Number(capHeight.toFixed(4)),
+        });
+      }
+    }
+
+    if (cropBox.height >= 0.52 && bottomBar >= 0.08) {
+      const ovTop = Math.max(cropBox.y + 0.3, bottomEdge - 0.175);
+      const ovHeight = Math.max(0.06, bottomEdge - ovTop - 0.01);
+      if (ovHeight >= 0.055 && ovTop + ovHeight <= 1) {
+        rois.push({
+          zone: 'card_overlay_bottom',
+          x: Number(Math.max(0, cropBox.x + 0.015).toFixed(4)),
+          y: Number(ovTop.toFixed(4)),
+          width: Number(Math.min(0.75, Math.max(0.25, cropBox.width * 0.78)).toFixed(4)),
+          height: Number(ovHeight.toFixed(4)),
         });
       }
     }
@@ -1446,6 +1520,89 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     return false;
   }
 
+  function isLikelyTwitterHandle(token) {
+    const clean = String(token || '').replace(/^@+/, '').replace(/[,:;!?·•]+$/, '');
+    if (clean.length < 2 || clean.length > 15) return false;
+    if (!/^[a-zA-Z0-9_]+$/.test(clean)) return false;
+    const letters = clean.replace(/[^a-zA-Z]/g, '');
+    if (letters.length < 2) return false;
+    if (UI_NOISE_EXACT.has(clean.toLowerCase())) return false;
+    return true;
+  }
+
+  function extractTwitterHeaderCandidate(region, platformHint) {
+    if (platformHint === 'instagram' || platformHint === 'facebook' || platformHint === 'tinder' || platformHint === 'tiktok') {
+      return null;
+    }
+    const rawLines = Array.isArray(region.lines) && region.lines.length > 0
+      ? region.lines.map((l) => String(l.text || ''))
+      : String(region.text || '').split(/\\r?\\n/);
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i].trim();
+      if (!line) continue;
+      const match = line.match(/(?:^|\\s)@([a-zA-Z0-9_]{2,15})(?=\\s|[·•|]|$)/);
+      if (!match) continue;
+      const handle = match[1];
+      if (!isLikelyTwitterHandle(handle)) continue;
+      const isLineStartHandle = /^@[a-zA-Z0-9_]{2,15}(\\s*[·•|]\\s*.*)?$/.test(line);
+      const hasDisplayPrefix = /^[A-Za-z0-9][^\\n@]{1,36}\\s+@[a-zA-Z0-9_]{2,15}/.test(line);
+      const hasTimeCue = /[·•]\\s*\\d+\\s*(s|m|h|j|d|w|hr|jam|mnt)\\b/i.test(line);
+      if (platformHint === 'twitter' || isLineStartHandle || hasDisplayPrefix || hasTimeCue) {
+        return {
+          platform: 'twitter',
+          accountName: handle,
+          confidence: platformHint === 'twitter' || hasTimeCue || isLineStartHandle ? 0.9 : 0.84,
+        };
+      }
+    }
+    return null;
+  }
+
+  function hasTinderContextCue(text) {
+    return /\\b(tinder|recently active|aktif baru-baru ini|active today|km away|kilometer|miles? away|lives in|tinggal di|about me|tentang saya|passions|verified|terverifikasi)\\b/i.test(String(text || ''));
+  }
+
+  function extractTinderProfileCandidate(region, platformHint, allowStandaloneWithHint) {
+    if (platformHint === 'instagram' || platformHint === 'facebook' || platformHint === 'tiktok' || platformHint === 'twitter') {
+      return null;
+    }
+    const rawLines = Array.isArray(region.lines) && region.lines.length > 0
+      ? region.lines.map((l) => String(l.text || ''))
+      : String(region.text || '').split(/\\r?\\n/);
+    const fullText = rawLines.join('\\n');
+    const hasCue = hasTinderContextCue(fullText) || platformHint === 'tinder';
+
+    for (let i = 0; i < rawLines.length; i++) {
+      const cleaned = rawLines[i].replace(/[✓✔✔︎☑️✅🔥✨|•·]+/g, ' ').replace(/\\s+/g, ' ').trim();
+      if (!cleaned || isOcrNoiseLine(cleaned)) continue;
+      const ageMatch = cleaned.match(/^([A-Z][a-zA-Z'’-]{1,20}(?:\\s+[A-Z][a-zA-Z'’-]{1,18})?)\\s*,?\\s+(1[89]|[2-7]\\d)(?:\\s|$)/);
+      if (ageMatch) {
+        const candidateName = ageMatch[1].trim();
+        const firstWordLower = candidateName.split(/\\s+/)[0].toLowerCase();
+        if (!UI_NOISE_EXACT.has(firstWordLower) && !CALENDAR_NON_NAMES.has(firstWordLower) && !COMMON_CAPTION_NON_HANDLES.has(firstWordLower)) {
+          return {
+            platform: 'tinder',
+            accountName: candidateName,
+            confidence: hasCue ? 0.9 : 0.84,
+          };
+        }
+      }
+    }
+
+    if (allowStandaloneWithHint && platformHint === 'tinder') {
+      for (let i = 0; i < rawLines.length; i++) {
+        const cleaned = rawLines[i].replace(/[✓✔✔︎☑️✅🔥✨|•·]+/g, ' ').replace(/[^a-zA-Z\\s'’-]/g, ' ').replace(/\\s+/g, ' ').trim();
+        if (!cleaned || isOcrNoiseLine(cleaned)) continue;
+        const words = cleaned.split(/\\s+/).filter(Boolean);
+        const firstLower = (words[0] || '').toLowerCase();
+        if (words.length >= 1 && words.length <= 2 && cleaned.length >= 2 && cleaned.length <= 26 && /^[A-Z]/.test(cleaned) && !UI_NOISE_EXACT.has(firstLower) && !CALENDAR_NON_NAMES.has(firstLower)) {
+          return { platform: 'tinder', accountName: cleaned, confidence: 0.78 };
+        }
+      }
+    }
+    return null;
+  }
+
   function parseLocalUsernameFromOcr(regions, options) {
     const opts = options || {};
     const platformHint = opts.platformHint || 'unknown';
@@ -1453,7 +1610,9 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     const list = Array.isArray(regions) ? regions : [];
 
     const headerRegion = list.find((r) => r && r.zone === 'post_header');
+    const tweetHeaderRegion = list.find((r) => r && r.zone === 'tweet_header');
     const captionRegion = list.find((r) => r && r.zone === 'post_caption');
+    const cardOverlayRegion = list.find((r) => r && r.zone === 'card_overlay_bottom');
     const storyRegion = list.find((r) => r && r.zone === 'story_header');
 
     let headerCandidate = null;
@@ -1465,58 +1624,62 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       if (headerRegion.storiesTrayDetected || hasStoriesTrayTextCue(headerRegion.text || '', headerLines)) {
         rejectedStoriesTray = true;
       } else {
-        const cleanedLines = headerLines
-          .map((l) => String(l.text || '').replace(/[|•·]/g, ' · ').replace(/\\s+/g, ' ').trim())
-          .filter((l) => !isOcrNoiseLine(l));
-        if (cleanedLines.length > 0) {
-          const firstLine = cleanedLines[0]
-            .replace(/\\s*[·•]\\s*(ikuti|follow|mengikuti|following|sponsored|bersponsor).*$/i, '')
-            .replace(/\\s+(ikuti|follow|mengikuti|following)\\s*$/i, '')
-            .replace(/\\s*[·•]\\s*\\d+\\s*(s|m|h|j|d|w|hr|jam|mnt|hari)\\b.*$/i, '')
-            .replace(/\\s*[©®✓✔]+\\s*$/g, '')
-            .replace(/\\s+\\.\\.\\.\\s*$/g, '')
-            .trim();
-          if (firstLine && !isOcrNoiseLine(firstLine)) {
-            const words = firstLine.split(/\\s+/).filter(Boolean);
-            const firstTokenRaw = words.length ? words[0].replace(/^[^a-zA-Z0-9@_]+|[^a-zA-Z0-9._]+$/g, '') : '';
-            const firstTokenLower = firstTokenRaw.toLowerCase();
+        headerCandidate = extractTwitterHeaderCandidate(headerRegion, platformHint);
 
-            if (platformHint === 'tiktok' || firstTokenRaw.startsWith('@')) {
-              const cleanHandle = firstTokenLower.replace(/^@+/, '');
-              if (isLikelyInstagramHandle(cleanHandle)) {
-                headerCandidate = { platform: platformHint === 'instagram' ? 'instagram' : 'tiktok', accountName: cleanHandle, confidence: 0.84 };
+        if (!headerCandidate) {
+          const cleanedLines = headerLines
+            .map((l) => String(l.text || '').replace(/[|•·]/g, ' · ').replace(/\\s+/g, ' ').trim())
+            .filter((l) => !isOcrNoiseLine(l));
+          if (cleanedLines.length > 0) {
+            const firstLine = cleanedLines[0]
+              .replace(/\\s*[·•]\\s*(ikuti|follow|mengikuti|following|sponsored|bersponsor).*$/i, '')
+              .replace(/\\s+(ikuti|follow|mengikuti|following)\\s*$/i, '')
+              .replace(/\\s*[·•]\\s*\\d+\\s*(s|m|h|j|d|w|hr|jam|mnt|hari)\\b.*$/i, '')
+              .replace(/\\s*[©®✓✔]+\\s*$/g, '')
+              .replace(/\\s+\\.\\.\\.\\s*$/g, '')
+              .trim();
+            if (firstLine && !isOcrNoiseLine(firstLine)) {
+              const words = firstLine.split(/\\s+/).filter(Boolean);
+              const firstTokenRaw = words.length ? words[0].replace(/^[^a-zA-Z0-9@_]+|[^a-zA-Z0-9._]+$/g, '') : '';
+              const firstTokenLower = firstTokenRaw.toLowerCase();
+
+              if (platformHint === 'tiktok' || firstTokenRaw.startsWith('@')) {
+                const cleanHandle = firstTokenLower.replace(/^@+/, '');
+                if (isLikelyInstagramHandle(cleanHandle)) {
+                  headerCandidate = { platform: platformHint === 'instagram' ? 'instagram' : 'tiktok', accountName: cleanHandle, confidence: 0.84 };
+                }
               }
-            }
 
-            if (!headerCandidate && platformHint !== 'facebook') {
-              const hasLowerShape =
-                isLikelyInstagramHandle(firstTokenRaw) &&
-                (firstTokenRaw === firstTokenLower || /[._]/.test(firstTokenRaw)) &&
-                (words.length === 1 || /^(ikuti|follow|mengikuti|following|\\d+[smhjdw]|·|•|\\.\\.\\.)$/i.test(words[1]) || platformHint === 'instagram');
-              if (hasLowerShape) {
-                headerCandidate = { platform: 'instagram', accountName: firstTokenLower, confidence: /[._]/.test(firstTokenLower) ? 0.88 : 0.8 };
+              if (!headerCandidate && platformHint !== 'facebook' && platformHint !== 'tinder') {
+                const hasLowerShape =
+                  isLikelyInstagramHandle(firstTokenRaw) &&
+                  (firstTokenRaw === firstTokenLower || /[._]/.test(firstTokenRaw)) &&
+                  (words.length === 1 || /^(ikuti|follow|mengikuti|following|\\d+[smhjdw]|·|•|\\.\\.\\.)$/i.test(words[1]) || platformHint === 'instagram');
+                if (hasLowerShape) {
+                  headerCandidate = { platform: 'instagram', accountName: firstTokenLower, confidence: /[._]/.test(firstTokenLower) ? 0.88 : 0.8 };
+                }
               }
-            }
 
-            if (!headerCandidate) {
-              const fbCandidate = firstLine
-                .replace(/^[^a-zA-Z0-9]+/, '')
-                .replace(/\\s+\\d+\\s*(m|h|j|d|hr|jam|mnt|hari)\\b.*$/i, '')
-                .replace(/[^a-zA-Z0-9\\s.&'-]+/g, ' ')
-                .replace(/\\s+/g, ' ')
-                .trim();
-              const fbWords = fbCandidate.split(/\\s+/).filter(Boolean);
-              const looksDisplay =
-                fbCandidate.length >= 3 &&
-                fbCandidate.length <= 45 &&
-                fbWords.length >= 1 &&
-                fbWords.length <= 5 &&
-                /[A-Za-z]{2,}/.test(fbCandidate) &&
-                !isOcrNoiseLine(fbCandidate);
-              if (looksDisplay && (platformHint === 'facebook' || (fbWords.length >= 2 && /[A-Z]/.test(fbCandidate[0])))) {
-                headerCandidate = { platform: 'facebook', accountName: fbCandidate, confidence: platformHint === 'facebook' ? 0.84 : 0.74 };
-              } else if (platformHint === 'instagram' && isLikelyInstagramHandle(firstTokenLower)) {
-                headerCandidate = { platform: 'instagram', accountName: firstTokenLower, confidence: 0.78 };
+              if (!headerCandidate) {
+                const fbCandidate = firstLine
+                  .replace(/^[^a-zA-Z0-9]+/, '')
+                  .replace(/\\s+\\d+\\s*(m|h|j|d|hr|jam|mnt|hari)\\b.*$/i, '')
+                  .replace(/[^a-zA-Z0-9\\s.&'-]+/g, ' ')
+                  .replace(/\\s+/g, ' ')
+                  .trim();
+                const fbWords = fbCandidate.split(/\\s+/).filter(Boolean);
+                const looksDisplay =
+                  fbCandidate.length >= 3 &&
+                  fbCandidate.length <= 45 &&
+                  fbWords.length >= 1 &&
+                  fbWords.length <= 5 &&
+                  /[A-Za-z]{2,}/.test(fbCandidate) &&
+                  !isOcrNoiseLine(fbCandidate);
+                if (looksDisplay && platformHint !== 'tinder' && platformHint !== 'twitter' && (platformHint === 'facebook' || (fbWords.length >= 2 && /[A-Z]/.test(fbCandidate[0])))) {
+                  headerCandidate = { platform: 'facebook', accountName: fbCandidate, confidence: platformHint === 'facebook' ? 0.84 : 0.74 };
+                } else if (platformHint === 'instagram' && isLikelyInstagramHandle(firstTokenLower)) {
+                  headerCandidate = { platform: 'instagram', accountName: firstTokenLower, confidence: 0.78 };
+                }
               }
             }
           }
@@ -1524,26 +1687,43 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       }
     }
 
+    let tweetHeaderCandidate = null;
+    if (tweetHeaderRegion) {
+      const tweetLines = Array.isArray(tweetHeaderRegion.lines) && tweetHeaderRegion.lines.length > 0
+        ? tweetHeaderRegion.lines
+        : String(tweetHeaderRegion.text || '').split(/\\r?\\n/).map((text) => ({ text }));
+      if (tweetHeaderRegion.storiesTrayDetected || hasStoriesTrayTextCue(tweetHeaderRegion.text || '', tweetLines)) {
+        rejectedStoriesTray = true;
+      } else {
+        tweetHeaderCandidate = extractTwitterHeaderCandidate(tweetHeaderRegion, platformHint);
+      }
+    }
+
     let captionCandidate = null;
-    if (captionRegion && platformHint !== 'facebook') {
-      const capLines = Array.isArray(captionRegion.lines) && captionRegion.lines.length > 0
-        ? captionRegion.lines.map((l) => l.text)
-        : String(captionRegion.text || '').split(/\\r?\\n/);
-      for (let i = 0; i < capLines.length; i++) {
-        const line = String(capLines[i] || '').trim();
-        if (!line || isOcrNoiseLine(line)) continue;
-        if (/^(disukai|liked)\\b/i.test(line)) continue;
-        const tokens = line.split(/\\s+/).filter(Boolean);
-        if (tokens.length < 2) continue;
-        const firstToken = tokens[0].replace(/^@+/, '').replace(/[^a-zA-Z0-9._]/g, '');
-        if (
-          firstToken === firstToken.toLowerCase() &&
-          isLikelyInstagramHandle(firstToken) &&
-          !COMMON_CAPTION_NON_HANDLES.has(firstToken) &&
-          (/[._0-9]/.test(firstToken) || firstToken.length >= 5)
-        ) {
-          captionCandidate = { platform: 'instagram', accountName: firstToken, confidence: /[._]/.test(firstToken) ? 0.82 : 0.7 };
-          break;
+    if (captionRegion) {
+      const tinderCap = extractTinderProfileCandidate(captionRegion, platformHint, false);
+      if (tinderCap && (platformHint === 'tinder' || hasTinderContextCue(captionRegion.text || ''))) {
+        captionCandidate = tinderCap;
+      } else if (platformHint !== 'facebook' && platformHint !== 'tinder' && platformHint !== 'twitter') {
+        const capLines = Array.isArray(captionRegion.lines) && captionRegion.lines.length > 0
+          ? captionRegion.lines.map((l) => l.text)
+          : String(captionRegion.text || '').split(/\\r?\\n/);
+        for (let i = 0; i < capLines.length; i++) {
+          const line = String(capLines[i] || '').trim();
+          if (!line || isOcrNoiseLine(line)) continue;
+          if (/^(disukai|liked)\\b/i.test(line)) continue;
+          const tokens = line.split(/\\s+/).filter(Boolean);
+          if (tokens.length < 2) continue;
+          const firstToken = tokens[0].replace(/^@+/, '').replace(/[^a-zA-Z0-9._]/g, '');
+          if (
+            firstToken === firstToken.toLowerCase() &&
+            isLikelyInstagramHandle(firstToken) &&
+            !COMMON_CAPTION_NON_HANDLES.has(firstToken) &&
+            (/[._0-9]/.test(firstToken) || firstToken.length >= 5)
+          ) {
+            captionCandidate = { platform: 'instagram', accountName: firstToken, confidence: /[._]/.test(firstToken) ? 0.82 : 0.7 };
+            break;
+          }
         }
       }
     }
@@ -1560,6 +1740,22 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
           rejectedStoriesTray,
           confidence: 0.95,
           reasoning: 'Username "' + desc + '" terkonfirmasi lokal di header postingan dan awal caption.',
+        };
+      }
+    }
+
+    if (tweetHeaderCandidate && (!headerCandidate || headerCandidate.confidence < tweetHeaderCandidate.confidence)) {
+      const desc = formatDescription(tweetHeaderCandidate.platform, tweetHeaderCandidate.accountName);
+      if (desc) {
+        return {
+          found: true,
+          platform: tweetHeaderCandidate.platform,
+          accountName: tweetHeaderCandidate.accountName,
+          formattedDescription: desc,
+          source: 'tweet_header',
+          rejectedStoriesTray,
+          confidence: tweetHeaderCandidate.confidence,
+          reasoning: 'Username "' + desc + '" terdeteksi lokal dari header postingan X/Twitter di atas foto.',
         };
       }
     }
@@ -1592,9 +1788,47 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
           rejectedStoriesTray,
           confidence: captionCandidate.confidence,
           reasoning: rejectedStoriesTray
-            ? 'Baris Stories di atas diabaikan; username "' + desc + '" diambil dari awal caption postingan.'
-            : 'Username "' + desc + '" terdeteksi lokal dari awal caption tepat di bawah foto.',
+            ? 'Baris Stories di atas diabaikan; identitas "' + desc + '" diambil dari area tepat di bawah foto.'
+            : captionCandidate.platform === 'tinder'
+              ? 'Profil "' + desc + '" terdeteksi lokal dari kartu bio Tinder tepat di bawah foto.'
+              : 'Username "' + desc + '" terdeteksi lokal dari awal caption tepat di bawah foto.',
         };
+      }
+    }
+
+    if (cardOverlayRegion) {
+      let cardCandidate = extractTinderProfileCandidate(cardOverlayRegion, platformHint, true);
+      if (!cardCandidate && platformHint !== 'tinder' && platformHint !== 'facebook') {
+        const ovLines = Array.isArray(cardOverlayRegion.lines) && cardOverlayRegion.lines.length > 0
+          ? cardOverlayRegion.lines.map((l) => l.text)
+          : String(cardOverlayRegion.text || '').split(/\\r?\\n/);
+        for (let i = 0; i < ovLines.length; i++) {
+          const m = String(ovLines[i] || '').trim().match(/^@([a-zA-Z0-9._]{3,30})\\b/);
+          if (m) {
+            const handle = m[1].toLowerCase();
+            if (isLikelyInstagramHandle(handle) && !COMMON_CAPTION_NON_HANDLES.has(handle)) {
+              cardCandidate = { platform: 'tiktok', accountName: handle, confidence: 0.84 };
+              break;
+            }
+          }
+        }
+      }
+      if (cardCandidate) {
+        const desc = formatDescription(cardCandidate.platform, cardCandidate.accountName);
+        if (desc) {
+          return {
+            found: true,
+            platform: cardCandidate.platform,
+            accountName: cardCandidate.accountName,
+            formattedDescription: desc,
+            source: 'card_overlay_bottom',
+            rejectedStoriesTray,
+            confidence: cardCandidate.confidence,
+            reasoning: cardCandidate.platform === 'tinder'
+              ? 'Nama profil "' + desc + '" terdeteksi lokal dari overlay kartu Tinder di bagian bawah foto.'
+              : 'Username "' + desc + '" terdeteksi lokal dari overlay kiri bawah video.',
+          };
+        }
       }
     }
 
@@ -1639,7 +1873,7 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       confidence: 0,
       reasoning: rejectedStoriesTray
         ? 'Baris lingkaran Stories terdeteksi di atas foto (foto kemungkinan diperbesar/zoom); username dikosongkan agar tidak salah akun.'
-        : 'OCR lokal tidak menemukan username yang menempel langsung pada postingan foto utama.',
+        : 'OCR lokal tidak menemukan username atau nama profil yang menempel langsung pada foto utama.',
     };
   }
 
@@ -2756,11 +2990,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   function detectPlatformHintFromPageText() {
     const text = (document.body && document.body.innerText) || '';
-    const match = text.match(/Screenshot[_\\-0-9A-Za-z]+(Instagram|Facebook)[_\\-0-9A-Za-z]*\\.(png|jpg|jpeg|webp)/i);
+    const match = text.match(/Screenshot[_\\-0-9A-Za-z]+(Instagram|Facebook|TikTok|Twitter|Tinder|X)(?:[_\\-0-9A-Za-z]*)?\\.(png|jpg|jpeg|webp)/i);
     if (!match) return null;
+    const raw = match[1].toLowerCase();
     return {
       fileName: match[0],
-      platformHint: match[1].toLowerCase(),
+      platformHint: raw === 'x' ? 'twitter' : raw,
     };
   }
 
@@ -4486,7 +4721,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         for (let i = 0; i < rois.length; i++) {
           const roi = rois[i];
-          if (roi.zone === 'post_header' && srcCtx && roi.fullStripY != null && roi.fullStripHeight != null) {
+          if ((roi.zone === 'post_header' || roi.zone === 'tweet_header') && srcCtx && roi.fullStripY != null && roi.fullStripHeight != null) {
             const sy = Math.max(0, Math.round(roi.fullStripY * canvasEl.height));
             const sh = Math.max(10, Math.min(canvasEl.height - sy, Math.round(roi.fullStripHeight * canvasEl.height)));
             if (sh >= 10 && canvasEl.width >= 60) {
@@ -4510,7 +4745,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               }
             }
           }
-          const prep = buildPreprocessedOcrStripDataUrl(canvasEl, roi, (localScanInfo && localScanInfo.theme) || 'dark');
+          const roiTheme = roi.zone === 'card_overlay_bottom' ? 'dark' : ((localScanInfo && localScanInfo.theme) || 'dark');
+          const prep = buildPreprocessedOcrStripDataUrl(canvasEl, roi, roiTheme);
           regionsToSend.push({ zone: roi.zone, dataUrl: prep.dataUrl, stripWidth: prep.stripWidth });
         }
 

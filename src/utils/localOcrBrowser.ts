@@ -90,7 +90,7 @@ export function buildPreprocessedOcrStripCanvas(
     lumaSum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
   }
   const meanLuma = lumaSum / Math.max(1, pxCount / 4);
-  const shouldInvert = theme === 'dark' || meanLuma < 115;
+  const shouldInvert = theme === 'dark' || meanLuma < 125;
 
   for (let i = 0; i < d.length; i += 4) {
     let luma = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
@@ -140,7 +140,12 @@ export async function detectUsernameLocallyFromCanvas(
 
   for (const roi of rois) {
     let storiesTrayDetected = false;
-    if (roi.zone === 'post_header' && srcCtx && roi.fullStripY != null && roi.fullStripHeight != null) {
+    if (
+      (roi.zone === 'post_header' || roi.zone === 'tweet_header') &&
+      srcCtx &&
+      roi.fullStripY != null &&
+      roi.fullStripHeight != null
+    ) {
       const sy = Math.max(0, Math.round(roi.fullStripY * canvas.height));
       const sh = Math.max(10, Math.min(canvas.height - sy, Math.round(roi.fullStripHeight * canvas.height)));
       if (sh >= 10 && canvas.width >= 60) {
@@ -164,7 +169,9 @@ export async function detectUsernameLocallyFromCanvas(
       continue;
     }
 
-    const prepCanvas = buildPreprocessedOcrStripCanvas(canvas, roi, options.theme);
+    // Tinder & TikTok bottom-left card overlays draw white text over a dark gradient scrim
+    const effectiveTheme = roi.zone === 'card_overlay_bottom' ? 'dark' : options.theme;
+    const prepCanvas = buildPreprocessedOcrStripCanvas(canvas, roi, effectiveTheme);
     const ocrRes = await worker.recognize(prepCanvas);
     regionInputs.push({
       zone: roi.zone,
@@ -177,8 +184,8 @@ export async function detectUsernameLocallyFromCanvas(
       confidence: ocrRes.data.confidence,
     });
 
-    // Early exit when post_header already yields a confident result!
-    if (roi.zone === 'post_header') {
+    // Early exit when post_header or tweet_header already yields a confident result!
+    if (roi.zone === 'post_header' || roi.zone === 'tweet_header') {
       const probe = parseLocalUsernameFromOcr(regionInputs, { platformHint: options.platformHint });
       if (probe.found && probe.confidence >= 0.84) {
         return {

@@ -430,3 +430,41 @@ test('TikTok Clear Mode (no text/username, thin top status bar + bottom gesture 
   assert.ok(Math.abs(res.cropBox.y - 0.04) <= 0.015, `expected y ~0.04, got ${res.cropBox.y}`);
   assert.ok(Math.abs(res.cropBox.height - 0.92) <= 0.02, `expected h ~0.92, got ${res.cropBox.height}`);
 });
+
+test('Twitter/X dark feed screenshot with indented photo card isolates exact photo bounds', () => {
+  const width = 200;
+  const height = 400;
+  // Indented X timeline photo card: x=16..191 (8%..96%), y=114..282 (28.5%..70.5%)
+  const buf = buildMockScreenshotBuffer(width, height, [10, 11, 13], {
+    xStart: 16,
+    xEnd: 191,
+    yStart: 114,
+    yEnd: 282,
+  });
+
+  const res = detectPhotoBoundsFromRGBA(buf, width, height);
+  assert.equal(res.isSocialScreenshot, true);
+  assert.equal(res.theme, 'dark');
+  assert.ok(Math.abs(res.cropBox.x - 0.08) <= 0.02, `expected x ~0.08, got ${res.cropBox.x}`);
+  assert.ok(Math.abs(res.cropBox.width - 0.88) <= 0.03, `expected w ~0.88, got ${res.cropBox.width}`);
+  assert.ok(Math.abs(res.cropBox.y - 0.285) <= 0.02, `expected y ~0.285, got ${res.cropBox.y}`);
+  assert.ok(Math.abs(res.cropBox.height - 0.42) <= 0.03, `expected h ~0.42, got ${res.cropBox.height}`);
+});
+
+test('Tinder swipe deck screenshot isolates profile card above bottom action buttons', () => {
+  const width = 200;
+  const height = 400;
+  // Tinder card: x=6..193 (3%..97%), y=46..315 (11.5%..79%), bottom action buttons below y=316
+  const buf = buildMockScreenshotBuffer(width, height, [16, 18, 22], {
+    xStart: 6,
+    xEnd: 193,
+    yStart: 46,
+    yEnd: 315,
+  });
+
+  const res = detectPhotoBoundsFromRGBA(buf, width, height);
+  assert.equal(res.isSocialScreenshot, true);
+  assert.ok(Math.abs(res.cropBox.y - 0.115) <= 0.02, `expected y ~0.115, got ${res.cropBox.y}`);
+  assert.ok(Math.abs(res.cropBox.height - 0.675) <= 0.03, `expected h ~0.675, got ${res.cropBox.height}`);
+  assert.ok(res.cropBox.x >= 0.02 && res.cropBox.x <= 0.05, `expected x ~0.03, got ${res.cropBox.x}`);
+});

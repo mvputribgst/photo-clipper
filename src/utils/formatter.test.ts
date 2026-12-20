@@ -54,6 +54,30 @@ test('formats TikTok username strictly as "TikTok @username"', () => {
   assert.equal(sanitizeAccountName('tiktok', '@@studio_malam'), 'studio_malam');
 });
 
+test('formats Twitter/X handle strictly as "X @username"', () => {
+  const res = formatPhotoDescription('twitter', '@ruang_kopi · 2h');
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.text, 'X @ruang_kopi');
+    assert.equal(res.cleanAccount, 'ruang_kopi');
+  }
+  assert.equal(sanitizeAccountName('twitter', '@@dev_id · Follow'), 'dev_id');
+});
+
+test('formats Tinder profile name strictly as "Tinder: Nama" and strips age/badges/distance', () => {
+  const res = formatPhotoDescription('tinder', 'Nadia 24 ✓ · 3 km away');
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.text, 'Tinder: Nadia');
+    assert.equal(res.cleanAccount, 'Nadia');
+  }
+  const multi = formatPhotoDescription('tinder', 'Clarissa Putri, 26 Recently Active');
+  assert.equal(multi.ok, true);
+  if (multi.ok) {
+    assert.equal(multi.text, 'Tinder: Clarissa Putri');
+  }
+});
+
 test('validateCropBox accepts valid photo bounds including thin Clear Mode status bars and rejects tiny or full-frame boxes', () => {
   const good = validateCropBox({ x: 0, y: 0.15, width: 1, height: 0.62 });
   assert.equal(good.valid, true);

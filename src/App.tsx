@@ -474,7 +474,11 @@ export default function App() {
           }
 
           const resolvedPlatform =
-            json.platform === 'instagram' || json.platform === 'facebook' || json.platform === 'tiktok'
+            json.platform === 'instagram' ||
+            json.platform === 'facebook' ||
+            json.platform === 'tiktok' ||
+            json.platform === 'twitter' ||
+            json.platform === 'tinder'
               ? json.platform
               : 'unknown';
 
@@ -961,7 +965,13 @@ export default function App() {
                 TikTok @username
               </div>
               <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                X @username
+              </div>
+              <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
                 Facebook: Nama Akun
+              </div>
+              <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                Tinder: Nama
               </div>
             </div>
           </div>

@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.8.0');
+  assert.equal(EXTENSION_VERSION, '1.9.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.ok(manifest.permissions.includes('offscreen'), 'offscreen permission required for MV3 offline OCR worker');
   assert.ok(
@@ -67,6 +67,9 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(offscreenJs.includes('tesseract-core-lstm.wasm.js'), 'ocr-offscreen.js must load local bundled Tesseract WASM core');
   assert.ok(cropEngineJs.includes('hasTrimmableBorder'), 'crop-engine.js must detect thin Clear Mode / plain-photo trimmable borders');
   assert.ok(cropEngineJs.includes('TikTok @'), 'crop-engine.js must support TikTok @username formatting');
+  assert.ok(cropEngineJs.includes('X @'), 'crop-engine.js must support Twitter/X @username formatting');
+  assert.ok(cropEngineJs.includes('Tinder: '), 'crop-engine.js must support Tinder profile name formatting');
+  assert.ok(contentJs.includes('Twitter|Tinder|X'), 'content.js must detect Twitter/X and Tinder filename hints');
   assert.ok(cropEngineJs.includes('detectStoriesTrayInStripRGBA'), 'crop-engine.js must reject Stories circles tray');
   assert.ok(cropEngineJs.includes('parseLocalUsernameFromOcr'), 'crop-engine.js must parse post-anchored local OCR usernames');
   assert.ok(contentJs.includes('verify_crop'), 'content.js must support Vision post-crop visual verification');
@@ -346,6 +349,22 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
   ]);
   assert.equal(vmParsed.found, true);
   assert.equal(vmParsed.formattedDescription, 'Instagram @kopisenja.jkt');
+
+  // 8. Verify Twitter/X and Tinder formatting & offline OCR inside generated crop-engine.js
+  assert.equal(engine.formatDescription('twitter', '@ruang_kopi · 2h'), 'X @ruang_kopi');
+  assert.equal(engine.formatDescription('tinder', 'Nadia 24 ✓ · 3 km away'), 'Tinder: Nadia');
+
+  const vmTwitter = engine.parseLocalUsernameFromOcr([
+    { zone: 'tweet_header', text: 'Ruang Kopi ID\n@ruang_kopi' },
+  ]);
+  assert.equal(vmTwitter.found, true);
+  assert.equal(vmTwitter.formattedDescription, 'X @ruang_kopi');
+
+  const vmTinder = engine.parseLocalUsernameFromOcr([
+    { zone: 'card_overlay_bottom', text: 'Recently Active\nNadia 24\n3 km away' },
+  ]);
+  assert.equal(vmTinder.found, true);
+  assert.equal(vmTinder.formattedDescription, 'Tinder: Nadia');
 });
 
 test('sanitizeExtensionApiUrl blocks unsafe protocols and accepts https or localhost', () => {

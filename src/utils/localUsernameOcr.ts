@@ -1,7 +1,12 @@
 import type { CropBox, Platform } from '../types';
 import { formatPhotoDescription } from './formatter';
 
-export type UsernameOcrZone = 'post_header' | 'post_caption' | 'story_header';
+export type UsernameOcrZone =
+  | 'post_header'
+  | 'tweet_header'
+  | 'post_caption'
+  | 'story_header'
+  | 'card_overlay_bottom';
 
 export interface NormalizedRoi {
   zone: UsernameOcrZone;
@@ -110,6 +115,33 @@ const UI_NOISE_EXACT = new Set([
   'pesan',
   'send',
   'message',
+  'twitter',
+  'tinder',
+  'post',
+  'posts',
+  'repost',
+  'reposted',
+  'retweet',
+  'reply',
+  'replies',
+  'bookmark',
+  'views',
+  'tayangan',
+  'grok',
+  'subscribe',
+  'berlangganan',
+  'matches',
+  'match',
+  'super',
+  'boost',
+  'rewind',
+  'nope',
+  'verified',
+  'terverifikasi',
+  'about',
+  'tentang',
+  'passions',
+  'minat',
 ]);
 
 const UI_NOISE_PHRASES = [
@@ -133,9 +165,30 @@ const UI_NOISE_PHRASES = [
   /^add a? ?comment/i,
   /^for you$/i,
   /^untuk anda$/i,
-  /^\d[\d.,\s]*(k|m|rb|jt)?\s*(suka|likes?|komentar|comments?|tayangan|views?)\b/i,
+  /^recently active/i,
+  /^aktif baru-baru ini/i,
+  /^active today/i,
+  /^lives in\b/i,
+  /^tinggal di\b/i,
+  /^reposted$/i,
+  /^diposting ulang/i,
+  /^show more$/i,
+  /^tampilkan lebih banyak/i,
+  /^translate post/i,
+  /^terjemahkan postingan/i,
+  /^\d+\s*(km|kilometer|miles?|mi)\s*(away|dari sini)?\b/i,
+  /^\d[\d.,\s]*(k|m|rb|jt)?\s*(suka|likes?|komentar|comments?|tayangan|views?|reposts?|replies?)\b/i,
   /^\d{1,2}[:.]\d{2}\b/, // phone clock e.g. 09:41
 ];
+
+const CALENDAR_NON_NAMES = new Set([
+  'jan', 'feb', 'mar', 'apr', 'may', 'mei', 'jun', 'jul', 'aug', 'agu', 'sep', 'oct', 'okt', 'nov', 'dec', 'des',
+  'january', 'february', 'march', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+  'januari', 'februari', 'maret', 'agustus', 'oktober', 'desember',
+  'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun',
+  'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu', 'minggu',
+  'part', 'day', 'hari', 'episode', 'chapter', 'page', 'room', 'floor', 'level', 'no', 'top',
+]);
 
 const COMMON_CAPTION_NON_HANDLES = new Set([
   'the',
@@ -194,7 +247,7 @@ export function planLocalUsernameRois(cropBox: CropBox): NormalizedRoi[] {
   const bottomEdge = Math.min(1, cropBox.y + cropBox.height);
   const bottomBar = Math.max(0, 1 - bottomEdge);
 
-  // Zone 1: Post Header immediately above the photo top edge (IG Feed / FB Feed)
+  // Zone 1: Post Header immediately above the photo top edge (IG Feed / FB Feed / compact X post)
   if (topBar >= 0.065) {
     const stripTop = Math.max(0.032, topBar - 0.088);
     const stripHeight = Math.max(0.035, topBar - stripTop - 0.004);
@@ -212,7 +265,25 @@ export function planLocalUsernameRois(cropBox: CropBox): NormalizedRoi[] {
     }
   }
 
-  // Zone 2: Caption author line below the Like/Comment/Share row (Instagram Feed fallback & cross-check)
+  // Zone 1b: Extended Upper Author Header above multi-line tweet text (Twitter/X & long FB posts)
+  if (topBar >= 0.16) {
+    const upperTop = Math.max(0.042, topBar - 0.23);
+    const upperBottom = Math.max(upperTop + 0.04, topBar - 0.072);
+    const upperHeight = upperBottom - upperTop;
+    if (upperHeight >= 0.04) {
+      rois.push({
+        zone: 'tweet_header',
+        x: 0.04,
+        y: Number(upperTop.toFixed(4)),
+        width: 0.9,
+        height: Number(upperHeight.toFixed(4)),
+        fullStripY: Number(upperTop.toFixed(4)),
+        fullStripHeight: Number(upperHeight.toFixed(4)),
+      });
+    }
+  }
+
+  // Zone 2: Caption / Profile Bio directly below the photo (Instagram Feed / Tinder Expanded Profile)
   if (bottomBar >= 0.095 && bottomEdge <= 0.905) {
     const capTop = Math.min(0.875, bottomEdge + 0.042);
     const capHeight = Math.min(0.11, Math.max(0, 0.945 - capTop));
@@ -227,7 +298,22 @@ export function planLocalUsernameRois(cropBox: CropBox): NormalizedRoi[] {
     }
   }
 
-  // Zone 3: Top-left overlay inside tall Story / TikTok LIVE frame
+  // Zone 3: Bottom-left overlay inside tall photo card (Tinder Swipe Deck "Nadia 24" / TikTok "@creator")
+  if (cropBox.height >= 0.52 && bottomBar >= 0.08) {
+    const ovTop = Math.max(cropBox.y + 0.3, bottomEdge - 0.175);
+    const ovHeight = Math.max(0.06, bottomEdge - ovTop - 0.01);
+    if (ovHeight >= 0.055 && ovTop + ovHeight <= 1) {
+      rois.push({
+        zone: 'card_overlay_bottom',
+        x: Number(Math.max(0, cropBox.x + 0.015).toFixed(4)),
+        y: Number(ovTop.toFixed(4)),
+        width: Number(Math.min(0.75, Math.max(0.25, cropBox.width * 0.78)).toFixed(4)),
+        height: Number(ovHeight.toFixed(4)),
+      });
+    }
+  }
+
+  // Zone 4: Top-left overlay inside tall Story / TikTok LIVE frame
   if (topBar <= 0.085 && cropBox.height >= 0.7) {
     const storyTop = Math.min(0.14, cropBox.y + 0.016);
     rois.push({
@@ -413,10 +499,155 @@ function hasStoriesTrayTextCue(fullText: string, lines: OcrLineInput[]): boolean
   return false;
 }
 
+function isLikelyTwitterHandle(token: string): boolean {
+  const clean = token.replace(/^@+/, '').replace(/[,:;!?·•]+$/, '');
+  if (clean.length < 2 || clean.length > 15) return false;
+  if (!/^[a-zA-Z0-9_]+$/.test(clean)) return false;
+  const letters = clean.replace(/[^a-zA-Z]/g, '');
+  if (letters.length < 2) return false;
+  if (UI_NOISE_EXACT.has(clean.toLowerCase())) return false;
+  return true;
+}
+
+function extractTwitterHeaderCandidate(
+  region: OcrRegionInput,
+  platformHint: Platform,
+): { platform: Platform; accountName: string; confidence: number } | null {
+  if (platformHint === 'instagram' || platformHint === 'facebook' || platformHint === 'tinder') {
+    return null;
+  }
+
+  const rawLines =
+    region.lines && region.lines.length > 0
+      ? region.lines.map((l) => l.text)
+      : region.text.split(/\r?\n/);
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i].trim();
+    if (!line) continue;
+    // Match explicit @handle (Twitter/X header: "Display Name @handle · 2h" or "@handle" on line 2)
+    const match = line.match(/(?:^|\s)@([a-zA-Z0-9_]{2,15})(?=\s|[·•|]|$)/);
+    if (!match) continue;
+    const handle = match[1];
+    if (!isLikelyTwitterHandle(handle)) continue;
+
+    // Avoid mistaking a TikTok handle when platformHint is explicitly tiktok
+    if (platformHint === 'tiktok') continue;
+
+    // Require strong Twitter header structure when scanning broad upper tweet_header:
+    // either "@handle" is at start of its own line (Detail view), or followed by "· 2h" / timestamp,
+    // or preceded by a Display Name on the same line (Timeline feed), or platformHint === 'twitter'.
+    const isLineStartHandle = /^@[a-zA-Z0-9_]{2,15}(\s*[·•|]\s*.*)?$/.test(line);
+    const hasDisplayPrefix = /^[A-Za-z0-9][^\n@]{1,36}\s+@[a-zA-Z0-9_]{2,15}/.test(line);
+    const hasTimeCue = /[·•]\s*\d+\s*(s|m|h|j|d|w|hr|jam|mnt)\b/i.test(line);
+    if (platformHint === 'twitter' || isLineStartHandle || hasDisplayPrefix || hasTimeCue) {
+      return {
+        platform: 'twitter',
+        accountName: handle,
+        confidence: platformHint === 'twitter' || hasTimeCue || isLineStartHandle ? 0.9 : 0.84,
+      };
+    }
+  }
+
+  return null;
+}
+
+function hasTinderContextCue(text: string): boolean {
+  return /\b(tinder|recently active|aktif baru-baru ini|active today|km away|kilometer|miles? away|lives in|tinggal di|about me|tentang saya|passions|verified|terverifikasi)\b/i.test(
+    text,
+  );
+}
+
+function extractTinderProfileCandidate(
+  region: OcrRegionInput,
+  platformHint: Platform,
+  allowStandaloneNameWithHint: boolean,
+): { platform: Platform; accountName: string; confidence: number } | null {
+  if (
+    platformHint === 'instagram' ||
+    platformHint === 'facebook' ||
+    platformHint === 'tiktok' ||
+    platformHint === 'twitter'
+  ) {
+    return null;
+  }
+
+  const rawLines =
+    region.lines && region.lines.length > 0
+      ? region.lines.map((l) => l.text)
+      : region.text.split(/\r?\n/);
+
+  const fullText = rawLines.join('\n');
+  const hasCue = hasTinderContextCue(fullText) || platformHint === 'tinder';
+
+  for (const rawLine of rawLines) {
+    const cleaned = rawLine
+      .replace(/[✓✔✔︎☑️✅🔥✨|•·]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleaned || isNoiseLine(cleaned)) continue;
+
+    // Classic Tinder Name + Age pattern: "Nadia 24", "Clarissa Putri 26", "Alya, 23"
+    const ageMatch = cleaned.match(
+      /^([A-Z][a-zA-Z'’-]{1,20}(?:\s+[A-Z][a-zA-Z'’-]{1,18})?)\s*,?\s+(1[89]|[2-7]\d)(?:\s|$)/,
+    );
+    if (ageMatch) {
+      const candidateName = ageMatch[1].trim();
+      const firstWordLower = candidateName.split(/\s+/)[0].toLowerCase();
+      if (
+        !UI_NOISE_EXACT.has(firstWordLower) &&
+        !CALENDAR_NON_NAMES.has(firstWordLower) &&
+        !COMMON_CAPTION_NON_HANDLES.has(firstWordLower)
+      ) {
+        return {
+          platform: 'tinder',
+          accountName: candidateName,
+          confidence: hasCue ? 0.9 : 0.84,
+        };
+      }
+    }
+  }
+
+  // Fallback when Android filename / UI already confirmed Tinder, even if age was cut off
+  if (allowStandaloneNameWithHint && platformHint === 'tinder') {
+    for (const rawLine of rawLines) {
+      const cleaned = rawLine
+        .replace(/[✓✔✔︎☑️✅🔥✨|•·]+/g, ' ')
+        .replace(/[^a-zA-Z\s'’-]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!cleaned || isNoiseLine(cleaned)) continue;
+      const words = cleaned.split(/\s+/).filter(Boolean);
+      const firstLower = (words[0] ?? '').toLowerCase();
+      if (
+        words.length >= 1 &&
+        words.length <= 2 &&
+        cleaned.length >= 2 &&
+        cleaned.length <= 26 &&
+        /^[A-Z]/.test(cleaned) &&
+        !UI_NOISE_EXACT.has(firstLower) &&
+        !CALENDAR_NON_NAMES.has(firstLower)
+      ) {
+        return {
+          platform: 'tinder',
+          accountName: cleaned,
+          confidence: 0.78,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
 function extractHeaderCandidate(
   region: OcrRegionInput,
   platformHint: Platform,
 ): { platform: Platform; accountName: string; confidence: number } | null {
+  // Check Twitter/X header first if an explicit @handle appears in the header strip
+  const twitterHit = extractTwitterHeaderCandidate(region, platformHint);
+  if (twitterHit) return twitterHit;
+
   const rawLines =
     region.lines && region.lines.length > 0
       ? region.lines.map((l) => l.text)
@@ -470,7 +701,7 @@ function extractHeaderCandidate(
       /^(ikuti|follow|mengikuti|following|\d+[smhjdw]|·|•|\.\.\.)$/i.test(words[1]) ||
       platformHint === 'instagram');
 
-  if (hasLowercaseHandleShape && platformHint !== 'facebook') {
+  if (hasLowercaseHandleShape && platformHint !== 'facebook' && platformHint !== 'tinder') {
     return {
       platform: 'instagram',
       accountName: firstTokenLower,
@@ -495,7 +726,12 @@ function extractHeaderCandidate(
     /[A-Za-z]{2,}/.test(fbCandidate) &&
     !isNoiseLine(fbCandidate);
 
-  if (looksLikeDisplayName && (platformHint === 'facebook' || (fbWords.length >= 2 && /[A-Z]/.test(fbCandidate[0])))) {
+  if (
+    looksLikeDisplayName &&
+    platformHint !== 'tinder' &&
+    platformHint !== 'twitter' &&
+    (platformHint === 'facebook' || (fbWords.length >= 2 && /[A-Z]/.test(fbCandidate[0])))
+  ) {
     return {
       platform: 'facebook',
       accountName: fbCandidate,
@@ -519,7 +755,15 @@ function extractCaptionAuthorCandidate(
   region: OcrRegionInput,
   platformHint: Platform,
 ): { platform: Platform; accountName: string; confidence: number } | null {
-  if (platformHint === 'facebook') return null;
+  // Check Tinder Expanded Profile bio card directly under the photo ("Clarissa 26 · 4 km away")
+  const tinderExpanded = extractTinderProfileCandidate(region, platformHint, false);
+  if (tinderExpanded && (platformHint === 'tinder' || hasTinderContextCue(region.text))) {
+    return tinderExpanded;
+  }
+
+  if (platformHint === 'facebook' || platformHint === 'tinder' || platformHint === 'twitter') {
+    return null;
+  }
 
   const rawLines =
     region.lines && region.lines.length > 0
@@ -548,6 +792,39 @@ function extractCaptionAuthorCandidate(
         accountName: firstToken,
         confidence: /[._]/.test(firstToken) ? 0.82 : 0.7,
       };
+    }
+  }
+
+  return null;
+}
+
+function extractCardOverlayBottomCandidate(
+  region: OcrRegionInput,
+  platformHint: Platform,
+): { platform: Platform; accountName: string; confidence: number } | null {
+  // 1. Tinder Swipe Deck Name + Age overlay ("Nadia 24", "Recently Active", "3 km away")
+  const tinderHit = extractTinderProfileCandidate(region, platformHint, true);
+  if (tinderHit) return tinderHit;
+
+  // 2. TikTok bottom-left @creator_handle overlay
+  if (platformHint !== 'tinder' && platformHint !== 'facebook') {
+    const rawLines =
+      region.lines && region.lines.length > 0
+        ? region.lines.map((l) => l.text)
+        : region.text.split(/\r?\n/);
+    for (const rawLine of rawLines) {
+      const line = rawLine.trim();
+      const match = line.match(/^@([a-zA-Z0-9._]{3,30})\b/);
+      if (match) {
+        const handle = match[1].toLowerCase();
+        if (isLikelyInstagramHandle(handle) && !COMMON_CAPTION_NON_HANDLES.has(handle)) {
+          return {
+            platform: 'tiktok',
+            accountName: handle,
+            confidence: 0.84,
+          };
+        }
+      }
     }
   }
 
@@ -587,8 +864,9 @@ function extractStoryHeaderCandidate(
 }
 
 /**
- * Parses recognized OCR text from post-anchored ROIs (`post_header`, `post_caption`, `story_header`)
- * while strictly rejecting Stories circles trays, zoomed-occluded screenshots, and unrelated UI text.
+ * Parses recognized OCR text from post-anchored ROIs (`post_header`, `tweet_header`, `post_caption`,
+ * `card_overlay_bottom`, `story_header`) while strictly rejecting Stories circles trays,
+ * zoomed-occluded screenshots, and unrelated UI text.
  */
 export function parseLocalUsernameFromOcr(
   regions: OcrRegionInput[],
@@ -598,7 +876,9 @@ export function parseLocalUsernameFromOcr(
   let rejectedStoriesTray = false;
 
   const headerRegion = regions.find((r) => r.zone === 'post_header');
+  const tweetHeaderRegion = regions.find((r) => r.zone === 'tweet_header');
   const captionRegion = regions.find((r) => r.zone === 'post_caption');
+  const cardOverlayRegion = regions.find((r) => r.zone === 'card_overlay_bottom');
   const storyRegion = regions.find((r) => r.zone === 'story_header');
 
   let headerCandidate: { platform: Platform; accountName: string; confidence: number } | null = null;
@@ -612,6 +892,20 @@ export function parseLocalUsernameFromOcr(
       rejectedStoriesTray = true;
     } else {
       headerCandidate = extractHeaderCandidate(headerRegion, platformHint);
+    }
+  }
+
+  let tweetHeaderCandidate: { platform: Platform; accountName: string; confidence: number } | null = null;
+  if (tweetHeaderRegion) {
+    const tweetLines =
+      tweetHeaderRegion.lines && tweetHeaderRegion.lines.length > 0
+        ? tweetHeaderRegion.lines
+        : tweetHeaderRegion.text.split(/\r?\n/).map((text) => ({ text }));
+
+    if (tweetHeaderRegion.storiesTrayDetected || hasStoriesTrayTextCue(tweetHeaderRegion.text, tweetLines)) {
+      rejectedStoriesTray = true;
+    } else {
+      tweetHeaderCandidate = extractTwitterHeaderCandidate(tweetHeaderRegion, platformHint);
     }
   }
 
@@ -638,6 +932,26 @@ export function parseLocalUsernameFromOcr(
     }
   }
 
+  // If upper tweet_header found an explicit Twitter/X @handle, prefer it over ambiguous display-name guesses
+  if (tweetHeaderCandidate && (!headerCandidate || headerCandidate.confidence < tweetHeaderCandidate.confidence)) {
+    const formatted = formatPhotoDescription(
+      tweetHeaderCandidate.platform,
+      tweetHeaderCandidate.accountName,
+    );
+    if (formatted.ok) {
+      return {
+        found: true,
+        platform: tweetHeaderCandidate.platform,
+        accountName: formatted.cleanAccount,
+        formattedDescription: formatted.text,
+        source: 'tweet_header',
+        rejectedStoriesTray,
+        confidence: tweetHeaderCandidate.confidence,
+        reasoning: `Username "${formatted.text}" terdeteksi lokal dari header postingan X/Twitter di atas foto.`,
+      };
+    }
+  }
+
   // Prefer post_header when valid and NOT a Stories tray
   if (headerCandidate) {
     const formatted = formatPhotoDescription(headerCandidate.platform, headerCandidate.accountName);
@@ -655,8 +969,7 @@ export function parseLocalUsernameFromOcr(
     }
   }
 
-  // Secondary: caption author line directly under the photo (useful even when top header was scrolled off,
-  // unless we detected a zoomed overlay / Stories tray with no real caption)
+  // Secondary: caption author line directly under the photo (Instagram Feed / Tinder Expanded Profile)
   if (captionCandidate) {
     const formatted = formatPhotoDescription(captionCandidate.platform, captionCandidate.accountName);
     if (formatted.ok) {
@@ -669,13 +982,38 @@ export function parseLocalUsernameFromOcr(
         rejectedStoriesTray,
         confidence: captionCandidate.confidence,
         reasoning: rejectedStoriesTray
-          ? `Baris Stories di atas diabaikan; username "${formatted.text}" diambil dari awal caption postingan.`
-          : `Username "${formatted.text}" terdeteksi lokal dari awal caption tepat di bawah foto.`,
+          ? `Baris Stories di atas diabaikan; identitas "${formatted.text}" diambil dari area tepat di bawah foto.`
+          : captionCandidate.platform === 'tinder'
+            ? `Profil "${formatted.text}" terdeteksi lokal dari kartu bio Tinder tepat di bawah foto.`
+            : `Username "${formatted.text}" terdeteksi lokal dari awal caption tepat di bawah foto.`,
       };
     }
   }
 
-  // Tertiary: Instagram Story / TikTok top-left overlay
+  // Tertiary: Bottom-left overlay inside tall photo card (Tinder Swipe Deck / TikTok bottom-left @handle)
+  if (cardOverlayRegion) {
+    const cardCandidate = extractCardOverlayBottomCandidate(cardOverlayRegion, platformHint);
+    if (cardCandidate) {
+      const formatted = formatPhotoDescription(cardCandidate.platform, cardCandidate.accountName);
+      if (formatted.ok) {
+        return {
+          found: true,
+          platform: cardCandidate.platform,
+          accountName: formatted.cleanAccount,
+          formattedDescription: formatted.text,
+          source: 'card_overlay_bottom',
+          rejectedStoriesTray,
+          confidence: cardCandidate.confidence,
+          reasoning:
+            cardCandidate.platform === 'tinder'
+              ? `Nama profil "${formatted.text}" terdeteksi lokal dari overlay kartu Tinder di bagian bawah foto.`
+              : `Username "${formatted.text}" terdeteksi lokal dari overlay kiri bawah video.`,
+        };
+      }
+    }
+  }
+
+  // Quaternary: Instagram Story / TikTok top-left overlay
   if (storyRegion) {
     const storyCandidate = extractStoryHeaderCandidate(storyRegion, platformHint);
     if (storyCandidate) {
@@ -705,6 +1043,6 @@ export function parseLocalUsernameFromOcr(
     confidence: 0,
     reasoning: rejectedStoriesTray
       ? 'Baris lingkaran Stories terdeteksi di atas foto (foto kemungkinan diperbesar/zoom); username dikosongkan agar tidak salah akun.'
-      : 'OCR lokal tidak menemukan username yang menempel langsung pada postingan foto utama.',
+      : 'OCR lokal tidak menemukan username atau nama profil yang menempel langsung pada foto utama.',
   };
 }

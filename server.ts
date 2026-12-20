@@ -239,37 +239,47 @@ async function startServer() {
               '- Jika MASIH ADA sisa bilah/UI di satu atau lebih tepi, isi cropClean=false, undercropped=true dan berikan kotak batas ketat [ymin, xmin, ymax, xmax] dalam skala 0..1000 yang hanya menyisakan foto murni tanpa sisa UI.\n' +
               'Isi platform="other", accountName="", confidence (0..1), dan reasoning singkat Bahasa Indonesia.'
             : safeMode === 'crop_only'
-              ? 'Analisis gambar/screenshot ini (bisa dari Instagram Feed, Instagram Story, Facebook, TikTok biasa, TikTok LIVE, TikTok mode Clear tanpa teks, Reels, X/Twitter, WhatsApp, Pinterest, galeri, maupun foto biasa).\n' +
+              ? 'Analisis gambar/screenshot ini (bisa dari Instagram Feed, Instagram Story, Facebook, TikTok biasa/LIVE/Clear, X/Twitter, Tinder, Reels, WhatsApp, Pinterest, galeri, maupun foto biasa).\n' +
                 'ATURAN KHUSUS PER JENIS TAMPILAN:\n' +
                 '- INSTAGRAM STORY: Hentikan ymax BERSIH TEPAT DI ATAS garis/kotak kolom balasan "Kirim pesan" / "Send message" + ikon hati/pesawat + bilah navigasi bawah (JANGAN pernah menyisakan garis atas kotak komentar di dalam crop, dan jangan memotong naik ke dalam foto Story!). Buang status bar HP/strip hitam tipis di atas. Jika Story menampilkan kartu foto lebih kecil di tengah latar polos/gradien, crop ketat ke kartu foto tersebut.\n' +
                 '- TIKTOK (BIASA, LIVE, & MODE CLEAR TANPA TEKS):\n' +
                 '  * TikTok Biasa: buang status bar HP di atas dan bilah navigasi hitam bawah (Beranda/Teman/+/Kotak Masuk/Profil) + bilah sistem bawah. Jika konten berupa foto/video di tengah bilah hitam letterbox (3:4, 4:5, 1:1, 16:9), crop ketat ke bingkai foto/videonya saja.\n' +
                 '  * TikTok LIVE: buang status bar HP di atas dan kolom input "Tambahkan komentar..." / "Add comment..." + baris ikon hadiah/bagikan + bilah sistem bawah (hentikan ymax bersih di atas garis kotak komentar!). Jika video LIVE berada di tengah bilah gelap, crop ketat ke area videonya.\n' +
                 '  * TikTok Mode Clear (tanpa teks/username) & FOTO BIASA: meski tidak ada teks/username sama sekali, tetap buang status bar HP di atas, bilah gestur/navigasi bawah, atau margin hitam/putih jika ada. Jika seluruh gambar sudah merupakan foto penuh yang bersih tanpa bilah/margin apa pun, kembalikan ymin=0, xmin=0, ymax=1000, xmax=1000.\n' +
+                '- X / TWITTER (FEED, DETAIL POST, & LIGHTBOX FOTO):\n' +
+                '  * Buang status bar HP, bilah header X / "Post", avatar & nama akun & @handle, teks tweet di atas foto, serta baris ikon reply/repost/like/bookmark & navigasi bawah.\n' +
+                '  * Perhatikan margin kiri/kanan kartu foto tweet (misalnya indentasi kolom avatar di kiri pada tampilan timeline X): crop ketat ke tepi foto di dalam kartu (xmin/xmax pas di pinggir gambar).\n' +
+                '- TINDER (KARTU SWIPE DECK & PROFIL LENGKAP):\n' +
+                '  * Pada kartu swipe Tinder: buang status bar HP + bilah logo api "tinder" di atas, margin tipis kiri/kanan kartu, deretan 5 tombol aksi bulat warna-warni di bawah (Rewind/Nope/Super Like/Like/Boost), dan bilah navigasi bawah. Pertahankan seluruh area foto profil utuh di dalam kartu.\n' +
+                '  * Pada tampilan profil Tinder yang diperluas (foto di atas, kartu bio putih/gelap di bawah): crop ketat ke area foto profil di atas kartu bio.\n' +
                 '- JANGAN memotong bagian foto asli sedikit pun; jika foto melebar penuh dari kiri ke kanan layar, pastikan xmin=0 dan xmax=1000.\n' +
                 'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
                 '- ymin (tepi atas foto, 0..1000)\n' +
                 '- xmin (tepi kiri foto, 0..1000)\n' +
                 '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
                 '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
-                'Isi platform ("instagram", "facebook", "tiktok", atau "unknown"), sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "plain_photo", dll), accountName="", usernameSource="none", dan alasan singkat dalam Bahasa Indonesia.'
-              : 'Analisis gambar ini — bisa berupa screenshot Instagram Feed, Instagram Story, Facebook, TikTok (tampilan biasa, LIVE, atau mode Clear tanpa teks), aplikasi lain, maupun FOTO BIASA tanpa teks/username.\n' +
-                '1. Identifikasi platform ("instagram", "facebook", "tiktok", atau "unknown") dan sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "plain_photo", dll). Jika tidak ada teks/UI sosmed (misal TikTok mode Clear atau foto biasa), isi platform="unknown", accountName="", usernameSource="none" — TETAP tentukan batas crop foto dengan akurat!\n' +
-                '2. ATURAN SANGAT KETAT DETEKSI USERNAME (WAJIB DIPATUHI):\n' +
-                '   - HANYA baca username/nama akun PEMILIK FOTO UTAMA dari lokasi yang MENEMPEL LANGSUNG pada postingan foto utama:\n' +
+                'Isi platform ("instagram", "facebook", "tiktok", "twitter", "tinder", atau "unknown"), sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "twitter_feed", "twitter_post", "twitter_lightbox", "tinder_card", "tinder_profile", "plain_photo", dll), accountName="", usernameSource="none", dan alasan singkat dalam Bahasa Indonesia.'
+              : 'Analisis gambar ini — bisa berupa screenshot Instagram Feed, Instagram Story, Facebook, TikTok (tampilan biasa, LIVE, atau mode Clear tanpa teks), X / Twitter (feed, detail post, atau lightbox foto), Tinder (kartu swipe atau profil lengkap), aplikasi lain, maupun FOTO BIASA tanpa teks/username.\n' +
+                '1. Identifikasi platform ("instagram", "facebook", "tiktok", "twitter", "tinder", atau "unknown") dan sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "twitter_feed", "twitter_post", "twitter_lightbox", "tinder_card", "tinder_profile", "plain_photo", dll). Jika tidak ada teks/UI sosmed (misal TikTok mode Clear, X lightbox tanpa handle, atau foto biasa), isi accountName="", usernameSource="none" — TETAP tentukan batas crop foto dengan akurat!\n' +
+                '2. ATURAN SANGAT KETAT DETEKSI USERNAME / NAMA PROFIL (WAJIB DIPATUHI):\n' +
+                '   - HANYA baca username/nama akun PEMILIK FOTO UTAMA dari lokasi yang MENEMPEL LANGSUNG pada postingan/kartu foto utama:\n' +
                 '     * Instagram Feed: HANYA dari baris header satu-avatar yang berada TEPAT di atas tepi atas foto utama (sebelah avatar bulat kecil di kiri), ATAU dari kata pertama berhuruf tebal pada awal caption tepat di bawah tombol Like/Komentar/Bagikan milik foto tersebut.\n' +
                 '     * Instagram Story: HANYA dari pojok kiri atas di dalam kartu Story utama (sebelah avatar + waktu seperti "2j", "5m").\n' +
                 '     * Facebook: HANYA dari nama akun/halaman yang menempel langsung di kiri atas kartu postingan foto utama.\n' +
                 '     * TikTok / TikTok LIVE: HANYA dari nama akun/@username pembuat video utama (pojok kiri bawah TikTok biasa atau pil kiri atas TikTok LIVE).\n' +
+                '     * X / Twitter: HANYA baca @handle (tanpa simbol @) milik penulis tweet utama di header atas tweet yang melampirkan foto utama (biasanya di sebelah kanan atau tepat di bawah Display Name, contoh "Kopi Senja @kopisenja_id · 2j" -> accountName="kopisenja_id", platform="twitter", usernameSource="tweet_header"). JANGAN mengambil @mention di isi teks tweet atau balasan orang lain! Jika tampilan lightbox foto X tanpa header @handle, kosongkan accountName="" dan set usernameSource="none".\n' +
+                '     * Tinder: HANYA baca nama pemilik profil pada kartu foto utama (di pojok kiri bawah kartu swipe seperti "Nadia 24 ✓" -> accountName="Nadia", ATAU di bagian atas kartu bio tepat di bawah foto pada profil lengkap). Buang angka umur, ikon centang biru, jarak ("3 km away"), dan status ("Recently Active"). Set platform="tinder", usernameSource="tinder_card".\n' +
                 '   - LARANGAN KERAS — JANGAN PERNAH mengambil username dari:\n' +
                 '     * BARIS LINGKARAN STORIES (Stories tray: deretan horizontal 3–5 avatar bulat dengan cincin warna-warni / "Cerita Anda" / "Your story" di bagian atas Beranda Instagram atau kartu Stories di atas Facebook)! Nama di bawah lingkaran Stories adalah akun ORANG LAIN, BUKAN pemilik foto utama!\n' +
                 '     * FOTO YANG DIPERBESAR (PINCH-ZOOM / OVERLAY): Jika foto utama sedang diperbesar/di-zoom sehingga menutupi baris header akun aslinya (sementara baris lingkaran Stories atau nama orang lain masih mengintip di atas/belakang layar), WAJIB kosongkan accountName="" dan set usernameSource="zoomed_occluded"! Jangan pernah menebak atau mencomot username dari baris Stories!\n' +
-                '     * Baris "Disukai oleh ..." / "Liked by ...", nama pemberi komentar, atau postingan lain yang terpotong di atas/bawah.\n' +
-                '   - Isi usernameSource dengan salah satu: "post_header", "post_caption", "story_header", "tiktok_overlay", "zoomed_occluded", "stories_tray", atau "none". Jika tidak yakin 100% bahwa username itu milik foto utama, set accountName="" dan usernameSource="none".\n' +
+                '     * Baris "Disukai oleh ..." / "Liked by ...", nama pemberi komentar/balasan, atau postingan lain yang terpotong di atas/bawah.\n' +
+                '   - Isi usernameSource dengan salah satu: "post_header", "tweet_header", "post_caption", "story_header", "tiktok_overlay", "tinder_card", "zoomed_occluded", "stories_tray", atau "none". Jika tidak yakin 100% bahwa identitas itu milik foto utama, set accountName="" dan usernameSource="none".\n' +
                 '3. Deteksi kotak batas (bounding box) tepat di sekeliling area FOTO/GAMBAR utama saja:\n' +
                 '   - INSTAGRAM FEED / FACEBOOK: buang status bar, baris lingkaran Stories, header akun, tombol like/komentar, caption, dan bilah navigasi bawah.\n' +
                 '   - INSTAGRAM STORY: Hentikan ymax BERSIH TEPAT DI ATAS garis atas kotak balasan "Kirim pesan" / "Send message" + ikon hati/pesawat + bilah sistem bawah (JANGAN pernah menyisakan garis kotak komentar di dalam crop, dan jangan memotong naik ke dalam foto!). Buang status bar HP/strip hitam tipis di atas. Jika Story membungkus foto lebih kecil di tengah latar polos/gradien, crop tepat pada foto tersebut.\n' +
                 '   - TIKTOK BIASA / TIKTOK LIVE: buang status bar HP di atas serta bilah navigasi hitam bawah TikTok atau kolom "Tambahkan komentar..." + ikon hadiah/bagikan pada TikTok LIVE (hentikan ymax bersih di atas garis kotak komentar!). Jika video/foto berada di tengah bilah gelap letterbox, crop ketat ke area fotonya.\n' +
+                '   - X / TWITTER: buang status bar HP, bilah header X/"Post", avatar & nama akun & @handle, teks tweet di atas foto, serta baris ikon reply/repost/like/bookmark & navigasi bawah. Crop ketat ke bingkai foto yang terlampir (termasuk buang margin kiri kolom avatar jika ada).\n' +
+                '   - TINDER: buang status bar HP, bilah header logo api "tinder" di atas, margin tipis kiri/kanan kartu, 5 tombol aksi bulat di bawah (Rewind/Nope/Super Like/Like/Boost), dan bilah navigasi bawah (atau kartu bio di bawah pada profil lengkap). Pertahankan foto profil utuh di dalam kartu.\n' +
                 '   - TIKTOK MODE CLEAR (TANPA TEKS) / FOTO BIASA: meski tanpa username/teks, tetap buang status bar HP, bilah gestur/navigasi bawah, atau margin letterbox/pillarbox jika ada. Jika seluruh gambar sudah bersih penuh tanpa bilah/margin apa pun, kembalikan ymin=0, xmin=0, ymax=1000, xmax=1000.\n' +
                 '   - JANGAN memotong bagian foto asli; jika foto melebar penuh dari kiri ke kanan layar, pastikan xmin=0 dan xmax=1000. Jangan sisakan strip hitam/putih tipis di tepi foto.\n' +
                 'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
@@ -284,19 +294,19 @@ async function startServer() {
         properties: {
           platform: {
             type: Type.STRING,
-            description: 'instagram, facebook, tiktok, or unknown',
+            description: 'instagram, facebook, tiktok, twitter, tinder, or unknown',
           },
           sourceApp: {
             type: Type.STRING,
-            description: 'Detected app/layout e.g. instagram_feed, instagram_story, facebook, tiktok, tiktok_live, tiktok_clear, plain_photo, gallery',
+            description: 'Detected app/layout e.g. instagram_feed, instagram_story, facebook, tiktok, tiktok_live, tiktok_clear, twitter_feed, twitter_post, twitter_lightbox, tinder_card, tinder_profile, plain_photo, gallery',
           },
           accountName: {
             type: Type.STRING,
-            description: 'Main post author username (Instagram/TikTok without @) or Facebook account/page name; MUST be empty string if header is occluded by zoom or only Stories-tray usernames are visible',
+            description: 'Main post author username (Instagram/TikTok/Twitter without @), Facebook account/page name, or Tinder profile first name (without age/distance); MUST be empty string if header is occluded by zoom or only Stories-tray usernames are visible',
           },
           usernameSource: {
             type: Type.STRING,
-            description: 'Exact provenance of accountName: post_header, post_caption, story_header, tiktok_overlay, zoomed_occluded, stories_tray, or none',
+            description: 'Exact provenance of accountName: post_header, tweet_header, post_caption, story_header, tiktok_overlay, tinder_card, zoomed_occluded, stories_tray, or none',
           },
           cropClean: {
             type: Type.BOOLEAN,
@@ -451,7 +461,15 @@ async function startServer() {
             ? 'facebook'
             : rawPlatform === 'tiktok' || rawSourceApp.startsWith('tiktok')
               ? 'tiktok'
-              : 'unknown';
+              : rawPlatform === 'twitter' ||
+                  rawPlatform === 'x' ||
+                  rawPlatform === 'x.com' ||
+                  rawSourceApp.startsWith('twitter') ||
+                  rawSourceApp.startsWith('x_')
+                ? 'twitter'
+                : rawPlatform === 'tinder' || rawSourceApp.startsWith('tinder')
+                  ? 'tinder'
+                  : 'unknown';
 
       const boxCheck = validateCropBox(cropBox);
       const alreadyClean = cropBox.width >= 0.985 && cropBox.height >= 0.985;

@@ -219,7 +219,7 @@ export function GooglePhotosSimulator({
               Simulator In-Place Google Photos
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 lg:truncate max-w-xl">
-              Uji deteksi screenshot IG/FB, pengetikan deskripsi otomatis di panel Info, dan pergeseran bingkai crop bawaan.
+              Uji deteksi screenshot IG, FB, TikTok, X/Twitter, &amp; Tinder, deskripsi otomatis di panel Info, dan crop in-place.
             </p>
           </div>
 
@@ -603,7 +603,7 @@ export function GooglePhotosSimulator({
                         ? 'Mengetik otomatis ke Google Photos...'
                         : descriptionText
                           ? 'Tersimpan otomatis di panel Info'
-                          : 'Format: Instagram @username, TikTok @username, atau Facebook: Nama Akun'}
+                          : 'Format: Instagram @user, TikTok @user, X @user, Facebook: Nama, atau Tinder: Nama'}
                     </span>
                   </div>
                 </div>
