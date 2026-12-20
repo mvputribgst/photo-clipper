@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import {
   STANDARD_ASPECT_RATIOS,
   computeBidirectionalBRTargetFractions,
+  computeBidirectionalTLTargetFractions,
   computeSignedEdgeAdjustmentsFromDualZone,
+  decomposeEdgeAdjustmentsToShiftAndResize,
   detectPhotoBoundsFromRGBA,
+  fuseDualZoneEvaluations,
   inspectCropInsideAndOutsideRGBA,
   inspectCroppedFrameEdgesRGBA,
+  measureEffectiveBottomRightFromAspect,
   measureEffectiveOriginFromAspect,
   snapCropBoxToStandardAspectRatio,
 } from './cropEngine';
@@ -468,3 +472,163 @@ test('Tinder swipe deck screenshot isolates profile card above bottom action but
   assert.ok(Math.abs(res.cropBox.height - 0.675) <= 0.03, `expected h ~0.675, got ${res.cropBox.height}`);
   assert.ok(res.cropBox.x >= 0.02 && res.cropBox.x <= 0.05, `expected x ~0.03, got ${res.cropBox.x}`);
 });
+
+test('inspectCropInsideAndOutsideRGBA detects thin solid black UI at top + over-cropped photo at bottom as vertical shift', () => {
+  const W = 280;
+  const H = 360;
+  const frameBox = { x: 40, y: 50, width: 200, height: 260 };
+  // Photo is shifted DOWN by 10px relative to crop frame:
+  // - Top inside has a thin 10px (~3.8%) solid black UI strip (y=50..59)
+  // - Bottom outside has 10px (~3.8%) of real photo cut off below frame (y=310..319)
+  const shiftedBuf = buildMockDualZoneEditorBuffer(
+    W,
+    H,
+    frameBox,
+    { xStart: 40, xEnd: 239, yStart: 60, yEnd: 319 },
+    [8, 8, 10],
+  );
+
+  const res = inspectCropInsideAndOutsideRGBA(shiftedBuf, W, H, frameBox, { origBgRgb: [8, 8, 10] });
+  assert.equal(res.clean, false);
+  assert.equal(res.undercropped, true);
+  assert.equal(res.overcropped, true);
+  assert.ok(res.edgeAdjustments.top >= 0.025 && res.edgeAdjustments.top <= 0.055, `got top=${res.edgeAdjustments.top}`);
+  assert.ok(res.edgeAdjustments.bottom <= -0.025 && res.edgeAdjustments.bottom >= -0.055, `got bottom=${res.edgeAdjustments.bottom}`);
+  assert.ok(res.edgeConfidence.top >= 0.85, `expected high top confidence, got ${res.edgeConfidence.top}`);
+  assert.ok(res.edgeConfidence.bottom >= 0.80, `expected high bottom confidence, got ${res.edgeConfidence.bottom}`);
+  assert.equal(res.shiftSuggestion.hasShift, true);
+  assert.ok(res.shiftSuggestion.shiftY >= 0.025, `expected positive shiftY (pan photo up), got ${res.shiftSuggestion.shiftY}`);
+});
+
+test('inspectCropInsideAndOutsideRGBA uses scrim-compensated continuity to catch smooth over-cropped photo + white UI top bar without false positives', () => {
+  const W = 280;
+  const H = 360;
+  const frameBox = { x: 40, y: 50, width: 200, height: 260 };
+
+  const buildSmoothSkyDualBuf = (photoStartY: number, photoEndY: number, uiBg: [number, number, number]) => {
+    const data = new Uint8ClampedArray(W * H * 4);
+    const fLeft = frameBox.x;
+    const fTop = frameBox.y;
+    const fRight = frameBox.x + frameBox.width - 1;
+    const fBottom = frameBox.y + frameBox.height - 1;
+
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const idx = (y * W + x) * 4;
+        const inFrame = x >= fLeft && x <= fRight && y >= fTop && y <= fBottom;
+        const onBorder = inFrame && (x <= fLeft + 1 || x >= fRight - 1 || y <= fTop + 1 || y >= fBottom - 1);
+        if (onBorder) {
+          data[idx] = 250; data[idx + 1] = 250; data[idx + 2] = 250; data[idx + 3] = 255;
+          continue;
+        }
+        const inPhoto = x >= fLeft && x <= fRight && y >= photoStartY && y <= photoEndY;
+        // Very smooth pastel blue sky gradient (almost zero horizontal gradient — old texture-only detector missed this!)
+        let r = uiBg[0], g = uiBg[1], b = uiBg[2];
+        if (inPhoto) {
+          r = Math.min(255, Math.round(115 + (x - fLeft) * 0.05));
+          g = Math.min(255, Math.round(165 + (y - photoStartY) * 0.04));
+          b = Math.min(255, Math.round(225 - (x - fLeft) * 0.03));
+        }
+        if (!inFrame) {
+          r = Math.round(r * 0.42);
+          g = Math.round(g * 0.42);
+          b = Math.round(b * 0.42);
+        }
+        data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = 255;
+      }
+    }
+    return data;
+  };
+
+  // 1. Shifted smooth photo: 9px solid WHITE UI at top inside frame + 11px smooth sky cut off outside bottom
+  const shiftedSmooth = buildSmoothSkyDualBuf(59, 320, [248, 248, 250]);
+  const res = inspectCropInsideAndOutsideRGBA(shiftedSmooth, W, H, frameBox, { origBgRgb: [248, 248, 250] });
+  assert.equal(res.clean, false);
+  assert.equal(res.undercropped, true);
+  assert.equal(res.overcropped, true);
+  assert.ok(res.edgeAdjustments.top > 0.02, `expected white top bar trim, got ${res.edgeAdjustments.top}`);
+  assert.ok(res.edgeAdjustments.bottom < -0.02, `expected smooth sky bottom expand, got ${res.edgeAdjustments.bottom}`);
+  assert.equal(res.shiftSuggestion.hasShift, true);
+
+  // 2. Clean aligned smooth photo directly next to white UI -> MUST stay clean (zero false positive!)
+  const cleanSmooth = buildSmoothSkyDualBuf(50, 309, [248, 248, 250]);
+  const cleanRes = inspectCropInsideAndOutsideRGBA(cleanSmooth, W, H, frameBox, { origBgRgb: [248, 248, 250] });
+  assert.equal(cleanRes.clean, true);
+  assert.deepEqual(cleanRes.edgeAdjustments, { left: 0, top: 0, right: 0, bottom: 0 });
+});
+
+test('fuseDualZoneEvaluations rescues thin paired shift errors missed when Vision reports cropClean=true', () => {
+  const mockLocalShift = {
+    clean: false,
+    needsRefine: true,
+    overcropped: true,
+    undercropped: true,
+    suspicious: false,
+    residualInside: { top: 0.028, bottom: 0, left: 0, right: 0 },
+    overcroppedOutside: { top: 0, bottom: 0.028, left: 0, right: 0 },
+    edgeAdjustments: { left: 0, top: 0.028, right: 0, bottom: -0.028 },
+    edgeConfidence: { left: 0, top: 0.92, right: 0, bottom: 0.86 },
+    edgeUniformity: { top: 0.98, bottom: 0.25, left: 0.2, right: 0.2 },
+    outsidePaddingPx: { top: 45, bottom: 45, left: 30, right: 30 },
+    shiftSuggestion: decomposeEdgeAdjustmentsToShiftAndResize({ left: 0, top: 0.028, right: 0, bottom: -0.028 }),
+    reasoning: 'Pergeseran vertikal terdeteksi.',
+  };
+
+  // Case 1: Vision wrongly says cropClean=true -> local high-confidence paired shift rescues BOTH edges!
+  const rescued = fuseDualZoneEvaluations(
+    { ok: true, cropClean: true, hasAdjustment: false, edgeAdjustments: { left: 0, top: 0, right: 0, bottom: 0 } },
+    mockLocalShift,
+  );
+  assert.equal(rescued.clean, false);
+  assert.equal(rescued.source, 'fused_local_shift_rescue');
+  assert.deepEqual(rescued.rescuedEdges, ['top', 'bottom']);
+  assert.equal(rescued.shiftPlan.isPureShift, true);
+  assert.ok(Math.abs(rescued.shiftPlan.shiftY - 0.028) < 0.001);
+
+  // Case 2: Vision catches top trim (+0.032) but misses dimmed bottom over-crop -> fusion blends top + rescues bottom!
+  const partialRescue = fuseDualZoneEvaluations(
+    {
+      ok: true,
+      cropClean: false,
+      undercropped: true,
+      overcropped: false,
+      hasAdjustment: true,
+      edgeAdjustments: { left: 0, top: 0.032, right: 0, bottom: 0 },
+    },
+    mockLocalShift,
+  );
+  assert.equal(partialRescue.clean, false);
+  assert.equal(partialRescue.source, 'fused_vision_plus_local');
+  assert.deepEqual(partialRescue.rescuedEdges, ['bottom']);
+  assert.ok(partialRescue.edgeAdjustments.top > 0.027 && partialRescue.edgeAdjustments.top < 0.033);
+  assert.equal(partialRescue.edgeAdjustments.bottom, -0.028);
+  assert.equal(partialRescue.shiftPlan.hasShift, true);
+});
+
+test('decomposeEdgeAdjustmentsToShiftAndResize & expand-first BR calibration math are exact', () => {
+  const pure = decomposeEdgeAdjustmentsToShiftAndResize({ left: 0, top: 0.035, right: 0, bottom: -0.035 });
+  assert.equal(pure.isPureShift, true);
+  assert.equal(pure.shiftY, 0.035);
+  assert.deepEqual(pure.remainingAdj, { left: 0, top: 0, right: 0, bottom: 0 });
+
+  const mixed = decomposeEdgeAdjustmentsToShiftAndResize({ left: 0, top: 0.05, right: 0, bottom: -0.03 });
+  assert.equal(mixed.hasShift, true);
+  assert.equal(mixed.hasResize, true);
+  assert.equal(mixed.shiftY, 0.03);
+  assert.equal(mixed.remainingAdj.top, 0.02);
+  assert.equal(mixed.remainingAdj.bottom, 0);
+
+  // Expand-before-trim calibration: BR expands bottom by -0.04 first (aspect drops from 0.80 to 0.80 / 1.04)
+  const brCal = measureEffectiveBottomRightFromAspect(0.8, 0.8 / 1.04, { right: 0, bottom: -0.04 });
+  assert.equal(brCal.calibrated, true);
+  assert.ok(Math.abs(brCal.effBottom - -0.04) < 0.002);
+
+  // Then TL trims +0.04 inside the 1.04-tall post-BR frame -> exact fraction 0.04 / 1.04
+  const tlFracs = computeBidirectionalTLTargetFractions(
+    { left: 0, top: 0.04, right: 0, bottom: -0.04 },
+    { effRight: 0, effBottom: brCal.effBottom },
+  );
+  assert.equal(tlFracs.tlTargetFracX, 0);
+  assert.ok(Math.abs(tlFracs.tlTargetFracY - 0.04 / 1.04) < 0.002, `got ${tlFracs.tlTargetFracY}`);
+});
+

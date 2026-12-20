@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.9.0');
+  assert.equal(EXTENSION_VERSION, '1.10.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.ok(manifest.permissions.includes('offscreen'), 'offscreen permission required for MV3 offline OCR worker');
   assert.ok(
@@ -56,6 +56,10 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(contentJs.includes('snapCropBoxToStandardAspectRatio'), 'content.js must snap crop boxes to standard ratios');
   assert.ok(contentJs.includes('inspectCropInsideAndOutsideRGBA'), 'content.js must visually inspect BOTH inside & outside frame edges');
   assert.ok(contentJs.includes('captureAndInspectCropDualZone'), 'content.js must capture expanded inside+outside region after Pass 1');
+  assert.ok(contentJs.includes('buildOutsideBoostedVisionCanvas'), 'content.js must lift dimmed outside contrast for Vision dual-zone verification');
+  assert.ok(contentJs.includes('fuseDualZoneEvaluations'), 'content.js must fuse Vision and Local Pixel dual-zone evaluations');
+  assert.ok(contentJs.includes('tryDirectPhotoPanInsideFrame'), 'content.js must attempt direct photo pan-shift for opposing edge offsets');
+  assert.ok(contentJs.includes('br_expand_first'), 'content.js must expand BR outward before trimming TL inward to prevent auto-zoom clamping');
   assert.ok(contentJs.includes('zeroPinchAnchored'), 'content.js must anchor uncropped edges outside handle center to prevent horizontal pinch/zoom');
   assert.ok(contentJs.includes('full_bleed_horizontal_guard'), 'content.js must guard full-bleed horizontal mobile screenshots against jitter');
   assert.ok(contentJs.includes('plainPhotoFallback'), 'content.js must support non-failing plain-photo fallback when username/text is absent');
@@ -166,7 +170,21 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
       overcropped: boolean;
       undercropped: boolean;
       edgeAdjustments: { left: number; top: number; right: number; bottom: number };
+      edgeConfidence: { left: number; top: number; right: number; bottom: number };
+      shiftSuggestion: { hasShift: boolean; shiftX: number; shiftY: number; isPureShift: boolean };
     };
+    fuseDualZoneEvaluations: (
+      visionEval: { ok: boolean; cropClean?: boolean; hasAdjustment?: boolean; edgeAdjustments?: { left?: number; top?: number; right?: number; bottom?: number } } | null,
+      localEval: unknown,
+    ) => {
+      clean: boolean;
+      source: string;
+      edgeAdjustments: { left: number; top: number; right: number; bottom: number };
+      shiftPlan: { hasShift: boolean; shiftY: number };
+    };
+    decomposeEdgeAdjustmentsToShiftAndResize: (
+      adj: { left: number; top: number; right: number; bottom: number },
+    ) => { hasShift: boolean; shiftX: number; shiftY: number; isPureShift: boolean };
     detectStoriesTrayInStripRGBA: (
       data: Uint8ClampedArray,
       w: number,
@@ -287,6 +305,21 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
   assert.equal(dualRes.clean, false);
   assert.equal(dualRes.overcropped, true);
   assert.ok(dualRes.edgeAdjustments.top < -0.04, `expected negative top expand, got ${dualRes.edgeAdjustments.top}`);
+
+  // 5b. Verify VM fuseDualZoneEvaluations + shift decomposition rescue when Vision falsely reports clean
+  const vmShiftedLocal = {
+    edgeAdjustments: { left: 0, top: 0.03, right: 0, bottom: -0.03 },
+    edgeConfidence: { left: 0, top: 0.91, right: 0, bottom: 0.87 },
+    reasoning: 'Pergeseran vertikal.',
+  };
+  const vmFused = engine.fuseDualZoneEvaluations(
+    { ok: true, cropClean: true, hasAdjustment: false, edgeAdjustments: { left: 0, top: 0, right: 0, bottom: 0 } },
+    vmShiftedLocal,
+  );
+  assert.equal(vmFused.clean, false);
+  assert.equal(vmFused.source, 'fused_local_shift_rescue');
+  assert.equal(vmFused.shiftPlan.hasShift, true);
+  assert.ok(Math.abs(vmFused.shiftPlan.shiftY - 0.03) < 0.001);
 
   // 6. Verify TikTok formatDescription & IG Story comment-pill boundary inside generated crop-engine.js
   assert.equal(engine.formatDescription('tiktok', '@creator.id · Follow'), 'TikTok @creator.id');

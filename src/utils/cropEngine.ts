@@ -69,6 +69,15 @@ export interface EdgeAdjustments {
   bottom: number;
 }
 
+export interface ShiftDecomposition {
+  shiftX: number;
+  shiftY: number;
+  remainingAdj: EdgeAdjustments;
+  hasShift: boolean;
+  hasResize: boolean;
+  isPureShift: boolean;
+}
+
 export interface DualZoneEdgeInspection {
   clean: boolean;
   needsRefine: boolean;
@@ -78,8 +87,33 @@ export interface DualZoneEdgeInspection {
   residualInside: { top: number; bottom: number; left: number; right: number };
   overcroppedOutside: { top: number; bottom: number; left: number; right: number };
   edgeAdjustments: EdgeAdjustments;
+  edgeConfidence: { top: number; bottom: number; left: number; right: number };
   edgeUniformity: { top: number; bottom: number; left: number; right: number };
   outsidePaddingPx: { top: number; bottom: number; left: number; right: number };
+  shiftSuggestion: ShiftDecomposition;
+  reasoning: string;
+}
+
+export interface VisionDualZoneEvalInput {
+  ok: boolean;
+  cropClean?: boolean;
+  overcropped?: boolean;
+  undercropped?: boolean;
+  hasAdjustment?: boolean;
+  edgeAdjustments?: Partial<EdgeAdjustments>;
+  confidence?: number;
+  reasoning?: string;
+}
+
+export interface FusedDualZoneEvaluation {
+  clean: boolean;
+  hasAdjustment: boolean;
+  overcropped: boolean;
+  undercropped: boolean;
+  edgeAdjustments: EdgeAdjustments;
+  shiftPlan: ShiftDecomposition;
+  source: 'vision' | 'local' | 'fused_vision_plus_local' | 'fused_local_shift_rescue' | 'clean';
+  rescuedEdges: Array<'left' | 'top' | 'right' | 'bottom'>;
   reasoning: string;
 }
 
@@ -787,7 +821,7 @@ export function computeSignedEdgeAdjustmentsFromDualZone(
   undercropped: boolean;
   clean: boolean;
 } {
-  const deadzone = options.deadzone ?? 0.009;
+  const deadzone = options.deadzone ?? 0.006;
   const maxTrim = options.maxTrim ?? 0.2;
   const maxExpand = options.maxExpand ?? 0.16;
 
@@ -903,14 +937,130 @@ export function computeBidirectionalBRTargetFractions(
 }
 
 /**
+ * Symmetric closed-loop auto-zoom calibration when dragging Bottom-Right (BR) FIRST
+ * (used in expand-before-trim order when BR needs outward expansion while TL needs inward trim).
+ */
+export function measureEffectiveBottomRightFromAspect(
+  startAspect: number,
+  afterBRAspect: number,
+  adj: Pick<EdgeAdjustments, 'right' | 'bottom'>,
+): { effRight: number; effBottom: number; calibrated: boolean } {
+  let effRight = adj.right;
+  let effBottom = adj.bottom;
+  let calibrated = false;
+
+  if (
+    !Number.isFinite(startAspect) ||
+    !Number.isFinite(afterBRAspect) ||
+    startAspect <= 0.05 ||
+    afterBRAspect <= 0.05
+  ) {
+    return { effRight, effBottom, calibrated };
+  }
+
+  const changedBottomOnly = Math.abs(adj.bottom) >= 0.006 && Math.abs(adj.right) < 0.006;
+  const changedRightOnly = Math.abs(adj.right) >= 0.006 && Math.abs(adj.bottom) < 0.006;
+
+  if (changedBottomOnly) {
+    const measuredRemY = startAspect / afterBRAspect;
+    const measuredBottom = 1 - measuredRemY;
+    const sameDirection =
+      (adj.bottom > 0 && measuredBottom > 0.003) || (adj.bottom < 0 && measuredBottom < -0.003);
+    if (sameDirection && Math.abs(measuredBottom) <= 0.65) {
+      effBottom = Number(measuredBottom.toFixed(4));
+      calibrated = true;
+    }
+  } else if (changedRightOnly) {
+    const measuredRemX = afterBRAspect / startAspect;
+    const measuredRight = 1 - measuredRemX;
+    const sameDirection =
+      (adj.right > 0 && measuredRight > 0.003) || (adj.right < 0 && measuredRight < -0.003);
+    if (sameDirection && Math.abs(measuredRight) <= 0.65) {
+      effRight = Number(measuredRight.toFixed(4));
+      calibrated = true;
+    }
+  }
+
+  return { effRight, effBottom, calibrated };
+}
+
+/**
+ * Computes Top-Left (TL) target fractions inside the POST-BR crop frame when BR was moved first.
+ * Values > 0 trim TL inward; values < 0 expand TL outward; 0 keeps TL unchanged.
+ */
+export function computeBidirectionalTLTargetFractions(
+  adj: EdgeAdjustments,
+  effBR: { effRight: number; effBottom: number },
+): { tlTargetFracX: number; tlTargetFracY: number } {
+  const remW = Math.max(0.15, 1 - effBR.effRight);
+  const remH = Math.max(0.15, 1 - effBR.effBottom);
+  const tlTargetFracX = Number((adj.left / remW).toFixed(4));
+  const tlTargetFracY = Number((adj.top / remH).toFixed(4));
+  return { tlTargetFracX, tlTargetFracY };
+}
+
+/**
+ * Decomposes signed edge adjustments into:
+ * 1. A pure translation shift (`shiftX`, `shiftY`) where opposite edges move in the same spatial direction
+ *    (e.g., `top > 0` trim + `bottom < 0` expand => `shiftY > 0`: crop frame moves DOWN / photo pans UP),
+ * 2. Residual resize adjustments (`remainingAdj`) after that shift is applied.
+ */
+export function decomposeEdgeAdjustmentsToShiftAndResize(
+  adj: EdgeAdjustments,
+  deadzone = 0.006,
+): ShiftDecomposition {
+  const cleanVal = (v: number): number =>
+    !Number.isFinite(v) || Math.abs(v) < deadzone ? 0 : Number(v.toFixed(4));
+
+  let shiftX = 0;
+  if (adj.left > deadzone && adj.right < -deadzone) {
+    shiftX = Number(Math.min(adj.left, -adj.right).toFixed(4));
+  } else if (adj.left < -deadzone && adj.right > deadzone) {
+    shiftX = -Number(Math.min(-adj.left, adj.right).toFixed(4));
+  }
+
+  let shiftY = 0;
+  if (adj.top > deadzone && adj.bottom < -deadzone) {
+    shiftY = Number(Math.min(adj.top, -adj.bottom).toFixed(4));
+  } else if (adj.top < -deadzone && adj.bottom > deadzone) {
+    shiftY = -Number(Math.min(-adj.top, adj.bottom).toFixed(4));
+  }
+
+  const remainingAdj: EdgeAdjustments = {
+    left: cleanVal(adj.left - shiftX),
+    top: cleanVal(adj.top - shiftY),
+    right: cleanVal(adj.right + shiftX),
+    bottom: cleanVal(adj.bottom + shiftY),
+  };
+
+  const hasShift = Math.abs(shiftX) >= deadzone || Math.abs(shiftY) >= deadzone;
+  const hasResize =
+    Math.abs(remainingAdj.left) >= deadzone ||
+    Math.abs(remainingAdj.top) >= deadzone ||
+    Math.abs(remainingAdj.right) >= deadzone ||
+    Math.abs(remainingAdj.bottom) >= deadzone;
+
+  return {
+    shiftX,
+    shiftY,
+    remainingAdj,
+    hasShift,
+    hasResize,
+    isPureShift: hasShift && !hasResize,
+  };
+}
+
+/**
  * Dual-zone visual edge inspector for an expanded capture that contains BOTH:
  * - the bright area INSIDE the active Google Photos white crop frame (`frameBoxPx`)
  * - the dimmed area OUTSIDE all 4 edges of the white crop frame (where Google Photos dims
  *   the cropped-away portions of the screenshot).
  *
  * Detects:
- * 1. Under-cropping (residual uniform UI/letterbox strip INSIDE the frame) -> positive adjustment
- * 2. Over-cropping (textured/chromatic dimmed photo pixels immediately OUTSIDE the white border) -> negative adjustment
+ * 1. Under-cropping (residual uniform dark/light/UI strip INSIDE the frame with sharp step into photo) -> positive adjustment
+ * 2. Over-cropping (dimmed photo pixels OUTSIDE the white border — via BOTH texture/chroma AND
+ *    scrim-compensated cross-border color/luminance continuity against the adjacent inside photo row) -> negative adjustment
+ * 3. Paired shift errors (e.g. solid UI inside top + over-cropped photo outside bottom -> vertical shift suggestion).
  */
 export function inspectCropInsideAndOutsideRGBA(
   data: Uint8ClampedArray,
@@ -939,6 +1089,9 @@ export function inspectCropInsideAndOutsideRGBA(
     right: Math.max(0, width - 1 - fRight),
   };
 
+  const zeroEdges = { top: 0, bottom: 0, left: 0, right: 0 };
+  const zeroAdj: EdgeAdjustments = { left: 0, top: 0, right: 0, bottom: 0 };
+
   if (fw < 32 || fh < 32 || data.length < width * height * 4) {
     return {
       clean: true,
@@ -946,11 +1099,13 @@ export function inspectCropInsideAndOutsideRGBA(
       overcropped: false,
       undercropped: false,
       suspicious: false,
-      residualInside: { top: 0, bottom: 0, left: 0, right: 0 },
-      overcroppedOutside: { top: 0, bottom: 0, left: 0, right: 0 },
-      edgeAdjustments: { left: 0, top: 0, right: 0, bottom: 0 },
-      edgeUniformity: { top: 0, bottom: 0, left: 0, right: 0 },
+      residualInside: { ...zeroEdges },
+      overcroppedOutside: { ...zeroEdges },
+      edgeAdjustments: { ...zeroAdj },
+      edgeConfidence: { ...zeroEdges },
+      edgeUniformity: { ...zeroEdges },
       outsidePaddingPx,
+      shiftSuggestion: decomposeEdgeAdjustmentsToShiftAndResize(zeroAdj),
       reasoning: 'Ukuran bingkai terlalu kecil untuk pemeriksaan dalam & luar.',
     };
   }
@@ -958,8 +1113,8 @@ export function inspectCropInsideAndOutsideRGBA(
   const origBg = options.origBgRgb ?? null;
   const maxInsideRatio = Math.min(0.22, Math.max(0.06, options.maxInsideRatio ?? 0.18));
   const maxOutsideRatio = Math.min(0.18, Math.max(0.05, options.maxOutsideRatio ?? 0.14));
-  const insetPx = Math.max(2, Math.min(8, options.insetPx ?? 4));
-  const outsetPx = Math.max(3, Math.min(9, options.outsetPx ?? 5));
+  const insetPx = Math.max(2, Math.min(8, options.insetPx ?? 3));
+  const outsetPx = Math.max(2, Math.min(9, options.outsetPx ?? 3));
 
   // Sample central 70% of the frame span (excludes white corner L-handles completely)
   const spanXStart = fx + Math.floor(fw * 0.15);
@@ -969,40 +1124,73 @@ export function inspectCropInsideAndOutsideRGBA(
   const stepX = Math.max(1, Math.floor((spanXEnd - spanXStart) / 70));
   const stepY = Math.max(1, Math.floor((spanYEnd - spanYStart) / 70));
 
-  const analyzeSpan = (isRow: boolean, coord: number) => {
+  interface SpanProfile {
+    rs: number[];
+    gs: number[];
+    bs: number[];
+    lumas: number[];
+    mr: number;
+    mg: number;
+    mb: number;
+    meanLuma: number;
+    lumaStd: number;
+    avgSat: number;
+    uniformity: number;
+    origBgRatio: number;
+    dimmedBgRatio: number;
+    avgGrad: number;
+    isSolidDarkOrLight: boolean;
+    isStrongInsideBar: boolean;
+    isModerateInsideBar: boolean;
+    isPureDarkBackdrop: boolean;
+    isFlatDimmedUiBar: boolean;
+    isDimmedPhotoByTexture: boolean;
+  }
+
+  const analyzeSpan = (isRow: boolean, coord: number): SpanProfile => {
     const start = isRow ? spanXStart : spanYStart;
     const end = isRow ? spanXEnd : spanYEnd;
     const step = isRow ? stepX : stepY;
+
+    const rs: number[] = [];
+    const gs: number[] = [];
+    const bs: number[] = [];
+    const lumas: number[] = [];
 
     let sumR = 0, sumG = 0, sumB = 0, n = 0;
     let satSum = 0;
     for (let p = start; p < end; p += step) {
       const i = isRow ? (coord * width + p) * 4 : (p * width + coord) * 4;
       const r = data[i], g = data[i + 1], b = data[i + 2];
+      rs.push(r);
+      gs.push(g);
+      bs.push(b);
+      const l = 0.299 * r + 0.587 * g + 0.114 * b;
+      lumas.push(l);
       sumR += r; sumG += g; sumB += b;
       satSum += Math.max(r, g, b) - Math.min(r, g, b);
       n++;
     }
-    const mr = sumR / Math.max(1, n);
-    const mg = sumG / Math.max(1, n);
-    const mb = sumB / Math.max(1, n);
+    const safeN = Math.max(1, n);
+    const mr = sumR / safeN;
+    const mg = sumG / safeN;
+    const mb = sumB / safeN;
     const meanLuma = 0.299 * mr + 0.587 * mg + 0.114 * mb;
-    const avgSat = satSum / Math.max(1, n);
+    const avgSat = satSum / safeN;
 
     let uniformHits = 0;
     let origBgHits = 0;
     let dimmedBgHits = 0;
     let gradSum = 0;
-    let prevL = -1;
+    let varLumaSum = 0;
     // Google Photos scrim dims outside pixels to roughly ~35%-55% brightness
     const dimBgR = origBg ? origBg[0] * 0.45 : 0;
     const dimBgG = origBg ? origBg[1] * 0.45 : 0;
     const dimBgB = origBg ? origBg[2] * 0.45 : 0;
 
-    for (let p = start; p < end; p += step) {
-      const i = isRow ? (coord * width + p) * 4 : (p * width + coord) * 4;
-      const r = data[i], g = data[i + 1], b = data[i + 2];
-      if (Math.abs(r - mr) + Math.abs(g - mg) + Math.abs(b - mb) <= 32) uniformHits++;
+    for (let k = 0; k < n; k++) {
+      const r = rs[k], g = gs[k], b = bs[k], l = lumas[k];
+      if (Math.abs(r - mr) + Math.abs(g - mg) + Math.abs(b - mb) <= 30) uniformHits++;
       if (origBg) {
         if (Math.abs(r - origBg[0]) + Math.abs(g - origBg[1]) + Math.abs(b - origBg[2]) <= 58) {
           origBgHits++;
@@ -1011,54 +1199,161 @@ export function inspectCropInsideAndOutsideRGBA(
           dimmedBgHits++;
         }
       }
-      const l = 0.299 * r + 0.587 * g + 0.114 * b;
-      if (prevL >= 0) gradSum += Math.abs(l - prevL);
-      prevL = l;
+      if (k > 0) gradSum += Math.abs(l - lumas[k - 1]);
+      const dl = l - meanLuma;
+      varLumaSum += dl * dl;
     }
 
-    const uniformity = uniformHits / Math.max(1, n);
-    const origBgRatio = origBgHits / Math.max(1, n);
-    const dimmedBgRatio = dimmedBgHits / Math.max(1, n);
+    const uniformity = uniformHits / safeN;
+    const origBgRatio = origBgHits / safeN;
+    const dimmedBgRatio = dimmedBgHits / safeN;
     const avgGrad = gradSum / Math.max(1, n - 1);
+    const lumaStd = Math.sqrt(varLumaSum / safeN);
 
-    // Inside bar classifier (bright interior)
-    const isSolidDarkOrLight = meanLuma < 28 || meanLuma > 235;
+    // Inside bar classifier (bright interior): covers pure black, dark-mode app bars (#000-#242424),
+    // pure white, and light-mode app bars (#E5E5E5-#FFF) with low saturation and low gradient.
+    const isSolidDarkOrLight = (meanLuma < 36 || meanLuma > 228) && avgSat < 15;
     const isStrongInsideBar =
-      (origBg && origBgRatio >= 0.74 && avgGrad < 12) ||
-      (isSolidDarkOrLight && uniformity >= 0.86 && avgGrad < 8);
+      (origBg !== null && origBgRatio >= 0.72 && avgGrad < 12) ||
+      (isSolidDarkOrLight && uniformity >= 0.85 && avgGrad < 8);
     const isModerateInsideBar =
       !isStrongInsideBar &&
-      ((origBg && origBgRatio >= 0.58 && avgGrad < 16) ||
+      ((origBg !== null && origBgRatio >= 0.56 && avgGrad < 16) ||
         (isSolidDarkOrLight && uniformity >= 0.72 && avgGrad < 11));
 
-    // Outside dimmed-photo classifier:
-    // Flat dimmed UI bar or dark Google Photos canvas backdrop has high uniformity & low gradient/saturation.
-    // Real dimmed photo pixels right outside the crop border carry texture/gradient or chroma variance.
-    const isPureDarkBackdrop = meanLuma < 15 && avgGrad < 3.8 && avgSat < 10;
+    // Outside dimmed-photo texture classifier
+    const isPureDarkBackdrop = meanLuma < 12 && avgGrad < 2.6 && avgSat < 8;
     const isFlatDimmedUiBar =
-      (uniformity >= 0.82 && avgGrad < 4.2 && avgSat < 14) ||
-      (origBg !== null && dimmedBgRatio >= 0.74 && avgGrad < 5.0 && avgSat < 14);
-    const isDimmedPhotoLine =
+      (uniformity >= 0.84 && avgGrad < 3.8 && avgSat < 12) ||
+      (origBg !== null && dimmedBgRatio >= 0.76 && avgGrad < 4.8 && avgSat < 13);
+    const isDimmedPhotoByTexture =
       !isPureDarkBackdrop &&
       !isFlatDimmedUiBar &&
-      (avgGrad >= 5.5 ||
-        (uniformity < 0.68 && avgGrad >= 3.0) ||
-        (avgSat >= 18 && uniformity < 0.82));
+      (avgGrad >= 5.0 ||
+        (uniformity < 0.70 && avgGrad >= 2.8) ||
+        (avgSat >= 15 && uniformity < 0.84));
 
     return {
+      rs,
+      gs,
+      bs,
+      lumas,
+      mr,
+      mg,
+      mb,
+      meanLuma,
+      lumaStd,
+      avgSat,
       uniformity,
       origBgRatio,
       dimmedBgRatio,
-      meanLuma,
       avgGrad,
-      avgSat,
+      isSolidDarkOrLight,
       isStrongInsideBar,
       isModerateInsideBar,
-      isDimmedPhotoLine,
+      isPureDarkBackdrop,
+      isFlatDimmedUiBar,
+      isDimmedPhotoByTexture,
     };
   };
 
-  // --- ZONE A: Inspect INSIDE the crop frame (leftover UI bars) ---
+  /**
+   * Compares a dimmed outside span against the bright inside reference photo span just across
+   * the white crop border, compensating for Google Photos' ~30-60% dimming scrim (`alpha`).
+   * Detects smooth over-cropped photos (sky, skin, walls, bokeh) that low-gradient texture checks miss!
+   */
+  const evaluateCrossBorderContinuity = (refIn: SpanProfile, out: SpanProfile): {
+    matches: boolean;
+    strong: boolean;
+    alpha: number;
+    meanRgbErr: number;
+    lumaCorr: number;
+  } => {
+    const fail = { matches: false, strong: false, alpha: 0, meanRgbErr: 999, lumaCorr: 0 };
+    if (refIn.isStrongInsideBar || refIn.meanLuma < 18) return fail;
+    if (out.isPureDarkBackdrop) return fail;
+    if (origBg !== null && out.dimmedBgRatio >= 0.80 && out.avgGrad < 4.0 && out.avgSat < 12) {
+      return fail;
+    }
+
+    const n = Math.min(refIn.lumas.length, out.lumas.length);
+    if (n < 6) return fail;
+
+    const alpha = out.meanLuma / Math.max(12, refIn.meanLuma);
+    // Google Photos dark scrim dims outside photo rows to ~22%-76% of interior brightness
+    if (alpha < 0.18 || alpha > 0.82) return fail;
+    const invAlpha = 1 / Math.max(0.22, Math.min(0.78, alpha));
+
+    let errSum = 0;
+    let cov = 0;
+    let varIn = 0;
+    let varOut = 0;
+    for (let k = 0; k < n; k++) {
+      const rScaled = Math.min(255, out.rs[k] * invAlpha);
+      const gScaled = Math.min(255, out.gs[k] * invAlpha);
+      const bScaled = Math.min(255, out.bs[k] * invAlpha);
+      errSum +=
+        (Math.abs(rScaled - refIn.rs[k]) +
+          Math.abs(gScaled - refIn.gs[k]) +
+          Math.abs(bScaled - refIn.bs[k])) /
+        3;
+
+      const di = refIn.lumas[k] - refIn.meanLuma;
+      const doVal = out.lumas[k] - out.meanLuma;
+      cov += di * doVal;
+      varIn += di * di;
+      varOut += doVal * doVal;
+    }
+    const meanRgbErr = errSum / n;
+    const denom = Math.sqrt(varIn * varOut);
+    const lumaCorr = denom > 1e-3 ? cov / denom : 0;
+
+    // Case A: Textured photo profile continues across the border (high spatial correlation + low color error)
+    if (refIn.lumaStd >= 6 && out.lumaStd >= 2.2) {
+      const strong = lumaCorr >= 0.58 && meanRgbErr <= 30;
+      const matches = strong || (lumaCorr >= 0.45 && meanRgbErr <= 38);
+      return { matches, strong, alpha, meanRgbErr, lumaCorr };
+    }
+
+    // Case B: Smooth photo region (sky, pastel wall, bokeh, skin) continues across the border.
+    // Guard against neutral flat UI (e.g. neutral gray photo sitting next to white dimmed UI when origBg is unknown).
+    const isSyntheticNeutralUi =
+      out.uniformity >= 0.94 && out.avgGrad < 2.0 && out.avgSat < 5 && refIn.avgSat < 10;
+    if (isSyntheticNeutralUi && origBg === null) return fail;
+
+    const hueMatches = refIn.avgSat < 10 || out.avgSat >= Math.max(3.5, refIn.avgSat * alpha * 0.45);
+    const nonUiInterior = origBg !== null || (refIn.meanLuma >= 30 && refIn.meanLuma <= 228);
+    const strong = nonUiInterior && hueMatches && out.meanLuma >= 14 && meanRgbErr <= 16;
+    const matches = nonUiInterior && hueMatches && out.meanLuma >= 13 && meanRgbErr <= 23;
+    return { matches, strong, alpha, meanRgbErr, lumaCorr };
+  };
+
+  /**
+   * Checks whether two adjacent dimmed outside spans belong to the same continuous photo region
+   * (so a smooth photo whose color shifts gently as we move further outside still tracks cleanly
+   * until hitting the sharp drop-off into the UI bar).
+   */
+  const isAdjacentOutsideSimilar = (prevOut: SpanProfile, curOut: SpanProfile): boolean => {
+    if (curOut.isPureDarkBackdrop) return false;
+    if (origBg !== null && curOut.dimmedBgRatio >= 0.78 && curOut.avgGrad < 4.5 && curOut.avgSat < 12) {
+      return false;
+    }
+    const n = Math.min(prevOut.lumas.length, curOut.lumas.length);
+    if (n < 6) return false;
+    let errSum = 0;
+    for (let k = 0; k < n; k++) {
+      errSum +=
+        (Math.abs(curOut.rs[k] - prevOut.rs[k]) +
+          Math.abs(curOut.gs[k] - prevOut.gs[k]) +
+          Math.abs(curOut.bs[k] - prevOut.bs[k])) /
+        3;
+    }
+    const meanDiff = errSum / n;
+    const lumaJump = Math.abs(curOut.meanLuma - prevOut.meanLuma);
+    return meanDiff <= 14 && lumaJump <= 16;
+  };
+
+  // --- ZONE A: Inspect INSIDE the crop frame (leftover UI bars, including thin crisp black/white strips) ---
   const scanInsideEdge = (
     isRow: boolean,
     maxPx: number,
@@ -1068,16 +1363,25 @@ export function inspectCropInsideAndOutsideRGBA(
     let strongRun = 0;
     let moderateRun = 0;
     let firstEdgeUnif = 0;
+    let barMeanLumaSum = 0;
+    let barSatSum = 0;
+    let barOrigBgHits = 0;
+    let barSolidHits = 0;
     const safeMax = Math.max(0, maxPx);
+    const maxCoord = (isRow ? height : width) - 1;
 
     for (let d = 0; d < safeMax; d++) {
       const c = coordAt(d);
-      if (c < 0 || c >= (isRow ? height : width)) break;
+      if (c < 0 || c > maxCoord) break;
       const info = analyzeSpan(isRow, c);
       if (d === 0) firstEdgeUnif = info.uniformity;
       if (info.isStrongInsideBar) {
         strongRun = d + 1;
         moderateRun = d + 1;
+        barMeanLumaSum += info.meanLuma;
+        barSatSum += info.avgSat;
+        if (origBg !== null && info.origBgRatio >= 0.72) barOrigBgHits++;
+        if (info.isSolidDarkOrLight) barSolidHits++;
       } else if (info.isModerateInsideBar && d - strongRun <= 2) {
         moderateRun = d + 1;
       } else {
@@ -1086,17 +1390,52 @@ export function inspectCropInsideAndOutsideRGBA(
     }
 
     if (strongRun >= safeMax - 1 && safeMax >= 6) {
-      return { ratio: 0, suspicious: true, edgeUniformity: Number(firstEdgeUnif.toFixed(3)) };
+      return { ratio: 0, suspicious: true, confidence: 0, edgeUniformity: Number(firstEdgeUnif.toFixed(3)) };
     }
 
-    const ratio = strongRun / Math.max(1, totalLen);
-    const modRatio = moderateRun / Math.max(1, totalLen);
-    const hasResidual = strongRun >= 3 && ratio >= 0.014;
-    const isSuspicious = !hasResidual && modRatio >= 0.014;
+    // Verify sharp step transition right past the uniform bar into actual photo pixels
+    let hasSharpStep = false;
+    if (strongRun >= 2) {
+      const avgBarLuma = barMeanLumaSum / strongRun;
+      const avgBarSat = barSatSum / strongRun;
+      let maxStepContrast = 0;
+      for (let look = 0; look <= 2; look++) {
+        const nextC = coordAt(strongRun + look);
+        if (nextC < 0 || nextC > maxCoord) break;
+        const nextInfo = analyzeSpan(isRow, nextC);
+        if (!nextInfo.isStrongInsideBar) {
+          const stepContrast =
+            Math.abs(nextInfo.meanLuma - avgBarLuma) +
+            Math.abs(nextInfo.avgSat - avgBarSat) * 0.65 +
+            nextInfo.avgGrad * 1.4;
+          if (stepContrast > maxStepContrast) maxStepContrast = stepContrast;
+        }
+      }
+      hasSharpStep = maxStepContrast >= 22;
+    }
+
+    // Account for skipped insetPx (minus 1px safety buffer) when strong bar starts right at the border
+    const effectivePx = strongRun >= 2 ? strongRun + Math.max(0, insetPx - 1) : 0;
+    const ratio = effectivePx / Math.max(1, totalLen);
+    const modRatio = (moderateRun >= 2 ? moderateRun + Math.max(0, insetPx - 1) : 0) / Math.max(1, totalLen);
+
+    const hasResidual =
+      ((strongRun >= 3 && effectivePx >= 4) || (strongRun >= 2 && hasSharpStep && effectivePx >= 4)) &&
+      ratio >= 0.008;
+    const isSuspicious = !hasResidual && modRatio >= 0.012;
+
+    let confidence = 0;
+    if (hasResidual) {
+      const strongTypeMatch = barOrigBgHits >= Math.ceil(strongRun * 0.6) || barSolidHits >= Math.ceil(strongRun * 0.6);
+      if (hasSharpStep && strongTypeMatch) confidence = 0.92;
+      else if (hasSharpStep || (strongRun >= 4 && strongTypeMatch)) confidence = 0.84;
+      else confidence = 0.72;
+    }
 
     return {
-      ratio: hasResidual ? Number(ratio.toFixed(4)) : 0,
+      ratio: hasResidual ? Number(Math.min(maxInsideRatio, ratio).toFixed(4)) : 0,
       suspicious: isSuspicious,
+      confidence,
       edgeUniformity: Number(firstEdgeUnif.toFixed(3)),
     };
   };
@@ -1106,30 +1445,65 @@ export function inspectCropInsideAndOutsideRGBA(
     isRow: boolean,
     availablePadPx: number,
     totalLen: number,
-    coordAt: (d: number) => number,
+    outCoordAt: (d: number) => number,
+    inRefCoord: number,
     insideHasResidual: boolean,
   ) => {
-    if (insideHasResidual || availablePadPx < outsetPx + 6) {
-      return { ratio: 0, suspicious: false };
+    if (insideHasResidual || availablePadPx < outsetPx + 4) {
+      return { ratio: 0, suspicious: false, confidence: 0 };
     }
-    const maxScan = Math.min(availablePadPx - outsetPx, Math.max(8, Math.floor(totalLen * maxOutsideRatio)));
-    if (maxScan < 6) {
-      return { ratio: 0, suspicious: false };
+    const maxScan = Math.min(availablePadPx - outsetPx, Math.max(6, Math.floor(totalLen * maxOutsideRatio)));
+    if (maxScan < 4) {
+      return { ratio: 0, suspicious: false, confidence: 0 };
     }
+
+    const maxCoord = (isRow ? height : width) - 1;
+    const refIn =
+      inRefCoord >= 0 && inRefCoord <= maxCoord ? analyzeSpan(isRow, inRefCoord) : null;
 
     let photoRun = 0;
     let gap = 0;
     let startedNearBorder = false;
+    let continuityHits = 0;
+    let strongContinuityHits = 0;
+    let textureHits = 0;
+    let prevPhotoOut: SpanProfile | null = null;
 
     for (let d = 0; d < maxScan; d++) {
-      const c = coordAt(d);
-      if (c < 0 || c >= (isRow ? height : width)) break;
+      const c = outCoordAt(d);
+      if (c < 0 || c > maxCoord) break;
       const info = analyzeSpan(isRow, c);
-      if (info.isDimmedPhotoLine) {
+
+      let isPhotoLine = info.isDimmedPhotoByTexture;
+      let matchedCont = false;
+      let matchedStrongCont = false;
+
+      if (refIn && d <= 5) {
+        const cont = evaluateCrossBorderContinuity(refIn, info);
+        if (cont.matches) {
+          isPhotoLine = true;
+          matchedCont = true;
+          matchedStrongCont = cont.strong;
+        }
+      }
+
+      if (!isPhotoLine && startedNearBorder && prevPhotoOut && continuityHits > 0) {
+        // Continue tracking smooth photo continuation until hitting a sharp boundary / UI backdrop
+        if (isAdjacentOutsideSimilar(prevPhotoOut, info)) {
+          isPhotoLine = true;
+          matchedCont = true;
+        }
+      }
+
+      if (isPhotoLine) {
         if (d <= 2) startedNearBorder = true;
         if (!startedNearBorder) break; // Must be contiguous right from the crop border!
         photoRun = d + 1;
         gap = 0;
+        prevPhotoOut = info;
+        if (info.isDimmedPhotoByTexture) textureHits++;
+        if (matchedCont) continuityHits++;
+        if (matchedStrongCont) strongContinuityHits++;
       } else if (startedNearBorder) {
         gap++;
         if (gap > 2) break;
@@ -1139,20 +1513,33 @@ export function inspectCropInsideAndOutsideRGBA(
       }
     }
 
-    if (!startedNearBorder || photoRun < 4) {
-      return { ratio: 0, suspicious: false };
+    if (!startedNearBorder || photoRun < 3) {
+      return { ratio: 0, suspicious: false, confidence: 0 };
     }
 
-    // Account slightly for the white border skip (outsetPx) without overshooting into UI
-    const effectivePx = photoRun + Math.min(3, Math.floor(outsetPx / 2));
+    // Account for skipped outsetPx (white border + 1px AA halo) without overshooting into UI
+    const effectivePx = photoRun + Math.max(1, outsetPx - 1);
     const ratio = Math.min(maxOutsideRatio, effectivePx / Math.max(1, totalLen));
     const hitLimit = photoRun >= maxScan - 1;
-    if (ratio < 0.015) {
-      return { ratio: 0, suspicious: false };
+    if (ratio < 0.008 || effectivePx < 4) {
+      return { ratio: 0, suspicious: false, confidence: 0 };
     }
+
+    let confidence = 0.72;
+    if (textureHits >= 2 && continuityHits >= 2) {
+      confidence = hitLimit ? 0.84 : 0.93;
+    } else if (strongContinuityHits >= 2 && !hitLimit) {
+      confidence = 0.88;
+    } else if ((textureHits >= 3 || continuityHits >= 3) && !hitLimit) {
+      confidence = 0.82;
+    } else if (hitLimit) {
+      confidence = 0.68;
+    }
+
     return {
       ratio: Number(ratio.toFixed(4)),
       suspicious: hitLimit,
+      confidence,
     };
   };
 
@@ -1164,10 +1551,38 @@ export function inspectCropInsideAndOutsideRGBA(
   const leftIn = scanInsideEdge(false, maxInX, fw, (d) => fx + insetPx + d);
   const rightIn = scanInsideEdge(false, maxInX, fw, (d) => fRight - insetPx - d);
 
-  const topOut = scanOutsideEdge(true, outsidePaddingPx.top, fh, (d) => fy - outsetPx - d, topIn.ratio > 0);
-  const bottomOut = scanOutsideEdge(true, outsidePaddingPx.bottom, fh, (d) => fBottom + outsetPx + d, bottomIn.ratio > 0);
-  const leftOut = scanOutsideEdge(false, outsidePaddingPx.left, fw, (d) => fx - outsetPx - d, leftIn.ratio > 0);
-  const rightOut = scanOutsideEdge(false, outsidePaddingPx.right, fw, (d) => fRight + outsetPx + d, rightIn.ratio > 0);
+  const topOut = scanOutsideEdge(
+    true,
+    outsidePaddingPx.top,
+    fh,
+    (d) => fy - outsetPx - d,
+    fy + insetPx + 1,
+    topIn.ratio > 0,
+  );
+  const bottomOut = scanOutsideEdge(
+    true,
+    outsidePaddingPx.bottom,
+    fh,
+    (d) => fBottom + outsetPx + d,
+    fBottom - insetPx - 1,
+    bottomIn.ratio > 0,
+  );
+  const leftOut = scanOutsideEdge(
+    false,
+    outsidePaddingPx.left,
+    fw,
+    (d) => fx - outsetPx - d,
+    fx + insetPx + 1,
+    leftIn.ratio > 0,
+  );
+  const rightOut = scanOutsideEdge(
+    false,
+    outsidePaddingPx.right,
+    fw,
+    (d) => fRight + outsetPx + d,
+    fRight - insetPx - 1,
+    rightIn.ratio > 0,
+  );
 
   const residualInside = {
     top: topIn.ratio,
@@ -1187,6 +1602,12 @@ export function inspectCropInsideAndOutsideRGBA(
     right: residualInside.right > 0 ? residualInside.right : overcroppedOutside.right > 0 ? -overcroppedOutside.right : 0,
     bottom: residualInside.bottom > 0 ? residualInside.bottom : overcroppedOutside.bottom > 0 ? -overcroppedOutside.bottom : 0,
   };
+  const edgeConfidence = {
+    top: residualInside.top > 0 ? topIn.confidence : overcroppedOutside.top > 0 ? topOut.confidence : 0,
+    bottom: residualInside.bottom > 0 ? bottomIn.confidence : overcroppedOutside.bottom > 0 ? bottomOut.confidence : 0,
+    left: residualInside.left > 0 ? leftIn.confidence : overcroppedOutside.left > 0 ? leftOut.confidence : 0,
+    right: residualInside.right > 0 ? rightIn.confidence : overcroppedOutside.right > 0 ? rightOut.confidence : 0,
+  };
   const edgeUniformity = {
     top: topIn.edgeUniformity,
     bottom: bottomIn.edgeUniformity,
@@ -1203,7 +1624,17 @@ export function inspectCropInsideAndOutsideRGBA(
     topIn.suspicious || bottomIn.suspicious || leftIn.suspicious || rightIn.suspicious ||
     topOut.suspicious || bottomOut.suspicious || leftOut.suspicious || rightOut.suspicious;
 
+  const shiftSuggestion = decomposeEdgeAdjustmentsToShiftAndResize(edgeAdjustments);
+
   const notes: string[] = [];
+  if (shiftSuggestion.hasShift) {
+    const dirNotes: string[] = [];
+    if (shiftSuggestion.shiftY > 0) dirNotes.push(`geser foto ke atas ~${Math.round(shiftSuggestion.shiftY * 100)}%`);
+    if (shiftSuggestion.shiftY < 0) dirNotes.push(`geser foto ke bawah ~${Math.round(-shiftSuggestion.shiftY * 100)}%`);
+    if (shiftSuggestion.shiftX > 0) dirNotes.push(`geser foto ke kiri ~${Math.round(shiftSuggestion.shiftX * 100)}%`);
+    if (shiftSuggestion.shiftX < 0) dirNotes.push(`geser foto ke kanan ~${Math.round(-shiftSuggestion.shiftX * 100)}%`);
+    notes.push(`pergeseran posisi (${dirNotes.join(', ')})`);
+  }
   if (overcropped) {
     const parts: string[] = [];
     if (overcroppedOutside.top > 0) parts.push(`atas -${Math.round(overcroppedOutside.top * 100)}%`);
@@ -1230,8 +1661,10 @@ export function inspectCropInsideAndOutsideRGBA(
     residualInside,
     overcroppedOutside,
     edgeAdjustments,
+    edgeConfidence,
     edgeUniformity,
     outsidePaddingPx,
+    shiftSuggestion,
     reasoning: needsRefine
       ? `Pemeriksaan dalam & luar bingkai mendeteksi: ${notes.join('; ')}.`
       : suspicious
@@ -1239,5 +1672,166 @@ export function inspectCropInsideAndOutsideRGBA(
         : 'Area dalam dan luar keempat tepi bingkai sudah pas tanpa foto terpotong maupun sisa UI.',
   };
 }
+
+/**
+ * Fuses Gemini Vision dual-zone evaluation with deterministic Local Pixel dual-zone inspection.
+ * Prevents Vision from overlooking thin 1-3% black/white UI strips or dimmed cut-off photo slices
+ * (especially paired shift errors like "top has thin black UI + bottom cuts off photo").
+ */
+export function fuseDualZoneEvaluations(
+  visionEval: VisionDualZoneEvalInput | null,
+  localEval: DualZoneEdgeInspection | null,
+  options: { maxTrim?: number; maxExpand?: number; deadzone?: number } = {},
+): FusedDualZoneEvaluation {
+  const maxTrim = options.maxTrim ?? 0.18;
+  const maxExpand = options.maxExpand ?? 0.14;
+  const deadzone = options.deadzone ?? 0.006;
+
+  const clampOne = (val: unknown): number => {
+    const n = Number(val ?? 0);
+    if (!Number.isFinite(n) || Math.abs(n) < deadzone) return 0;
+    return Number(Math.max(-maxExpand, Math.min(maxTrim, n)).toFixed(4));
+  };
+  const clampBoxAdj = (raw: Partial<EdgeAdjustments> | undefined | null): EdgeAdjustments => {
+    const out: EdgeAdjustments = {
+      left: clampOne(raw?.left),
+      top: clampOne(raw?.top),
+      right: clampOne(raw?.right),
+      bottom: clampOne(raw?.bottom),
+    };
+    if (1 - out.left - out.right < 0.65) {
+      out.left = 0;
+      out.right = 0;
+    }
+    if (1 - out.top - out.bottom < 0.65) {
+      out.top = 0;
+      out.bottom = 0;
+    }
+    return out;
+  };
+
+  const localAdj = localEval ? clampBoxAdj(localEval.edgeAdjustments) : { left: 0, top: 0, right: 0, bottom: 0 };
+  const localConf = localEval?.edgeConfidence ?? { left: 0, top: 0, right: 0, bottom: 0 };
+
+  if (!visionEval || !visionEval.ok) {
+    const shiftPlan = decomposeEdgeAdjustmentsToShiftAndResize(localAdj, deadzone);
+    const overcropped = localAdj.left < 0 || localAdj.top < 0 || localAdj.right < 0 || localAdj.bottom < 0;
+    const undercropped = localAdj.left > 0 || localAdj.top > 0 || localAdj.right > 0 || localAdj.bottom > 0;
+    const hasAdjustment = overcropped || undercropped;
+    return {
+      clean: !hasAdjustment,
+      hasAdjustment,
+      overcropped,
+      undercropped,
+      edgeAdjustments: localAdj,
+      shiftPlan,
+      source: hasAdjustment ? 'local' : 'clean',
+      rescuedEdges: [],
+      reasoning: localEval?.reasoning || 'Pemeriksaan piksel lokal selesai.',
+    };
+  }
+
+  const visionHasRawAdj = !visionEval.cropClean && Boolean(visionEval.hasAdjustment);
+  const visionAdj = visionHasRawAdj
+    ? clampBoxAdj(visionEval.edgeAdjustments)
+    : { left: 0, top: 0, right: 0, bottom: 0 };
+  const visionConf = Number.isFinite(Number(visionEval.confidence)) ? Number(visionEval.confidence) : 0.85;
+
+  // Detect whether local pixel inspection found a strong opposite-edge shift pair (e.g. top UI + bottom cut-off)
+  const localVerticalShiftPair =
+    ((localAdj.top > 0 && localAdj.bottom < 0) || (localAdj.top < 0 && localAdj.bottom > 0)) &&
+    (localConf.top + localConf.bottom) / 2 >= 0.74 &&
+    Math.min(localConf.top, localConf.bottom) >= 0.70;
+  const localHorizontalShiftPair =
+    ((localAdj.left > 0 && localAdj.right < 0) || (localAdj.left < 0 && localAdj.right > 0)) &&
+    (localConf.left + localConf.right) / 2 >= 0.74 &&
+    Math.min(localConf.left, localConf.right) >= 0.70;
+
+  const edges: Array<'left' | 'top' | 'right' | 'bottom'> = ['left', 'top', 'right', 'bottom'];
+  const fused: EdgeAdjustments = { left: 0, top: 0, right: 0, bottom: 0 };
+  const rescuedEdges: Array<'left' | 'top' | 'right' | 'bottom'> = [];
+  let usedVision = false;
+  let usedLocal = false;
+
+  for (const edge of edges) {
+    const v = visionAdj[edge];
+    const l = localAdj[edge];
+    const lc = localConf[edge];
+    const isPartOfLocalShiftPair =
+      ((edge === 'top' || edge === 'bottom') && localVerticalShiftPair) ||
+      ((edge === 'left' || edge === 'right') && localHorizontalShiftPair);
+
+    if (v !== 0 && l !== 0) {
+      if (v * l > 0) {
+        // Same direction: prefer sharper pixel measurement when local confidence is very high and close to Vision
+        const weightLocal = lc >= 0.84 && Math.abs(l - v) <= 0.035 ? 0.6 : 0.4;
+        fused[edge] = clampOne(v * (1 - weightLocal) + l * weightLocal);
+        usedVision = true;
+        usedLocal = true;
+      } else {
+        // Direct sign conflict: pixel-certain solid UI/continuity beats tiny Vision jitter; otherwise trust strong Vision
+        if (lc >= 0.88 && Math.abs(v) < 0.025) {
+          fused[edge] = l;
+          usedLocal = true;
+          rescuedEdges.push(edge);
+        } else if (visionConf >= 0.80 && Math.abs(v) >= 0.018) {
+          fused[edge] = v;
+          usedVision = true;
+        } else {
+          fused[edge] = 0;
+        }
+      }
+    } else if (v !== 0 && l === 0) {
+      fused[edge] = v;
+      usedVision = true;
+    } else if (v === 0 && l !== 0) {
+      // Rescue thin solid UI bars or subtle dimmed over-crop missed by downscaled Vision JPEG
+      const rescueThreshold = isPartOfLocalShiftPair ? 0.70 : 0.78;
+      if (lc >= rescueThreshold && Math.abs(l) >= deadzone && Math.abs(l) <= 0.10) {
+        fused[edge] = l;
+        usedLocal = true;
+        rescuedEdges.push(edge);
+      }
+    }
+  }
+
+  const finalAdj = clampBoxAdj(fused);
+  const shiftPlan = decomposeEdgeAdjustmentsToShiftAndResize(finalAdj, deadzone);
+  const overcropped = finalAdj.left < 0 || finalAdj.top < 0 || finalAdj.right < 0 || finalAdj.bottom < 0;
+  const undercropped = finalAdj.left > 0 || finalAdj.top > 0 || finalAdj.right > 0 || finalAdj.bottom > 0;
+  const hasAdjustment = overcropped || undercropped;
+
+  let source: FusedDualZoneEvaluation['source'] = 'clean';
+  if (hasAdjustment) {
+    if (rescuedEdges.length > 0 && !usedVision && shiftPlan.hasShift) {
+      source = 'fused_local_shift_rescue';
+    } else if (usedVision && usedLocal) {
+      source = 'fused_vision_plus_local';
+    } else if (usedLocal) {
+      source = 'fused_vision_plus_local';
+    } else {
+      source = 'vision';
+    }
+  }
+
+  const reasoning = !hasAdjustment
+    ? visionEval.reasoning || localEval?.reasoning || 'Verifikasi gabungan Vision + piksel lokal: keempat tepi sudah bersih.'
+    : rescuedEdges.length > 0
+      ? `Fusi Vision + piksel lokal mendeteksi koreksi tepi (${rescuedEdges.join(', ')})${shiftPlan.hasShift ? ' — posisi bingkai perlu digeser' : ''}.`
+      : visionEval.reasoning || localEval?.reasoning || 'Ditemukan penyesuaian tepi bingkai.';
+
+  return {
+    clean: !hasAdjustment,
+    hasAdjustment,
+    overcropped,
+    undercropped,
+    edgeAdjustments: finalAdj,
+    shiftPlan,
+    source,
+    rescuedEdges,
+    reasoning,
+  };
+}
+
 
 

@@ -223,13 +223,14 @@ async function startServer() {
 
       const promptText =
         safeMode === 'verify_crop' && parsedFrameBox
-          ? 'Gambar ini adalah tangkapan layar editor crop Google Photos SETELAH CROP TAHAP 1, yang sengaja menampilkan DUA ZONA sekaligus:\n' +
-            `1. AREA DALAM BINGKAI CROP (terang, dibatasi garis putih dengan sudut L) yang saat ini berada di koordinat [ymin=${frameYmin1000}, xmin=${frameXmin1000}, ymax=${frameYmax1000}, xmax=${frameXmax1000}] dalam skala 0..1000.\n` +
-            '2. AREA LUAR BINGKAI CROP (lebih redup/gelap di luar keempat garis putih: atas, bawah, kiri, kanan).\n\n' +
-            'Tugas Anda: VERIFIKASI VISUAL KETAT pada KEEMPAT TEPI (atas, bawah, kiri, kanan) dengan membandingkan area dalam DAN area luar bingkai putih!\n' +
-            '- CEK OVER-CROP / TERPOTONG / ZOOM (PRIORITAS TINGGI): Lihat area redup tepat di luar garis putih atas, bawah, kiri, dan kanan. Apakah ada bagian FOTO ASLI yang terpotong keluar dari garis putih (misalnya ujung rambut/objek/latar foto yang masih berlanjut di area redup, bagian bawah foto Instagram Story / TikTok yang terpotong terlalu tinggi, atau tepi kiri/kanan foto ikut terjepit ke dalam sehingga gambar terlihat sedikit ter-zoom)? Jika YA, set overcropped=true, cropClean=false, dan PERLEBAR kotak [ymin, xmin, ymax, xmax] keluar hingga mencakup SELURUH foto utuh tanpa memotong gambar!\n' +
-            '- CEK SISA UI DI DALAM BINGKAI: Lihat area terang tepat di dalam garis putih atas, bawah, kiri, dan kanan. Apakah masih ada strip hitam/putih tipis, sisa header/username, garis kotak komentar "Kirim pesan" / "Send message" (Instagram Story) atau "Tambahkan komentar" (TikTok LIVE), ikon like/komentar, teks caption, bilah navigasi TikTok, atau status bar HP di dalam bingkai? Jika YA, set undercropped=true, cropClean=false, dan PERSEMPIT sisi tersebut ke dalam agar bersih tepat di atas garis komentar/UI.\n' +
-            '- JIKA SUDAH PAS & BERSIH: Keempat garis putih sudah tepat berada di batas foto asli (tidak ada foto yang terpotong di area redup luar DAN tidak ada sisa UI/garis komentar di area terang dalam). Set cropClean=true, overcropped=false, undercropped=false, dan kembalikan koordinat bingkai saat ini ' +
+          ? 'Gambar ini adalah tangkapan layar editor crop Google Photos SETELAH CROP TAHAP 1, yang sengaja menampilkan DUA ZONA sekaligus (area luar sedikit diterangkan agar bagian foto yang terpotong lebih mudah terlihat sementara UI hitam tetap hitam polos):\n' +
+            `1. AREA DALAM BINGKAI CROP (dibatasi garis putih dengan sudut L) yang saat ini berada di koordinat [ymin=${frameYmin1000}, xmin=${frameXmin1000}, ymax=${frameYmax1000}, xmax=${frameXmax1000}] dalam skala 0..1000.\n` +
+            '2. AREA LUAR BINGKAI CROP (di luar keempat garis putih: atas, bawah, kiri, kanan).\n\n' +
+            'Tugas Anda: VERIFIKASI VISUAL SANGAT TELITI pada KEEMPAT TEPI (atas, bawah, kiri, kanan) dengan membandingkan area dalam DAN area luar garis putih!\n' +
+            '- CEK PERGESERAN POSISI / SHIFT OFFSET (SANGAT PENTING!): Kesalahan paling sering adalah bingkai bergeser sedikit ke atas atau ke bawah — misalnya tepi ATAS memasukkan strip tipis hitam polos atau putih polos milik UI (1%-5%) SEMENTARA tepi BAWAH memotong sedikit bagian foto asli yang masih terlihat berlanjut di luar garis putih bawah (atau sebaliknya: atas memotong foto, bawah memasukkan strip UI; atau kiri-kanan bergeser). Jika melihat pola pergeseran ini, set cropClean=false, undercropped=true, overcropped=true, lalu geser KEDUA sisi [ymin, ymax] (atau [xmin, xmax]) bersama-sama tepat ke batas foto asli!\n' +
+            '- CEK OVER-CROP / TERPOTONG / ZOOM (PRIORITAS TINGGI): Lihat area tepat di luar garis putih atas, bawah, kiri, dan kanan. Apakah ada bagian FOTO ASLI yang terpotong keluar dari garis putih (ujung rambut, pakaian, objek, latar langit/dinding/bokeh foto yang masih berlanjut di luar garis putih, bagian bawah foto Instagram Story/TikTok terpotong terlalu tinggi, atau tepi kiri/kanan foto terjepit sehingga terlihat sedikit ter-zoom)? Jika YA, set overcropped=true, cropClean=false, dan PERLEBAR kotak [ymin, xmin, ymax, xmax] keluar hingga mencakup SELURUH foto utuh!\n' +
+            '- CEK SISA UI DI DALAM BINGKAI: Lihat area tepat di dalam garis putih atas, bawah, kiri, dan kanan. Apakah masih ada strip hitam polos/gelap tipis, strip putih polos tipis, sisa header/username, garis kotak komentar "Kirim pesan" / "Send message" (Instagram Story) atau "Tambahkan komentar" (TikTok LIVE), ikon like/komentar, teks caption, bilah navigasi, atau status bar HP yang ikut masuk ke dalam bingkai? Jika YA, set undercropped=true, cropClean=false, dan PERSEMPIT sisi tersebut tepat di batas mulainya foto asli.\n' +
+            '- JIKA BENAR-BENAR PAS & BERSIH: Keempat garis putih sudah menempel persis di batas foto asli (tidak ada foto yang berlanjut di luar garis putih DAN tidak ada strip hitam/putih/UI sekecil apa pun di dalam garis putih). Set cropClean=true, overcropped=false, undercropped=false, dan kembalikan koordinat bingkai saat ini ' +
             `[ymin=${frameYmin1000}, xmin=${frameXmin1000}, ymax=${frameYmax1000}, xmax=${frameXmax1000}].\n` +
             'Berikan koordinat ideal FOTO UTUH [ymin, xmin, ymax, xmax] dalam skala 0..1000 relatif terhadap seluruh gambar ini, platform="other", accountName="", confidence (0..1), dan reasoning singkat Bahasa Indonesia.'
           : safeMode === 'verify_crop'
@@ -481,12 +482,19 @@ async function startServer() {
       if (safeMode === 'verify_crop') {
         if (parsedFrameBox) {
           const dualCalc = computeSignedEdgeAdjustmentsFromDualZone(cropBox, parsedFrameBox, {
-            deadzone: 0.009,
+            deadzone: 0.006,
             maxTrim: 0.2,
             maxExpand: 0.16,
           });
+          const maxComputedAdj = Math.max(
+            Math.abs(dualCalc.edgeAdjustments.left),
+            Math.abs(dualCalc.edgeAdjustments.top),
+            Math.abs(dualCalc.edgeAdjustments.right),
+            Math.abs(dualCalc.edgeAdjustments.bottom),
+          );
+          // Only trust an explicit cropClean=true flag when Vision's own returned box did not shift an edge by >= 1.8%
           const explicitClean =
-            parsed.cropClean === true && !parsed.overcropped && !parsed.undercropped;
+            parsed.cropClean === true && !parsed.overcropped && !parsed.undercropped && maxComputedAdj < 0.018;
           const isVisuallyClean = explicitClean || !dualCalc.hasAdjustment || !boxCheck.valid;
           const finalEdgeAdjustments = isVisuallyClean
             ? { left: 0, top: 0, right: 0, bottom: 0 }
