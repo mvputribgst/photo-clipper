@@ -50,7 +50,152 @@ export async function renderSampleToCanvas(
   const photoY = Math.round(sample.expectedCropBox.y * H);
   const photoH = Math.round(sample.expectedCropBox.height * H);
 
-  if (sample.platform === 'instagram') {
+  if (sample.layoutVariant === 'ig_story_comment_overlap') {
+    // Hard Case 2: Tall Instagram Story where the white-outlined "Kirim pesan" pill
+    // slightly overlaps the bottom ~3% of the Story photograph!
+    const storyTopY = Math.round(sample.expectedCropBox.y * H); // 38px
+    const pillTopY = Math.round((sample.expectedCropBox.y + sample.expectedCropBox.height) * H) + 2; // 824px
+    const rawStoryPhotoBottom = Math.min(H - 92, pillTopY + 30); // Photo extends 30px BEHIND the white comment pill
+    const rawStoryPhotoH = rawStoryPhotoBottom - storyTopY;
+
+    // Draw full Story photo extending behind the overlapping comment pill
+    drawCover(ctx, img, 0, storyTopY, W, rawStoryPhotoH);
+
+    // Subtle top scrim inside Story for progress bar & username readability
+    const topScrim = ctx.createLinearGradient(0, storyTopY, 0, storyTopY + 92);
+    topScrim.addColorStop(0, 'rgba(0,0,0,0.58)');
+    topScrim.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = topScrim;
+    ctx.fillRect(0, storyTopY, W, 92);
+
+    // Story progress segments
+    const segCount = 3;
+    const segGap = 6;
+    const segW = (W - 28 - segGap * (segCount - 1)) / segCount;
+    for (let s = 0; s < segCount; s++) {
+      ctx.fillStyle = s === 0 ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.34)';
+      ctx.fillRect(14 + s * (segW + segGap), storyTopY + 10, segW, 3);
+    }
+
+    // Story header (avatar + @username + time + menu/close)
+    const shY = storyTopY + 28;
+    ctx.beginPath();
+    ctx.arc(34, shY + 14, 15, 0, Math.PI * 2);
+    ctx.fillStyle = '#EC4899';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(34, shY + 14, 12, 0, Math.PI * 2);
+    ctx.fillStyle = '#1E293B';
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText(sample.accountName.slice(0, 2).toUpperCase(), 26, shY + 18);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 15px system-ui, -apple-system, sans-serif';
+    ctx.fillText(sample.accountName, 58, shY + 19);
+    const unameW = ctx.measureText(sample.accountName).width;
+    ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    ctx.font = '400 13px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`  ${sample.timeAgo || '3j'}`, 60 + unameW, shY + 19);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '600 18px system-ui, sans-serif';
+    ctx.fillText('⋯   ✕', W - 70, shY + 20);
+
+    // Translucent dark bottom fade right behind the overlapping reply bar
+    const botScrim = ctx.createLinearGradient(0, pillTopY - 6, 0, rawStoryPhotoBottom + 6);
+    botScrim.addColorStop(0, 'rgba(0,0,0,0.22)');
+    botScrim.addColorStop(1, 'rgba(0,0,0,0.88)');
+    ctx.fillStyle = botScrim;
+    ctx.fillRect(0, pillTopY - 6, W, rawStoryPhotoBottom - pillTopY + 12);
+
+    // Overlapping white-outlined "Kirim pesan" pill straddling the photo bottom edge
+    const pillX = 18;
+    const pillW = 390;
+    const pillH = 48;
+    const pillR = 24;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillTopY, pillW, pillH, pillR);
+    ctx.fillStyle = 'rgba(12, 13, 16, 0.56)';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.92)';
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
+    ctx.font = '400 15px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Kirim pesan', pillX + 20, pillTopY + 30);
+
+    // Heart & Share icons beside reply pill
+    ctx.strokeStyle = '#F8FAFC';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(442, pillTopY + 24, 11, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(476, pillTopY + 14);
+    ctx.lineTo(502, pillTopY + 24);
+    ctx.lineTo(476, pillTopY + 34);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Bottom home gesture bar
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.45)';
+    ctx.beginPath();
+    ctx.roundRect(W / 2 - 72, H - 18, 144, 5, 3);
+    ctx.fill();
+  } else if (sample.layoutVariant === 'inset_floating_card') {
+    // Hard Case 3: Inset floating photo card not filling screen width or height (UI margins on ALL 4 sides)
+    const cardX = Math.round(sample.expectedCropBox.x * W);
+    const cardY = Math.round(sample.expectedCropBox.y * H);
+    const cardW = Math.round(sample.expectedCropBox.width * W);
+    const cardH = Math.round(sample.expectedCropBox.height * H);
+
+    // Uniform dark-slate backdrop (#111318) visible on all 4 sides around the floating photo card
+    ctx.fillStyle = '#111318';
+    ctx.fillRect(0, 44, W, H - 44);
+
+    // Top Story progress bar + header above card
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillRect(16, 56, W - 32, 3);
+
+    ctx.beginPath();
+    ctx.arc(36, 86, 15, 0, Math.PI * 2);
+    ctx.fillStyle = '#38BDF8';
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText('GM', 26, 90);
+
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = '700 15px system-ui, -apple-system, sans-serif';
+    ctx.fillText(sample.accountName, 60, 91);
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '400 13px system-ui, -apple-system, sans-serif';
+    ctx.fillText('  1j · Repost', 176, 91);
+
+    // Floating centered photo card with crisp edges & UI margin on left, right, top, and bottom
+    drawCover(ctx, img, cardX, cardY, cardW, cardH);
+
+    // Subtle handle caption below the floating card (inside bottom UI zone)
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = '600 13px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`@${sample.accountName}`, cardX, cardY + cardH + 28);
+    ctx.fillStyle = '#64748B';
+    ctx.font = '400 12px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Lihat postingan lengkap', cardX, cardY + cardH + 48);
+
+    // Bottom Story reply bar far below card
+    ctx.beginPath();
+    ctx.roundRect(18, H - 78, 390, 44, 22);
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '400 14px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Kirim pesan', 38, H - 51);
+  } else if (sample.platform === 'instagram') {
     // Instagram top nav bar
     ctx.fillStyle = textPrimary;
     ctx.font = '700 22px system-ui, -apple-system, sans-serif';
@@ -96,6 +241,23 @@ export async function renderSampleToCanvas(
 
     // Embedded Photo
     drawCover(ctx, img, 0, photoY, W, photoH);
+
+    // Hard Case 1: Low-contrast dark vignette borders inside photo (close to #0B0C0E dark UI!)
+    if (sample.layoutVariant === 'low_contrast_dark') {
+      const topVig = ctx.createLinearGradient(0, photoY, 0, photoY + 46);
+      topVig.addColorStop(0, 'rgba(18, 22, 29, 0.88)');
+      topVig.addColorStop(0.55, 'rgba(18, 22, 29, 0.45)');
+      topVig.addColorStop(1, 'rgba(18, 22, 29, 0)');
+      ctx.fillStyle = topVig;
+      ctx.fillRect(0, photoY, W, 46);
+
+      const botVig = ctx.createLinearGradient(0, photoY + photoH - 46, 0, photoY + photoH);
+      botVig.addColorStop(0, 'rgba(18, 22, 29, 0)');
+      botVig.addColorStop(0.45, 'rgba(18, 22, 29, 0.45)');
+      botVig.addColorStop(1, 'rgba(18, 22, 29, 0.88)');
+      ctx.fillStyle = botVig;
+      ctx.fillRect(0, photoY + photoH - 46, W, 46);
+    }
 
     // Below photo: Action bar + likes + caption
     const afterY = photoY + photoH + 26;

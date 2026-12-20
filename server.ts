@@ -239,26 +239,31 @@ async function startServer() {
 
       const promptText =
         safeMode === 'verify_crop' && parsedFrameBox
-          ? 'Gambar ini adalah tangkapan layar editor crop Google Photos SETELAH CROP TAHAP 1, yang sengaja menampilkan DUA ZONA sekaligus (area luar sedikit diterangkan agar bagian foto yang terpotong lebih mudah terlihat sementara UI hitam tetap hitam polos):\n' +
+          ? 'Gambar ini adalah tangkapan layar editor crop Google Photos SETELAH CROP TAHAP 1, menampilkan DUA ZONA alami tanpa modifikasi warna:\n' +
             `1. AREA DALAM BINGKAI CROP (dibatasi garis putih dengan sudut L) yang saat ini berada di koordinat [ymin=${frameYmin1000}, xmin=${frameXmin1000}, ymax=${frameYmax1000}, xmax=${frameXmax1000}] dalam skala 0..1000.\n` +
-            '2. AREA LUAR BINGKAI CROP (di luar keempat garis putih: atas, bawah, kiri, kanan).\n\n' +
-            'Tugas Anda: VERIFIKASI VISUAL SANGAT TELITI pada KEEMPAT TEPI (atas, bawah, kiri, kanan) dengan membandingkan area dalam DAN area luar garis putih!\n' +
-            '- CEK PERGESERAN POSISI / SHIFT OFFSET (SANGAT PENTING!): Kesalahan paling sering adalah bingkai bergeser sedikit ke atas atau ke bawah — misalnya tepi ATAS memasukkan strip tipis hitam polos atau putih polos milik UI (1%-5%) SEMENTARA tepi BAWAH memotong sedikit bagian foto asli yang masih terlihat berlanjut di luar garis putih bawah (atau sebaliknya: atas memotong foto, bawah memasukkan strip UI; atau kiri-kanan bergeser). Jika melihat pola pergeseran ini, set cropClean=false, undercropped=true, overcropped=true, lalu geser KEDUA sisi [ymin, ymax] (atau [xmin, xmax]) bersama-sama tepat ke batas foto asli!\n' +
-            '- CEK OVER-CROP / TERPOTONG / ZOOM (PRIORITAS TINGGI): Lihat area tepat di luar garis putih atas, bawah, kiri, dan kanan. Apakah ada bagian FOTO ASLI yang terpotong keluar dari garis putih (ujung rambut, pakaian, objek, latar langit/dinding/bokeh foto yang masih berlanjut di luar garis putih, bagian bawah foto Instagram Story/TikTok terpotong terlalu tinggi, atau tepi kiri/kanan foto terjepit sehingga terlihat sedikit ter-zoom)? Jika YA, set overcropped=true, cropClean=false, dan PERLEBAR kotak [ymin, xmin, ymax, xmax] keluar hingga mencakup SELURUH foto utuh!\n' +
-            '- CEK SISA UI DI DALAM BINGKAI: Lihat area tepat di dalam garis putih atas, bawah, kiri, dan kanan. Apakah masih ada strip hitam polos/gelap tipis, strip putih polos tipis, sisa header/username, garis kotak komentar "Kirim pesan" / "Send message" (Instagram Story) atau "Tambahkan komentar" (TikTok LIVE), ikon like/komentar, teks caption, bilah navigasi, atau status bar HP yang ikut masuk ke dalam bingkai? Jika YA, set undercropped=true, cropClean=false, dan PERSEMPIT sisi tersebut tepat di batas mulainya foto asli.\n' +
-            '- JIKA BENAR-BENAR PAS & BERSIH: Keempat garis putih sudah menempel persis di batas foto asli (tidak ada foto yang berlanjut di luar garis putih DAN tidak ada strip hitam/putih/UI sekecil apa pun di dalam garis putih). Set cropClean=true, overcropped=false, undercropped=false, dan kembalikan koordinat bingkai saat ini ' +
+            '2. AREA LUAR BINGKAI CROP (area gelap/diredupkan di luar keempat garis putih: atas, bawah, kiri, kanan).\n\n' +
+            'PRINSIP UTAMA — KONSERVATIF (DO NO HARM): Hanya minta koreksi jika terdapat kesalahan yang SANGAT JELAS dan TIDAK MERAGUKAN (>= 2% dari tinggi/lebar bingkai). Jika hasil crop sudah rapi atau Anda ragu-ragu, WAJIB set cropClean=true dan kembalikan koordinat bingkai saat ini!\n' +
+            '- HINDARI KESALAHAN PALSU (SANGAT PENTING!): JANGAN pernah mengira tepi foto yang gelap/malam/vignette atau latar putih foto sebagai strip UI di dalam bingkai. JANGAN pernah mengira ikon/teks/tombol UI yang diredupkan di luar bingkai sebagai bagian foto yang terpotong.\n' +
+            '- KAPAN SET cropClean=false:\n' +
+            '  1. PERGESERAN NYATA (SHIFT): Tepi satu sisi jelas memasukkan strip polos UI / header / tombol / garis kotak komentar "Kirim pesan" (>= 2%) DAN sisi berlawanannya jelas memotong bagian foto asli yang terlihat berlanjut di luar garis putih.\n' +
+            '  2. OVER-CROP NYATA: Objek/latar foto asli secara jelas dan kontinyu terpotong keluar di luar garis putih (>= 2%).\n' +
+            '  3. UNDER-CROP NYATA: Strip polos UI, garis kotak komentar "Kirim pesan", status bar, ikon like/komentar, atau bilah navigasi jelas tersisa di dalam bingkai (>= 2%).\n' +
+            '- JIKA SUDAH PAS / TIDAK ADA KESALAHAN NYATA: Set cropClean=true, overcropped=false, undercropped=false, dan kembalikan persis koordinat bingkai saat ini ' +
             `[ymin=${frameYmin1000}, xmin=${frameXmin1000}, ymax=${frameYmax1000}, xmax=${frameXmax1000}].\n` +
             'Berikan koordinat ideal FOTO UTUH [ymin, xmin, ymax, xmax] dalam skala 0..1000 relatif terhadap seluruh gambar ini, platform="other", accountName="", confidence (0..1), dan reasoning singkat Bahasa Indonesia.'
           : safeMode === 'verify_crop'
-            ? 'Gambar ini adalah HASIL CROP TAHAP 1 dari sebuah screenshot. Tugas Anda adalah VERIFIKASI VISUAL ketat pada keempat tepi gambar (atas, bawah, kiri, kanan).\n' +
-              'Periksa apakah MASIH ADA sisa antarmuka aplikasi (strip hitam/putih tipis, sisa header/username, garis kotak "Kirim pesan" Instagram Story / "Tambahkan komentar" TikTok LIVE, ikon like/komentar, bilah navigasi bawah, teks caption, atau bilah hitam letterbox) yang tertinggal di tepi gambar.\n' +
-              '- Jika keempat tepi SUDAH BERSIH berisi foto utuh (jangan memotong objek atau latar alami foto!), isi cropClean=true, overcropped=false, undercropped=false dan ymin=0, xmin=0, ymax=1000, xmax=1000.\n' +
-              '- Jika MASIH ADA sisa bilah/UI di satu atau lebih tepi, isi cropClean=false, undercropped=true dan berikan kotak batas ketat [ymin, xmin, ymax, xmax] dalam skala 0..1000 yang hanya menyisakan foto murni tanpa sisa UI.\n' +
+            ? 'Gambar ini adalah HASIL CROP TAHAP 1 dari sebuah screenshot. Tugas Anda adalah VERIFIKASI VISUAL konservatif pada keempat tepi gambar (atas, bawah, kiri, kanan).\n' +
+              'Periksa apakah MASIH ADA sisa antarmuka aplikasi yang SANGAT JELAS (>= 2%): strip polos UI, sisa header/username, garis kotak "Kirim pesan" Instagram Story / "Tambahkan komentar" TikTok LIVE, ikon like/komentar, bilah navigasi bawah, atau teks caption. JANGAN mengira tepi foto gelap/malam/vignette atau dinding putih sebagai strip UI!\n' +
+              '- Jika keempat tepi SUDAH BERSIH atau Anda ragu, isi cropClean=true, overcropped=false, undercropped=false dan ymin=0, xmin=0, ymax=1000, xmax=1000.\n' +
+              '- Jika MASIH ADA sisa UI yang jelas di satu atau lebih tepi, isi cropClean=false, undercropped=true dan berikan kotak batas ketat [ymin, xmin, ymax, xmax] dalam skala 0..1000.\n' +
               'Isi platform="other", accountName="", confidence (0..1), dan reasoning singkat Bahasa Indonesia.'
             : safeMode === 'crop_only'
               ? `${fileNamePromptPrefix}Analisis gambar/screenshot ini (bisa dari Instagram Feed, Instagram Story, Facebook, TikTok biasa/LIVE/Clear, X/Twitter, Tinder, Reels, WhatsApp, Pinterest, galeri, maupun foto biasa).\n` +
                 'ATURAN KHUSUS PER JENIS TAMPILAN:\n' +
-                '- INSTAGRAM STORY: Hentikan ymax BERSIH TEPAT DI ATAS garis/kotak kolom balasan "Kirim pesan" / "Send message" + ikon hati/pesawat + bilah navigasi bawah (JANGAN pernah menyisakan garis atas kotak komentar di dalam crop, dan jangan memotong naik ke dalam foto Story!). Buang status bar HP/strip hitam tipis di atas. Jika Story menampilkan kartu foto lebih kecil di tengah latar polos/gradien, crop ketat ke kartu foto tersebut.\n' +
+                '- INSTAGRAM STORY: Hentikan ymax BERSIH TEPAT DI ATAS garis/kotak kolom balasan "Kirim pesan" / "Send message" + ikon hati/pesawat + bilah navigasi bawah — BAHKAN jika garis putih atas kotak komentar tersebut sedikit menimpa area bawah foto (JANGAN pernah menyisakan garis putih kotak komentar di dalam crop!). Buang status bar HP/strip hitam tipis di atas. Jika Story menampilkan kartu foto lebih kecil di tengah latar polos/gradien, crop ketat ke keempat sisi kartu foto tersebut.\n' +
+                '- KASUS SULIT (WAJIB TELITI):\n' +
+                '  * WARNA TEPI FOTO MIRIP UI (mis. foto malam/gelap ber-vignette di mode gelap, atau foto berlatar putih di mode terang): Telusuri batas geometris asli bingkai foto, JANGAN memotong masuk ke area gelap/terang foto yang masih bagian dari gambar.\n' +
+                '  * FOTO TIDAK MEMENUHI LEBAR LAYAR (kartu mengambang / repost Story / pratinjau dengan margin UI di keempat sisi): Tentukan xmin dan xmax KETAT tepat di tepi kiri dan kanan kartu foto (jangan paksa xmin=0, xmax=1000 jika ada margin UI di kiri/kanan!).\n' +
                 '- TIKTOK (BIASA, LIVE, & MODE CLEAR TANPA TEKS):\n' +
                 '  * TikTok Biasa: buang status bar HP di atas dan bilah navigasi hitam bawah (Beranda/Teman/+/Kotak Masuk/Profil) + bilah sistem bawah. Jika konten berupa foto/video di tengah bilah hitam letterbox (3:4, 4:5, 1:1, 16:9), crop ketat ke bingkai foto/videonya saja.\n' +
                 '  * TikTok LIVE: buang status bar HP di atas dan kolom input "Tambahkan komentar..." / "Add comment..." + baris ikon hadiah/bagikan + bilah sistem bawah (hentikan ymax bersih di atas garis kotak komentar!). Jika video LIVE berada di tengah bilah gelap, crop ketat ke area videonya.\n' +
@@ -269,7 +274,7 @@ async function startServer() {
                 '- TINDER (KARTU SWIPE DECK & PROFIL LENGKAP):\n' +
                 '  * Pada kartu swipe Tinder: buang status bar HP + bilah logo api "tinder" di atas, margin tipis kiri/kanan kartu, deretan 5 tombol aksi bulat warna-warni di bawah (Rewind/Nope/Super Like/Like/Boost), dan bilah navigasi bawah. Pertahankan seluruh area foto profil utuh di dalam kartu.\n' +
                 '  * Pada tampilan profil Tinder yang diperluas (foto di atas, kartu bio putih/gelap di bawah): crop ketat ke area foto profil di atas kartu bio.\n' +
-                '- JANGAN memotong bagian foto asli sedikit pun; jika foto melebar penuh dari kiri ke kanan layar, pastikan xmin=0 dan xmax=1000.\n' +
+                '- JANGAN memotong bagian foto asli sedikit pun; jika foto benar-benar melebar penuh dari kiri ke kanan layar tanpa margin, pastikan xmin=0 dan xmax=1000.\n' +
                 'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
                 '- ymin (tepi atas foto, 0..1000)\n' +
                 '- xmin (tepi kiri foto, 0..1000)\n' +
@@ -293,12 +298,13 @@ async function startServer() {
                 '   - Isi usernameSource dengan salah satu: "post_header", "tweet_header", "post_caption", "story_header", "tiktok_overlay", "tinder_card", "zoomed_occluded", "stories_tray", atau "none". Jika tidak yakin 100% bahwa identitas itu milik foto utama, set accountName="" dan usernameSource="none".\n' +
                 '3. Deteksi kotak batas (bounding box) tepat di sekeliling area FOTO/GAMBAR utama saja:\n' +
                 '   - INSTAGRAM FEED / FACEBOOK: buang status bar, baris lingkaran Stories, header akun, tombol like/komentar, caption, dan bilah navigasi bawah.\n' +
-                '   - INSTAGRAM STORY: Hentikan ymax BERSIH TEPAT DI ATAS garis atas kotak balasan "Kirim pesan" / "Send message" + ikon hati/pesawat + bilah sistem bawah (JANGAN pernah menyisakan garis kotak komentar di dalam crop, dan jangan memotong naik ke dalam foto!). Buang status bar HP/strip hitam tipis di atas. Jika Story membungkus foto lebih kecil di tengah latar polos/gradien, crop tepat pada foto tersebut.\n' +
+                '   - INSTAGRAM STORY: Hentikan ymax BERSIH TEPAT DI ATAS garis atas kotak balasan "Kirim pesan" / "Send message" + ikon hati/pesawat + bilah sistem bawah — BAHKAN jika garis putih kotak komentar sedikit menimpa bagian bawah foto (JANGAN pernah menyisakan garis kotak komentar di dalam crop!). Buang status bar HP/strip hitam tipis di atas. Jika Story membungkus foto lebih kecil di tengah latar polos/gradien, crop ketat ke keempat sisi kartu foto tersebut.\n' +
+                '   - KASUS SULIT: (a) Jika warna tepi foto mirip warna UI (mis. foto malam/gelap ber-vignette di mode gelap atau foto berlatar putih di mode terang), pertahankan batas geometris foto asli dan JANGAN memotong masuk ke foto; (b) Jika foto berupa kartu mengambang yang tidak memenuhi seluruh lebar layar (ada margin UI di keempat sisi), set xmin dan xmax ketat tepat di tepi kiri/kanan foto!\n' +
                 '   - TIKTOK BIASA / TIKTOK LIVE: buang status bar HP di atas serta bilah navigasi hitam bawah TikTok atau kolom "Tambahkan komentar..." + ikon hadiah/bagikan pada TikTok LIVE (hentikan ymax bersih di atas garis kotak komentar!). Jika video/foto berada di tengah bilah gelap letterbox, crop ketat ke area fotonya.\n' +
                 '   - X / TWITTER: buang status bar HP, bilah header X/"Post", avatar & nama akun & @handle, teks tweet di atas foto, serta baris ikon reply/repost/like/bookmark & navigasi bawah. Crop ketat ke bingkai foto yang terlampir (termasuk buang margin kiri kolom avatar jika ada).\n' +
                 '   - TINDER: buang status bar HP, bilah header logo api "tinder" di atas, margin tipis kiri/kanan kartu, 5 tombol aksi bulat di bawah (Rewind/Nope/Super Like/Like/Boost), dan bilah navigasi bawah (atau kartu bio di bawah pada profil lengkap). Pertahankan foto profil utuh di dalam kartu.\n' +
                 '   - TIKTOK MODE CLEAR (TANPA TEKS) / FOTO BIASA: meski tanpa username/teks, tetap buang status bar HP, bilah gestur/navigasi bawah, atau margin letterbox/pillarbox jika ada. Jika seluruh gambar sudah bersih penuh tanpa bilah/margin apa pun, kembalikan ymin=0, xmin=0, ymax=1000, xmax=1000.\n' +
-                '   - JANGAN memotong bagian foto asli; jika foto melebar penuh dari kiri ke kanan layar, pastikan xmin=0 dan xmax=1000. Jangan sisakan strip hitam/putih tipis di tepi foto.\n' +
+                '   - JANGAN memotong bagian foto asli; jika foto benar-benar melebar penuh dari kiri ke kanan layar tanpa margin, pastikan xmin=0 dan xmax=1000. Jangan sisakan strip hitam/putih tipis di tepi foto.\n' +
                 'PENTING: Berikan koordinat dalam skala bilangan bulat 0 sampai 1000 (0 = tepi paling kiri/atas, 1000 = tepi paling kanan/bawah):\n' +
                 '- ymin (tepi atas foto, 0..1000)\n' +
                 '- xmin (tepi kiri foto, 0..1000)\n' +
@@ -506,7 +512,7 @@ async function startServer() {
       if (safeMode === 'verify_crop') {
         if (parsedFrameBox) {
           const dualCalc = computeSignedEdgeAdjustmentsFromDualZone(cropBox, parsedFrameBox, {
-            deadzone: 0.006,
+            deadzone: 0.015,
             maxTrim: 0.2,
             maxExpand: 0.16,
           });
@@ -516,9 +522,9 @@ async function startServer() {
             Math.abs(dualCalc.edgeAdjustments.right),
             Math.abs(dualCalc.edgeAdjustments.bottom),
           );
-          // Only trust an explicit cropClean=true flag when Vision's own returned box did not shift an edge by >= 1.8%
+          // Conservative Do-No-Harm guard: honor Vision's explicit cropClean=true unless its box disagrees by >= 4%
           const explicitClean =
-            parsed.cropClean === true && !parsed.overcropped && !parsed.undercropped && maxComputedAdj < 0.018;
+            parsed.cropClean === true && !parsed.overcropped && !parsed.undercropped && maxComputedAdj < 0.04;
           const isVisuallyClean = explicitClean || !dualCalc.hasAdjustment || !boxCheck.valid;
           const finalEdgeAdjustments = isVisuallyClean
             ? { left: 0, top: 0, right: 0, bottom: 0 }

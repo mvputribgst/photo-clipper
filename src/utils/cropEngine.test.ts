@@ -10,8 +10,10 @@ import {
   fuseDualZoneEvaluations,
   inspectCropInsideAndOutsideRGBA,
   inspectCroppedFrameEdgesRGBA,
+  measureActualCropAgainstOriginalRGBA,
   measureEffectiveBottomRightFromAspect,
   measureEffectiveOriginFromAspect,
+  refineCropBoxOnOriginalRGBA,
   snapCropBoxToStandardAspectRatio,
 } from './cropEngine';
 
@@ -631,4 +633,210 @@ test('decomposeEdgeAdjustmentsToShiftAndResize & expand-first BR calibration mat
   assert.equal(tlFracs.tlTargetFracX, 0);
   assert.ok(Math.abs(tlFracs.tlTargetFracY - 0.04 / 1.04) < 0.002, `got ${tlFracs.tlTargetFracY}`);
 });
+
+test('Pillar 1 (refineCropBoxOnOriginalRGBA) snaps shifted top/bottom boundaries to exact photo pixels', () => {
+  const W = 200;
+  const H = 400;
+  // Exact photo sits at y=60..309 (0.15..0.775), full width
+  const buf = buildMockScreenshotBuffer(W, H, [11, 12, 14], { yStart: 60, yEnd: 309 });
+
+  // Simulate a shifted Vision candidate box: 10px too high (includes black UI at top, cuts off 10px photo at bottom)
+  const shiftedCandidate = { x: 0, y: 50 / H, width: 1, height: 250 / H };
+  const refined = refineCropBoxOnOriginalRGBA(buf, W, H, shiftedCandidate, { origBgRgb: [11, 12, 14] });
+
+  assert.equal(refined.refined, true);
+  assert.ok(refined.snappedEdges.includes('top'));
+  assert.ok(refined.snappedEdges.includes('bottom'));
+  assert.ok(Math.abs(refined.cropBox.y - 60 / H) <= 0.006, `expected y ~0.15, got ${refined.cropBox.y}`);
+  const refinedBottom = refined.cropBox.y + refined.cropBox.height;
+  assert.ok(Math.abs(refinedBottom - 310 / H) <= 0.008, `expected bottom ~0.775, got ${refinedBottom}`);
+});
+
+test('Pillar 1 (refineCropBoxOnOriginalRGBA) preserves dark vignette photo borders near dark UI (Do No Harm)', () => {
+  const W = 200;
+  const H = 400;
+  const data = new Uint8ClampedArray(W * H * 4);
+  const bg = [11, 12, 14];
+  const yStart = 60;
+  const yEnd = 309;
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const idx = (y * W + x) * 4;
+      if (y >= yStart && y <= yEnd) {
+        // Dark moody night photo whose top/bottom 18px vignette is RGB ~18..28 (very close to #0B0C0E UI!)
+        const distFromEdge = Math.min(y - yStart, yEnd - y);
+        const vig = Math.min(1, distFromEdge / 22);
+        const wave = Math.sin(x * 0.27 + y * 0.19) * 5;
+        data[idx] = Math.max(15, Math.min(255, Math.round(20 + vig * 95 + wave)));
+        data[idx + 1] = Math.max(17, Math.min(255, Math.round(23 + vig * 85 + wave)));
+        data[idx + 2] = Math.max(22, Math.min(255, Math.round(30 + vig * 105 - wave)));
+      } else {
+        data[idx] = bg[0];
+        data[idx + 1] = bg[1];
+        data[idx + 2] = bg[2];
+      }
+      data[idx + 3] = 255;
+    }
+  }
+
+  // Exact candidate around dark photo -> MUST NOT trim into the dark vignette!
+  const exactCandidate = { x: 0, y: yStart / H, width: 1, height: (yEnd - yStart + 1) / H };
+  const refined = refineCropBoxOnOriginalRGBA(data, W, H, exactCandidate, { origBgRgb: [11, 12, 14] });
+  assert.equal(refined.refined, false, `dark vignette edge must not be falsely trimmed: ${refined.reasoning}`);
+
+  // Also test detectPhotoBoundsFromRGBA on the same low-contrast dark vignette screenshot
+  const local = detectPhotoBoundsFromRGBA(data, W, H);
+  assert.equal(local.isSocialScreenshot, true);
+  assert.ok(Math.abs(local.cropBox.y - yStart / H) <= 0.02, `expected y ~${yStart / H}, got ${local.cropBox.y}`);
+  const localBottom = local.cropBox.y + local.cropBox.height;
+  assert.ok(Math.abs(localBottom - (yEnd + 1) / H) <= 0.02, `expected bottom ~${(yEnd + 1) / H}, got ${localBottom}`);
+});
+
+test('Hard Case 2: IG Story with overlapping white-outlined comment pill stops cleanly above white stroke', () => {
+  const W = 200;
+  const H = 400;
+  // Tall IG Story photo from y=16..356 (0.04..0.89), with white-outlined "Kirim pesan" pill at y=342..372 overlapping bottom 14px of photo!
+  const data = buildMockScreenshotBuffer(W, H, [10, 10, 12], { yStart: 16, yEnd: 356 });
+  const pillTopY = 342;
+  const pillBottomY = 372;
+  const pillLeftX = 14;
+  const pillRightX = 148;
+
+  for (let y = pillTopY; y <= pillBottomY; y++) {
+    for (let x = pillLeftX; x <= pillRightX; x++) {
+      const idx = (y * W + x) * 4;
+      const isBorder = y === pillTopY || y === pillTopY + 1 || y === pillBottomY || x === pillLeftX || x === pillRightX;
+      if (isBorder) {
+        data[idx] = 236;
+        data[idx + 1] = 238;
+        data[idx + 2] = 242;
+      } else {
+        // Semi-dark translucent pill interior
+        data[idx] = Math.round(data[idx] * 0.45);
+        data[idx + 1] = Math.round(data[idx + 1] * 0.45);
+        data[idx + 2] = Math.round(data[idx + 2] * 0.45);
+      }
+      data[idx + 3] = 255;
+    }
+  }
+
+  // 1. Pre-drag refinement catches the overlapping white pill border when Vision's box extends to y=356
+  const visionWithPill = { x: 0, y: 16 / H, width: 1, height: 341 / H };
+  const refined = refineCropBoxOnOriginalRGBA(data, W, H, visionWithPill, { origBgRgb: [10, 10, 12] });
+  assert.equal(refined.refined, true);
+  assert.equal(refined.commentPillSnapped, true);
+  const refinedBottomPx = Math.round((refined.cropBox.y + refined.cropBox.height) * H);
+  assert.ok(refinedBottomPx <= pillTopY, `expected bottom <= ${pillTopY}, got ${refinedBottomPx}`);
+  assert.ok(refinedBottomPx >= pillTopY - 6, `expected tight snap right above pill, got ${refinedBottomPx}`);
+
+  // 2. Local CV detector also stops cleanly above the overlapping white pill border
+  const local = detectPhotoBoundsFromRGBA(data, W, H);
+  const localBottomPx = Math.round((local.cropBox.y + local.cropBox.height) * H);
+  assert.ok(localBottomPx <= pillTopY + 1, `local detector must stop above white pill (${pillTopY}), got ${localBottomPx}`);
+});
+
+test('Hard Case 3: Inset floating photo card not filling full screen width isolates all 4 sides cleanly', () => {
+  const W = 200;
+  const H = 400;
+  // Floating card: x=26..173 (0.13..0.87 => w=0.74), y=84..299 (0.21..0.75 => h=0.54)
+  const data = buildMockScreenshotBuffer(W, H, [15, 17, 21], {
+    xStart: 26,
+    xEnd: 173,
+    yStart: 84,
+    yEnd: 299,
+  });
+
+  const local = detectPhotoBoundsFromRGBA(data, W, H);
+  assert.equal(local.isSocialScreenshot, true);
+  assert.ok(Math.abs(local.cropBox.x - 0.13) <= 0.025, `expected x ~0.13, got ${local.cropBox.x}`);
+  assert.ok(Math.abs(local.cropBox.width - 0.74) <= 0.035, `expected width ~0.74, got ${local.cropBox.width}`);
+  assert.ok(Math.abs(local.cropBox.y - 0.21) <= 0.025, `expected y ~0.21, got ${local.cropBox.y}`);
+  assert.ok(Math.abs(local.cropBox.height - 0.54) <= 0.035, `expected height ~0.54, got ${local.cropBox.height}`);
+});
+
+test('Pillar 2 (measureActualCropAgainstOriginalRGBA) confirms aligned crop (zero edits) and measures exact real shift drift', () => {
+  const W = 220;
+  const H = 400;
+  const orig = buildMockScreenshotBuffer(W, H, [11, 12, 14], { yStart: 60, yEnd: 309 });
+
+  // Helper to extract a sub-region of orig (simulating Google Photos' clean post-crop interior)
+  const extractRegion = (
+    box: { x: number; y: number; width: number; height: number },
+    inset: { left: number; top: number; right: number; bottom: number },
+    outW: number,
+    outH: number,
+  ): Uint8ClampedArray => {
+    const out = new Uint8ClampedArray(outW * outH * 4);
+    const sx = box.x + inset.left * box.width;
+    const sy = box.y + inset.top * box.height;
+    const sw = box.width * (1 - inset.left - inset.right);
+    const sh = box.height * (1 - inset.top - inset.bottom);
+    for (let y = 0; y < outH; y++) {
+      const oy = Math.min(H - 1, Math.max(0, Math.round((sy + ((y + 0.5) / outH) * sh) * (H - 1))));
+      for (let x = 0; x < outW; x++) {
+        const ox = Math.min(W - 1, Math.max(0, Math.round((sx + ((x + 0.5) / outW) * sw) * (W - 1))));
+        const oi = (oy * W + ox) * 4;
+        const di = (y * outW + x) * 4;
+        out[di] = orig[oi];
+        out[di + 1] = orig[oi + 1];
+        out[di + 2] = orig[oi + 2];
+        out[di + 3] = 255;
+      }
+    }
+    return out;
+  };
+
+  const intended = { x: 0, y: 0.15, width: 1, height: 0.625 };
+  const insetNorm = { left: 0.03, top: 0.025, right: 0.03, bottom: 0.025 };
+
+  // Case 1: Stage 1 landed cleanly within 0.5% -> aligned=true, ZERO edgeAdjustments!
+  const alignedBox = { x: 0, y: 0.148, width: 1, height: 0.625 };
+  const postAligned = extractRegion(alignedBox, insetNorm, 160, 200);
+  const resAligned = measureActualCropAgainstOriginalRGBA(orig, W, H, postAligned, 160, 200, intended, { insetNorm });
+  assert.equal(resAligned.matched, true);
+  assert.equal(resAligned.aligned, true);
+  assert.ok(resAligned.ncc >= 0.95, `expected high NCC, got ${resAligned.ncc}`);
+  assert.deepEqual(resAligned.edgeAdjustments, { left: 0, top: 0, right: 0, bottom: 0 });
+
+  // Case 2: Stage 1 shifted UP by 3.6% of crop height (y=0.1275 instead of 0.15 -> includes black UI at top & cuts off bottom!)
+  const driftedBox = { x: 0, y: 0.1275, width: 1, height: 0.625 };
+  const postDrifted = extractRegion(driftedBox, insetNorm, 160, 200);
+  const resDrifted = measureActualCropAgainstOriginalRGBA(orig, W, H, postDrifted, 160, 200, intended, { insetNorm });
+  assert.equal(resDrifted.matched, true);
+  assert.equal(resDrifted.aligned, false);
+  assert.ok(resDrifted.ncc >= 0.94, `expected high NCC on shifted match, got ${resDrifted.ncc}`);
+  // Expected adjTop = (0.15 - 0.1275) / 0.625 = +0.036; adjBottom = -0.036
+  assert.ok(Math.abs(resDrifted.edgeAdjustments.top - 0.036) <= 0.01, `expected top ~+0.036, got ${resDrifted.edgeAdjustments.top}`);
+  assert.ok(Math.abs(resDrifted.edgeAdjustments.bottom - -0.036) <= 0.01, `expected bottom ~-0.036, got ${resDrifted.edgeAdjustments.bottom}`);
+  assert.equal(resDrifted.shiftPlan.hasShift, true);
+  assert.ok(resDrifted.shiftPlan.shiftY >= 0.025, `expected positive shiftY, got ${resDrifted.shiftPlan.shiftY}`);
+});
+
+test('Pillar 3 (Do No Harm): fuseDualZoneEvaluations never overrides Vision cropClean=true for a single noisy local edge', () => {
+  const singleNoisyLocal = {
+    clean: false,
+    needsRefine: true,
+    overcropped: false,
+    undercropped: true,
+    suspicious: false,
+    residualInside: { top: 0.024, bottom: 0, left: 0, right: 0 },
+    overcroppedOutside: { top: 0, bottom: 0, left: 0, right: 0 },
+    edgeAdjustments: { left: 0, top: 0.024, right: 0, bottom: 0 },
+    edgeConfidence: { left: 0, top: 0.92, right: 0, bottom: 0 },
+    edgeUniformity: { top: 0.96, bottom: 0.2, left: 0.2, right: 0.2 },
+    outsidePaddingPx: { top: 40, bottom: 40, left: 30, right: 30 },
+    shiftSuggestion: decomposeEdgeAdjustmentsToShiftAndResize({ left: 0, top: 0.024, right: 0, bottom: 0 }),
+    reasoning: 'Tepi atas seragam.',
+  };
+
+  const fused = fuseDualZoneEvaluations(
+    { ok: true, cropClean: true, hasAdjustment: false, edgeAdjustments: { left: 0, top: 0, right: 0, bottom: 0 } },
+    singleNoisyLocal,
+  );
+  assert.equal(fused.clean, true);
+  assert.equal(fused.hasAdjustment, false);
+  assert.deepEqual(fused.edgeAdjustments, { left: 0, top: 0, right: 0, bottom: 0 });
+});
+
 

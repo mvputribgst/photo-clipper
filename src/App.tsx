@@ -28,7 +28,7 @@ import type {
   WorkflowMode,
 } from './types';
 import { SAMPLE_SCREENSHOTS } from './data/samples';
-import { detectPhotoBoundsFromRGBA } from './utils/cropEngine';
+import { detectPhotoBoundsFromRGBA, refineCropBoxOnOriginalRGBA } from './utils/cropEngine';
 import { parsePlatformHintFromFileName } from './utils/filenameHint';
 import { detectUsernameLocallyFromCanvas } from './utils/localOcrBrowser';
 import {
@@ -490,6 +490,24 @@ export default function App() {
             resolvedBox = runLocalPixelFallback();
           }
 
+          // Pillar 1: Pre-drag clean-image boundary snapping on the original canvas RGBA
+          if (resolvedBox && mode !== 'describe_only') {
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            if (ctx) {
+              const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+              const preSnap = refineCropBoxOnOriginalRGBA(imgData.data, canvas.width, canvas.height, resolvedBox);
+              if (preSnap.refined) {
+                resolvedBox = preSnap.cropBox;
+                addLog({
+                  level: 'STEP',
+                  stage: 'DETECT',
+                  message: preSnap.reasoning,
+                  details: { snappedEdges: preSnap.snappedEdges, commentPillSnapped: preSnap.commentPillSnapped },
+                });
+              }
+            }
+          }
+
           const resolvedPlatform =
             json.platform === 'instagram' ||
             json.platform === 'facebook' ||
@@ -540,7 +558,21 @@ export default function App() {
         }
 
         const boxCheck = validateCropBox(localScan.cropBox);
-        const resolvedLocalBox = boxCheck.valid ? boxCheck.clamped : FULL_FRAME_BOX;
+        let resolvedLocalBox = boxCheck.valid ? boxCheck.clamped : FULL_FRAME_BOX;
+        if (boxCheck.valid && mode !== 'describe_only') {
+          const preSnap = refineCropBoxOnOriginalRGBA(imgData.data, canvas.width, canvas.height, resolvedLocalBox, {
+            origBgRgb: localScan.bgRgb,
+          });
+          if (preSnap.refined) {
+            resolvedLocalBox = preSnap.cropBox;
+            addLog({
+              level: 'STEP',
+              stage: 'DETECT',
+              message: preSnap.reasoning,
+              details: { snappedEdges: preSnap.snappedEdges, commentPillSnapped: preSnap.commentPillSnapped },
+            });
+          }
+        }
 
         if (mode === 'crop_only') {
           detection = {

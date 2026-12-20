@@ -120,4 +120,5 @@ export interface SampleScreenshot {
   expectedCropBox: CropBox;
   fileName: string;
   resolutionLabel: string;
+  layoutVariant?: 'feed' | 'low_contrast_dark' | 'ig_story_comment_overlap' | 'inset_floating_card';
 }

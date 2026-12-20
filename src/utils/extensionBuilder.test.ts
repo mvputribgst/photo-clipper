@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.11.0');
+  assert.equal(EXTENSION_VERSION, '1.12.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.ok(manifest.permissions.includes('offscreen'), 'offscreen permission required for MV3 offline OCR worker');
   assert.ok(
@@ -54,9 +54,12 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(contentJs.includes('waitForHandlesStable'), 'content.js must wait for auto-zoom reflow between drags');
   assert.ok(contentJs.includes('closedLoopSource'), 'content.js must perform closed-loop auto-zoom calibration');
   assert.ok(contentJs.includes('snapCropBoxToStandardAspectRatio'), 'content.js must snap crop boxes to standard ratios');
-  assert.ok(contentJs.includes('inspectCropInsideAndOutsideRGBA'), 'content.js must visually inspect BOTH inside & outside frame edges');
-  assert.ok(contentJs.includes('captureAndInspectCropDualZone'), 'content.js must capture expanded inside+outside region after Pass 1');
-  assert.ok(contentJs.includes('buildOutsideBoostedVisionCanvas'), 'content.js must lift dimmed outside contrast for Vision dual-zone verification');
+  assert.ok(contentJs.includes('refineCropBoxOnOriginalRGBA'), 'content.js must run Pillar 1 pre-drag clean-image boundary snapping');
+  assert.ok(contentJs.includes('measureActualCropAgainstOriginalRGBA'), 'content.js must run Pillar 2 NCC post-drag reference registration');
+  assert.ok(contentJs.includes('ncc_aligned_stop'), 'content.js must stop immediately without Pass 2 when NCC confirms alignment');
+  assert.ok(!contentJs.includes('buildOutsideBoostedVisionCanvas'), 'content.js must NOT use the 1.78x gamma outside booster that caused Stage 2 false positives');
+  assert.ok(contentJs.includes('inspectCropInsideAndOutsideRGBA'), 'content.js must retain conservative dual-zone fallback');
+  assert.ok(contentJs.includes('captureAndInspectCropDualZone'), 'content.js must capture expanded inside+outside region when NCC falls back');
   assert.ok(contentJs.includes('fuseDualZoneEvaluations'), 'content.js must fuse Vision and Local Pixel dual-zone evaluations');
   assert.ok(contentJs.includes('tryDirectPhotoPanInsideFrame'), 'content.js must attempt direct photo pan-shift for opposing edge offsets');
   assert.ok(contentJs.includes('br_expand_first'), 'content.js must expand BR outward before trimming TL inward to prevent auto-zoom clamping');
@@ -209,6 +212,23 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
       rawText: string,
       source?: string,
     ) => { fileName: string; platformHint: string; appLabel: string; isScreenshot: boolean } | null;
+    refineCropBoxOnOriginalRGBA: (
+      data: Uint8ClampedArray,
+      w: number,
+      h: number,
+      candidateBox: { x: number; y: number; width: number; height: number },
+      opts?: { origBgRgb?: [number, number, number] },
+    ) => { refined: boolean; cropBox: { x: number; y: number; width: number; height: number }; snappedEdges: string[] };
+    measureActualCropAgainstOriginalRGBA: (
+      origData: Uint8ClampedArray,
+      origW: number,
+      origH: number,
+      postData: Uint8ClampedArray,
+      postW: number,
+      postH: number,
+      intendedBox: { x: number; y: number; width: number; height: number },
+      opts?: { insetNorm?: { left: number; top: number; right: number; bottom: number } },
+    ) => { matched: boolean; aligned: boolean; ncc: number; edgeAdjustments: { left: number; top: number; right: number; bottom: number } };
   };
 
   // 1. Simulate 300x200 black Google Photos editor stage with 100x200 portrait screenshot centered at x=100..199
@@ -426,6 +446,47 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
 
   const vmXiaomiTikTok = engine.parsePlatformHintFromFileName('Screenshot_2026-11-26-14-00-58_com.ss.android.ugc.trill.jpg');
   assert.equal(vmXiaomiTikTok?.platformHint, 'tiktok');
+
+  // 10. Verify Pillar 1 (pre-drag snap) & Pillar 2 (NCC registration) inside VM crop-engine.js
+  const vmRefined = engine.refineCropBoxOnOriginalRGBA(
+    shot,
+    SW,
+    SH,
+    { x: 0, y: 54 / SH, width: 1, height: 240 / SH },
+    { origBgRgb: [248, 248, 248] },
+  );
+  assert.equal(vmRefined.refined, true);
+  assert.ok(Math.abs(vmRefined.cropBox.y - 64 / SH) <= 0.01, `expected VM refined y ~0.16, got ${vmRefined.cropBox.y}`);
+
+  // Extract exact aligned crop region (y=64..303) and confirm VM NCC returns aligned=true with zero edits
+  const postW = 100;
+  const postH = 120;
+  const alignedPost = new Uint8ClampedArray(postW * postH * 4);
+  for (let py = 0; py < postH; py++) {
+    const oy = 64 + Math.floor(((py + 0.5) / postH) * 240);
+    for (let px = 0; px < postW; px++) {
+      const ox = Math.floor(((px + 0.5) / postW) * SW);
+      const oi = (oy * SW + ox) * 4;
+      const di = (py * postW + px) * 4;
+      alignedPost[di] = shot[oi];
+      alignedPost[di + 1] = shot[oi + 1];
+      alignedPost[di + 2] = shot[oi + 2];
+      alignedPost[di + 3] = 255;
+    }
+  }
+  const vmNcc = engine.measureActualCropAgainstOriginalRGBA(
+    shot,
+    SW,
+    SH,
+    alignedPost,
+    postW,
+    postH,
+    { x: 0, y: 64 / SH, width: 1, height: 240 / SH },
+  );
+  assert.equal(vmNcc.matched, true);
+  assert.equal(vmNcc.aligned, true);
+  assert.ok(vmNcc.ncc >= 0.95);
+  assert.deepEqual({ ...vmNcc.edgeAdjustments }, { left: 0, top: 0, right: 0, bottom: 0 });
 });
 
 test('sanitizeExtensionApiUrl blocks unsafe protocols and accepts https or localhost', () => {
