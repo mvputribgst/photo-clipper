@@ -6,6 +6,11 @@ import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import { DEFAULT_EXTENSION_API_URL, EXTENSION_VERSION } from './src/utils/extensionBuilder.ts';
 import { buildExtensionZipBuffer } from './src/utils/extensionZip.ts';
 import { computeSignedEdgeAdjustmentsFromDualZone } from './src/utils/cropEngine.ts';
+import {
+  buildVisionPromptFileNameHint,
+  parsePlatformHintFromFileName,
+  type FileNamePlatformHint,
+} from './src/utils/filenameHint.ts';
 import { formatPhotoDescription, validateCropBox } from './src/utils/formatter.ts';
 import type { CropBox, Platform, ShortcutBinding } from './src/types.ts';
 
@@ -117,11 +122,22 @@ async function startServer() {
     let payloadBytes = 0;
 
     try {
-      const { imageBase64, mimeType, mode, frameBox } = req.body ?? {};
+      const { imageBase64, mimeType, mode, frameBox, fileNameHint, fileName } = req.body ?? {};
       safeMode =
         mode === 'crop_only' || mode === 'describe_only' || mode === 'verify_crop'
           ? mode
           : 'crop_and_describe';
+
+      const rawHintFileName =
+        typeof fileName === 'string' && fileName.trim()
+          ? fileName.trim()
+          : fileNameHint && typeof fileNameHint === 'object' && typeof fileNameHint.fileName === 'string'
+            ? fileNameHint.fileName.trim()
+            : '';
+      const resolvedFileHint: FileNamePlatformHint | null = rawHintFileName
+        ? parsePlatformHintFromFileName(rawHintFileName.slice(0, 180), 'info_panel_text')
+        : null;
+      const fileNamePromptPrefix = buildVisionPromptFileNameHint(resolvedFileHint);
 
       const parsedFrameBox: CropBox | null =
         frameBox &&
@@ -240,7 +256,7 @@ async function startServer() {
               '- Jika MASIH ADA sisa bilah/UI di satu atau lebih tepi, isi cropClean=false, undercropped=true dan berikan kotak batas ketat [ymin, xmin, ymax, xmax] dalam skala 0..1000 yang hanya menyisakan foto murni tanpa sisa UI.\n' +
               'Isi platform="other", accountName="", confidence (0..1), dan reasoning singkat Bahasa Indonesia.'
             : safeMode === 'crop_only'
-              ? 'Analisis gambar/screenshot ini (bisa dari Instagram Feed, Instagram Story, Facebook, TikTok biasa/LIVE/Clear, X/Twitter, Tinder, Reels, WhatsApp, Pinterest, galeri, maupun foto biasa).\n' +
+              ? `${fileNamePromptPrefix}Analisis gambar/screenshot ini (bisa dari Instagram Feed, Instagram Story, Facebook, TikTok biasa/LIVE/Clear, X/Twitter, Tinder, Reels, WhatsApp, Pinterest, galeri, maupun foto biasa).\n` +
                 'ATURAN KHUSUS PER JENIS TAMPILAN:\n' +
                 '- INSTAGRAM STORY: Hentikan ymax BERSIH TEPAT DI ATAS garis/kotak kolom balasan "Kirim pesan" / "Send message" + ikon hati/pesawat + bilah navigasi bawah (JANGAN pernah menyisakan garis atas kotak komentar di dalam crop, dan jangan memotong naik ke dalam foto Story!). Buang status bar HP/strip hitam tipis di atas. Jika Story menampilkan kartu foto lebih kecil di tengah latar polos/gradien, crop ketat ke kartu foto tersebut.\n' +
                 '- TIKTOK (BIASA, LIVE, & MODE CLEAR TANPA TEKS):\n' +
@@ -260,7 +276,7 @@ async function startServer() {
                 '- ymax (tepi bawah foto, 0..1000, HARUS lebih besar dari ymin minimal 150)\n' +
                 '- xmax (tepi kanan foto, 0..1000, HARUS lebih besar dari xmin minimal 150)\n' +
                 'Isi platform ("instagram", "facebook", "tiktok", "twitter", "tinder", atau "unknown"), sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "twitter_feed", "twitter_post", "twitter_lightbox", "tinder_card", "tinder_profile", "plain_photo", dll), accountName="", usernameSource="none", dan alasan singkat dalam Bahasa Indonesia.'
-              : 'Analisis gambar ini — bisa berupa screenshot Instagram Feed, Instagram Story, Facebook, TikTok (tampilan biasa, LIVE, atau mode Clear tanpa teks), X / Twitter (feed, detail post, atau lightbox foto), Tinder (kartu swipe atau profil lengkap), aplikasi lain, maupun FOTO BIASA tanpa teks/username.\n' +
+              : `${fileNamePromptPrefix}Analisis gambar ini — bisa berupa screenshot Instagram Feed, Instagram Story, Facebook, TikTok (tampilan biasa, LIVE, atau mode Clear tanpa teks), X / Twitter (feed, detail post, atau lightbox foto), Tinder (kartu swipe atau profil lengkap), aplikasi lain, maupun FOTO BIASA tanpa teks/username.\n` +
                 '1. Identifikasi platform ("instagram", "facebook", "tiktok", "twitter", "tinder", atau "unknown") dan sourceApp ("instagram_feed", "instagram_story", "facebook", "tiktok", "tiktok_live", "tiktok_clear", "twitter_feed", "twitter_post", "twitter_lightbox", "tinder_card", "tinder_profile", "plain_photo", dll). Jika tidak ada teks/UI sosmed (misal TikTok mode Clear, X lightbox tanpa handle, atau foto biasa), isi accountName="", usernameSource="none" — TETAP tentukan batas crop foto dengan akurat!\n' +
                 '2. ATURAN SANGAT KETAT DETEKSI USERNAME / NAMA PROFIL (WAJIB DIPATUHI):\n' +
                 '   - HANYA baca username/nama akun PEMILIK FOTO UTAMA dari lokasi yang MENEMPEL LANGSUNG pada postingan/kartu foto utama:\n' +
@@ -455,7 +471,7 @@ async function startServer() {
 
       const rawPlatform = String(parsed.platform || '').toLowerCase().trim();
       const rawSourceApp = String(parsed.sourceApp || '').toLowerCase().trim();
-      const platform: Platform =
+      const visionPlatform: Platform =
         rawPlatform === 'instagram' || rawSourceApp.startsWith('instagram')
           ? 'instagram'
           : rawPlatform === 'facebook' || rawSourceApp.startsWith('facebook')
@@ -471,6 +487,14 @@ async function startServer() {
                 : rawPlatform === 'tinder' || rawSourceApp.startsWith('tinder')
                   ? 'tinder'
                   : 'unknown';
+      // Authoritative Android/OS screenshot filename clue from Google Photos Info panel
+      // rescues platform classification when UI logos are absent (e.g., Instagram Story, TikTok Clear, Tinder photo card, X lightbox)
+      const platform: Platform =
+        visionPlatform !== 'unknown'
+          ? visionPlatform
+          : resolvedFileHint && resolvedFileHint.isScreenshot && resolvedFileHint.platformHint !== 'unknown'
+            ? resolvedFileHint.platformHint
+            : 'unknown';
 
       const boxCheck = validateCropBox(cropBox);
       const alreadyClean = cropBox.width >= 0.985 && cropBox.height >= 0.985;
@@ -663,6 +687,7 @@ async function startServer() {
       res.status(200).json({
         platform,
         sourceApp: parsed.sourceApp || platform,
+        fileNameHint: resolvedFileHint,
         usernameSource: rawUsernameSource || (descCheck.ok ? 'post_header' : 'none'),
         accountName: descCheck.ok ? descCheck.cleanAccount : '',
         formattedDescription: descCheck.ok ? descCheck.text : '',

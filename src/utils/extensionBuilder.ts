@@ -13,7 +13,7 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.10.0';
+export const EXTENSION_VERSION = '1.11.0';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -2317,6 +2317,205 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     };
   }
 
+  const FILENAME_IMAGE_EXT_RE = /\\.(png|jpe?g|webp|heic|heif|avif|gif)$/i;
+  const FILENAME_SCREENSHOT_PREFIX_RE =
+    /^(?:screenshot|screen[_ -]?shot|ss[_ -]|tangkapan[_ -]?layar|captura|bildschirmfoto|schermafbeelding|capture[_ -]?d[_ -]?ecran)/i;
+  const FILENAME_CAMERA_RE =
+    /^(?:(?:IMG|PXL|MVIMG|VID)[_ -]?\\d{4,}(?:[_ -](?:\\d+|HDR|MP|PORTRAIT|NIGHT|BURST|COVER|EDIT))*|(?:DSC|DCIM)[_ -]?\\d{3,}(?:[_ -]\\d+)*|20\\d{6}[_ -]\\d{6}(?:[_ -]\\d+)*)$/i;
+
+  const FILENAME_PACKAGE_RULES = [
+    { pattern: /com\\.instagram\\.barcelona/i, platform: 'unknown', appLabel: 'Threads' },
+    { pattern: /com\\.instagram\\.(?:android|lite)/i, platform: 'instagram', appLabel: 'Instagram' },
+    {
+      pattern: /com\\.(?:zhiliaoapp\\.musically(?:\\.go)?|ss\\.android\\.ugc\\.(?:trill|aweme)|tiktok(?:\\.[a-z0-9_]+)?)/i,
+      platform: 'tiktok',
+      appLabel: 'TikTok',
+    },
+    { pattern: /com\\.twitter\\.android(?:\\.lite)?/i, platform: 'twitter', appLabel: 'X / Twitter' },
+    { pattern: /com\\.tinder(?:\\.tinderlite)?/i, platform: 'tinder', appLabel: 'Tinder' },
+    { pattern: /com\\.facebook\\.(?:orca|mlite)/i, platform: 'unknown', appLabel: 'Messenger' },
+    { pattern: /com\\.facebook\\.(?:katana|lite|wakizashi)/i, platform: 'facebook', appLabel: 'Facebook' },
+    { pattern: /com\\.whatsapp(?:\\.w4b)?/i, platform: 'unknown', appLabel: 'WhatsApp' },
+    { pattern: /org\\.telegram\\.messenger/i, platform: 'unknown', appLabel: 'Telegram' },
+    { pattern: /com\\.bumble\\.app/i, platform: 'unknown', appLabel: 'Bumble' },
+    { pattern: /com\\.snapchat\\.android/i, platform: 'unknown', appLabel: 'Snapchat' },
+    { pattern: /com\\.google\\.android\\.youtube/i, platform: 'unknown', appLabel: 'YouTube' },
+    { pattern: /com\\.pinterest/i, platform: 'unknown', appLabel: 'Pinterest' },
+    { pattern: /com\\.reddit\\.frontpage/i, platform: 'unknown', appLabel: 'Reddit' },
+    { pattern: /com\\.android\\.chrome/i, platform: 'unknown', appLabel: 'Chrome' },
+    { pattern: /com\\.brave\\.browser/i, platform: 'unknown', appLabel: 'Brave' },
+    { pattern: /com\\.sec\\.android\\.app\\.sbrowser/i, platform: 'unknown', appLabel: 'Samsung Internet' },
+    { pattern: /org\\.mozilla\\.firefox/i, platform: 'unknown', appLabel: 'Firefox' },
+    { pattern: /com\\.sec\\.android\\.gallery3d/i, platform: 'unknown', appLabel: 'Gallery' },
+    { pattern: /com\\.google\\.android\\.apps\\.photos/i, platform: 'unknown', appLabel: 'Google Photos' },
+  ];
+
+  const FILENAME_OTHER_APP_TOKENS = [
+    { tokens: ['threads'], appLabel: 'Threads' },
+    { tokens: ['whatsapp', 'wa'], appLabel: 'WhatsApp' },
+    { tokens: ['telegram'], appLabel: 'Telegram' },
+    { tokens: ['messenger'], appLabel: 'Messenger' },
+    { tokens: ['bumble'], appLabel: 'Bumble' },
+    { tokens: ['snapchat'], appLabel: 'Snapchat' },
+    { tokens: ['youtube'], appLabel: 'YouTube' },
+    { tokens: ['pinterest'], appLabel: 'Pinterest' },
+    { tokens: ['reddit'], appLabel: 'Reddit' },
+    { tokens: ['chrome'], appLabel: 'Chrome' },
+    { tokens: ['brave'], appLabel: 'Brave' },
+    { tokens: ['firefox'], appLabel: 'Firefox' },
+    { tokens: ['gallery', 'galeri'], appLabel: 'Gallery' },
+  ];
+
+  function cleanCandidateFileName(raw) {
+    return String(raw || '')
+      .replace(/[\\u200B-\\u200D\\uFEFF\\u00AD]/g, '')
+      .replace(/\\s*\\r?\\n\\s*/g, '')
+      .trim()
+      .replace(/^["']+|["']+$/g, '');
+  }
+
+  function parsePlatformHintFromFileName(rawFileName, source = 'filename_direct') {
+    const fileName = cleanCandidateFileName(rawFileName);
+    if (!fileName || !FILENAME_IMAGE_EXT_RE.test(fileName)) return null;
+    const stem = fileName.replace(FILENAME_IMAGE_EXT_RE, '');
+    if (!stem) return null;
+
+    const isScreenshot = FILENAME_SCREENSHOT_PREFIX_RE.test(stem);
+    const isCameraPhoto = !isScreenshot && FILENAME_CAMERA_RE.test(stem);
+
+    for (let i = 0; i < FILENAME_PACKAGE_RULES.length; i++) {
+      const rule = FILENAME_PACKAGE_RULES[i];
+      if (rule.pattern.test(stem)) {
+        return {
+          fileName,
+          platformHint: rule.platform,
+          appLabel: rule.appLabel,
+          isScreenshot,
+          isCameraPhoto: false,
+          confidence: rule.platform !== 'unknown' ? (isScreenshot ? 0.98 : 0.88) : 0.9,
+          source,
+        };
+      }
+    }
+
+    const rawTokens = stem
+      .split(/[_\\-\\s()[\\]]+/)
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+    const tokenSet = new Set(rawTokens);
+
+    if (tokenSet.has('threads')) {
+      return { fileName, platformHint: 'unknown', appLabel: 'Threads', isScreenshot, isCameraPhoto: false, confidence: 0.92, source };
+    }
+    if (tokenSet.has('instagram') || tokenSet.has('instagr') || tokenSet.has('insta') || (isScreenshot && tokenSet.has('ig'))) {
+      return { fileName, platformHint: 'instagram', appLabel: 'Instagram', isScreenshot, isCameraPhoto: false, confidence: isScreenshot ? 0.96 : 0.82, source };
+    }
+    if (tokenSet.has('tiktok') || tokenSet.has('tiktoklite') || tokenSet.has('musically') || (tokenSet.has('tik') && tokenSet.has('tok'))) {
+      return { fileName, platformHint: 'tiktok', appLabel: 'TikTok', isScreenshot, isCameraPhoto: false, confidence: isScreenshot ? 0.96 : 0.82, source };
+    }
+    if (tokenSet.has('tinder') || tokenSet.has('tinderlite')) {
+      return { fileName, platformHint: 'tinder', appLabel: 'Tinder', isScreenshot, isCameraPhoto: false, confidence: isScreenshot ? 0.96 : 0.82, source };
+    }
+    if (tokenSet.has('facebook') || tokenSet.has('fblite') || (isScreenshot && tokenSet.has('fb'))) {
+      return { fileName, platformHint: 'facebook', appLabel: 'Facebook', isScreenshot, isCameraPhoto: false, confidence: isScreenshot ? 0.96 : 0.8, source };
+    }
+
+    const nonNumericTokens = rawTokens.filter((t) => !/^\\d+$/.test(t));
+    const lastNonNumeric = nonNumericTokens[nonNumericTokens.length - 1] || '';
+    if (
+      tokenSet.has('twitter') ||
+      tokenSet.has('tweetdeck') ||
+      (isScreenshot && lastNonNumeric === 'x' && nonNumericTokens.length >= 2)
+    ) {
+      return { fileName, platformHint: 'twitter', appLabel: 'X / Twitter', isScreenshot, isCameraPhoto: false, confidence: isScreenshot ? 0.95 : 0.82, source };
+    }
+
+    for (let i = 0; i < FILENAME_OTHER_APP_TOKENS.length; i++) {
+      const other = FILENAME_OTHER_APP_TOKENS[i];
+      for (let j = 0; j < other.tokens.length; j++) {
+        const tok = other.tokens[j];
+        if (tokenSet.has(tok) && (tok.length >= 3 || isScreenshot)) {
+          return { fileName, platformHint: 'unknown', appLabel: other.appLabel, isScreenshot, isCameraPhoto: false, confidence: 0.85, source };
+        }
+      }
+    }
+
+    if (isScreenshot) {
+      return { fileName, platformHint: 'unknown', appLabel: 'Screenshot', isScreenshot: true, isCameraPhoto: false, confidence: 0.65, source };
+    }
+    if (isCameraPhoto) {
+      return { fileName, platformHint: 'unknown', appLabel: 'Kamera', isScreenshot: false, isCameraPhoto: true, confidence: 0.8, source };
+    }
+    return { fileName, platformHint: 'unknown', appLabel: '', isScreenshot: false, isCameraPhoto: false, confidence: 0.3, source };
+  }
+
+  function extractFileNameHintFromInfoText(rawText, source = 'info_panel_text') {
+    if (!rawText || typeof rawText !== 'string') return null;
+    const cleaned = rawText.replace(/[\\u200B-\\u200D\\uFEFF\\u00AD]/g, '');
+
+    const ariaPrefixMatch = cleaned.match(
+      /(?:nama\\s*file|filename|file\\s*name)\\s*[:：]\\s*([^\\r\\n]+?\\.(?:png|jpe?g|webp|heic|heif|avif|gif))/i
+    );
+    if (ariaPrefixMatch && ariaPrefixMatch[1]) {
+      const parsedAria = parsePlatformHintFromFileName(ariaPrefixMatch[1].trim(), 'info_panel_aria');
+      if (parsedAria) return parsedAria;
+    }
+
+    const rawLines = cleaned.split(/\\r?\\n/).map((l) => l.trim()).filter(Boolean);
+    const candidates = [];
+
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i];
+      if (FILENAME_IMAGE_EXT_RE.test(line)) {
+        const directMatch = line.match(/([A-Za-z0-9][A-Za-z0-9_.\\-() ]{1,120}\\.(?:png|jpe?g|webp|heic|heif|avif|gif))$/i);
+        if (directMatch && directMatch[1]) {
+          candidates.push(directMatch[1].trim());
+        }
+        continue;
+      }
+      const looksLikeWrappedStem =
+        /^[A-Za-z0-9][A-Za-z0-9_.\\-()]{5,90}$/.test(line) &&
+        (/[_\\-.]/.test(line) || FILENAME_SCREENSHOT_PREFIX_RE.test(line));
+      if (looksLikeWrappedStem) {
+        let stitched = line;
+        for (let j = i + 1; j < Math.min(rawLines.length, i + 4); j++) {
+          const nextLine = rawLines[j];
+          if (!/^[A-Za-z0-9_.\\-()]{1,60}$/.test(nextLine)) break;
+          stitched += nextLine;
+          if (FILENAME_IMAGE_EXT_RE.test(stitched)) {
+            candidates.push(stitched);
+            i = j;
+            break;
+          }
+        }
+      }
+    }
+
+    const inlineMatches = cleaned.match(
+      /\\b(?:Screenshot|Screen[_ -]?Shot|Tangkapan|IMG|PXL|MVIMG|DSC)[A-Za-z0-9_.\\-()]*\\.(?:png|jpe?g|webp|heic|heif|avif|gif)\\b/gi
+    );
+    if (inlineMatches) {
+      for (let i = 0; i < inlineMatches.length; i++) candidates.push(inlineMatches[i]);
+    }
+
+    let best = null;
+    let bestScore = -1;
+    for (let i = 0; i < candidates.length; i++) {
+      const parsed = parsePlatformHintFromFileName(candidates[i], source);
+      if (!parsed) continue;
+      const score =
+        (parsed.platformHint !== 'unknown' ? 100 : 0) +
+        (parsed.isScreenshot ? 40 : 0) +
+        (parsed.appLabel ? 15 : 0) +
+        parsed.confidence * 10;
+      if (score > bestScore) {
+        bestScore = score;
+        best = parsed;
+      }
+    }
+    return best;
+  }
+
   globalScope.PhotoClipperEngine = {
     STANDARD_ASPECT_RATIOS,
     detectPhotoBoundsFromRGBA,
@@ -2334,6 +2533,8 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     planLocalUsernameRois,
     detectStoriesTrayInStripRGBA,
     parseLocalUsernameFromOcr,
+    parsePlatformHintFromFileName,
+    extractFileNameHintFromInfoText,
     formatDescription,
   };
 })(typeof self !== 'undefined' ? self : window);
@@ -2774,6 +2975,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       };
       if (msg.frameBox && typeof msg.frameBox === 'object') {
         reqBody.frameBox = msg.frameBox;
+      }
+      if (msg.fileNameHint && typeof msg.fileNameHint === 'object' && msg.fileNameHint.fileName) {
+        reqBody.fileNameHint = msg.fileNameHint;
       }
 
       const result = await fetchJsonWithDiagnostics(targetUrl, {
@@ -3432,15 +3636,152 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     };
   }
 
-  function detectPlatformHintFromPageText() {
-    const text = (document.body && document.body.innerText) || '';
-    const match = text.match(/Screenshot[_\\-0-9A-Za-z]+(Instagram|Facebook|TikTok|Twitter|Tinder|X)(?:[_\\-0-9A-Za-z]*)?\\.(png|jpg|jpeg|webp)/i);
-    if (!match) return null;
-    const raw = match[1].toLowerCase();
-    return {
-      fileName: match[0],
-      platformHint: raw === 'x' ? 'twitter' : raw,
-    };
+  function isElementVisibleInViewport(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 6 || r.height < 6) return false;
+    if (r.right <= 0 || r.left >= window.innerWidth || r.bottom <= 0 || r.top >= window.innerHeight) return false;
+    const cs = window.getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.1;
+  }
+
+  function findVisibleInfoPanelContainer() {
+    const descTa = Array.from(
+      document.querySelectorAll(
+        'textarea[aria-label*="deskripsi" i], textarea[aria-label*="description" i], textarea[placeholder*="deskripsi" i], textarea[placeholder*="description" i]'
+      )
+    ).find((el) => isElementVisibleInViewport(el));
+
+    if (descTa) {
+      let node = descTa.parentElement;
+      for (let depth = 0; depth < 8 && node && node !== document.body; depth++) {
+        const r = node.getBoundingClientRect();
+        if (r.width >= 240 && r.width <= 540 && r.height >= 260 && r.left >= window.innerWidth * 0.4) {
+          return node;
+        }
+        node = node.parentElement;
+      }
+      if (descTa.parentElement && descTa.parentElement.parentElement) {
+        return descTa.parentElement.parentElement;
+      }
+    }
+
+    const closeInfoBtn = findButtonByLabels([/tutup info/i, /close info/i]);
+    if (closeInfoBtn && isElementVisibleInViewport(closeInfoBtn)) {
+      let node = closeInfoBtn.parentElement;
+      for (let depth = 0; depth < 8 && node && node !== document.body; depth++) {
+        const r = node.getBoundingClientRect();
+        if (r.width >= 240 && r.width <= 540 && r.height >= 260 && r.left >= window.innerWidth * 0.4) {
+          return node;
+        }
+        node = node.parentElement;
+      }
+    }
+
+    return null;
+  }
+
+  function extractFileNameHintFromInfoPanelDom() {
+    const engine = window.PhotoClipperEngine;
+    if (!engine || !engine.extractFileNameHintFromInfoText || !engine.parsePlatformHintFromFileName) {
+      return null;
+    }
+
+    // 1. Highest-precision: visible aria-label containing Filename / Nama file (never broken by CSS line wrap)
+    const ariaNodes = Array.from(
+      document.querySelectorAll(
+        '[aria-label*="Nama file" i], [aria-label*="Filename" i], [aria-label*="File name" i], [aria-label*=".jpg" i], [aria-label*=".jpeg" i], [aria-label*=".png" i], [aria-label*=".webp" i]'
+      )
+    );
+    for (let i = 0; i < ariaNodes.length; i++) {
+      const el = ariaNodes[i];
+      if (!isElementVisibleInViewport(el)) continue;
+      const aria = el.getAttribute('aria-label') || '';
+      const hint = engine.extractFileNameHintFromInfoText(aria, 'info_panel_aria');
+      if (hint) return hint;
+    }
+
+    // 2. Visible Info panel DOM: inspect leaf textContent first (ignores CSS mid-word wraps like "Instag\\nram.jpg")
+    const infoPanel = findVisibleInfoPanelContainer();
+    if (infoPanel) {
+      const textNodes = Array.from(infoPanel.querySelectorAll('span, div, p, dd, a'));
+      for (let i = 0; i < textNodes.length; i++) {
+        const el = textNodes[i];
+        if (!isElementVisibleInViewport(el)) continue;
+        if (el.children.length > 2) continue;
+        const txt = (el.textContent || '').trim();
+        if (txt.length < 6 || txt.length > 160) continue;
+        if (!/\\.(png|jpe?g|webp|heic|heif|avif|gif)\\b/i.test(txt)) continue;
+        const hint = engine.parsePlatformHintFromFileName(txt, 'info_panel_text') ||
+          engine.extractFileNameHintFromInfoText(txt, 'info_panel_text');
+        if (hint) return hint;
+      }
+
+      // 3. Stitched Info panel innerText fallback (handles multi-line wrapped filenames cleanly)
+      const panelText = infoPanel.innerText || '';
+      const stitched = engine.extractFileNameHintFromInfoText(panelText, 'info_panel_text');
+      if (stitched) return stitched;
+    }
+
+    return null;
+  }
+
+  async function readFileNameHintWithAutoInfoPanel(inEditPath, needsDesc, runId) {
+    const immediate = extractFileNameHintFromInfoPanelDom();
+    if (immediate) {
+      return { hint: immediate, openedInfoPanelForHint: false };
+    }
+
+    if (inEditPath) {
+      return { hint: null, openedInfoPanelForHint: false };
+    }
+
+    // Open Google Photos Info panel automatically (after photoCanvas was already captured at full width)
+    // so we can read the real filename clue (e.g. Screenshot_20261126_140058_Instagram.jpg) before OCR/Vision!
+    const wasAlreadyOpen = Boolean(findVisibleInfoPanelContainer());
+    if (!wasAlreadyOpen) {
+      const infoBtn = findButtonByLabels([/^info$/i, /buka info/i, /open info/i, /lihat info/i]);
+      if (infoBtn) {
+        clickElementReliably(infoBtn);
+      } else {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', code: 'KeyI', bubbles: true }));
+      }
+    }
+
+    let hint = null;
+    const deadline = Date.now() + 1250;
+    while (Date.now() < deadline) {
+      await sleep(90);
+      hint = extractFileNameHintFromInfoPanelDom();
+      if (hint) break;
+    }
+
+    if (hint) {
+      await window.PhotoClipperLogger.appendLog({
+        runId,
+        level: 'STEP',
+        stage: 'INFO_PANEL',
+        message:
+          'Clue nama file dari panel Info: "' +
+          hint.fileName +
+          '" → ' +
+          (hint.appLabel || hint.platformHint || 'umum') +
+          (hint.isScreenshot ? ' (Screenshot)' : hint.isCameraPhoto ? ' (Foto Kamera)' : ''),
+        details: { hint, openedInfoPanelForHint: !wasAlreadyOpen },
+      });
+    }
+
+    // In crop_only mode, close Info panel cleanly if we were the ones who opened it to peek at the filename
+    if (!wasAlreadyOpen && !needsDesc) {
+      const closeBtn = findButtonByLabels([/tutup info/i, /close info/i]) ||
+        findButtonByLabels([/^info$/i, /buka info/i, /open info/i, /lihat info/i]);
+      if (closeBtn && isElementVisibleInViewport(closeBtn)) {
+        clickElementReliably(closeBtn);
+        await sleep(90);
+      }
+    }
+
+    return { hint, openedInfoPanelForHint: !wasAlreadyOpen };
   }
 
   function clickElementReliably(el) {
@@ -5597,8 +5938,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         photoCanvas.width,
         photoCanvas.height
       );
-      const pageHint = detectPlatformHintFromPageText();
-      markStep('local_detect', { captureSource, isSocial: localResult.isSocialScreenshot, cropBox: localResult.cropBox });
+      const infoHintRead = await readFileNameHintWithAutoInfoPanel(inEditPath, needsDesc, runId);
+      const pageHint = infoHintRead && infoHintRead.hint ? infoHintRead.hint : null;
+      markStep('local_detect', {
+        captureSource,
+        isSocial: localResult.isSocialScreenshot,
+        cropBox: localResult.cropBox,
+        fileNameHint: pageHint ? { fileName: pageHint.fileName, platformHint: pageHint.platformHint, appLabel: pageHint.appLabel } : null,
+      });
 
       await window.PhotoClipperLogger.appendLog({
         runId,
@@ -5697,6 +6044,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           imageBase64: visionPayload.base64,
           mimeType: 'image/jpeg',
           mode,
+          fileNameHint: pageHint || undefined,
           timeoutMs: apiTimeoutMs,
         });
         markStep('vision_api', {

@@ -23,6 +23,7 @@ import type {
   WorkflowMode,
 } from '../types';
 import { SAMPLE_SCREENSHOTS } from '../data/samples';
+import { parsePlatformHintFromFileName } from '../utils/filenameHint';
 import { renderSampleToCanvas } from '../utils/sampleRenderer';
 import { ExtensionIconBadge } from './ExtensionIconBadge';
 
@@ -157,6 +158,7 @@ export function GooglePhotosSimulator({
   }, [selectedSample, uploadedImageUrl, canvasRef]);
 
   const activeFileName = uploadedFileName ?? selectedSample.fileName;
+  const activeFileHint = parsePlatformHintFromFileName(activeFileName, 'info_panel_text');
   const activeResLabel = uploadedImageUrl
     ? `${canvasDims.width} × ${canvasDims.height} px`
     : selectedSample.resolutionLabel;
@@ -653,8 +655,22 @@ export function GooglePhotosSimulator({
                   <div className="font-semibold text-slate-800 dark:text-slate-200">Detail Foto</div>
                   <div className="flex justify-between gap-2 text-slate-600 dark:text-slate-400">
                     <span>Nama file</span>
-                    <span className="font-mono text-slate-900 dark:text-slate-200 truncate max-w-[180px]">{activeFileName}</span>
+                    <span className="font-mono text-slate-900 dark:text-slate-200 truncate max-w-[180px]" title={activeFileName}>
+                      {activeFileName}
+                    </span>
                   </div>
+                  {activeFileHint && (activeFileHint.platformHint !== 'unknown' || activeFileHint.appLabel) && (
+                    <div className="flex justify-between gap-2 text-slate-600 dark:text-slate-400">
+                      <span>Clue aplikasi</span>
+                      <span
+                        data-testid="filename-app-clue"
+                        className="font-medium text-[#1558B0] dark:text-blue-400 text-right truncate max-w-[180px]"
+                      >
+                        {activeFileHint.appLabel || activeFileHint.platformHint}
+                        {activeFileHint.isScreenshot ? ' (Screenshot)' : ''}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between gap-2 text-slate-600 dark:text-slate-400">
                     <span>Dimensi</span>
                     <span className="font-mono tabular-nums text-slate-900 dark:text-slate-200">{activeResLabel}</span>

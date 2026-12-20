@@ -29,6 +29,7 @@ import type {
 } from './types';
 import { SAMPLE_SCREENSHOTS } from './data/samples';
 import { detectPhotoBoundsFromRGBA } from './utils/cropEngine';
+import { parsePlatformHintFromFileName } from './utils/filenameHint';
 import { detectUsernameLocallyFromCanvas } from './utils/localOcrBrowser';
 import {
   createStructuredError,
@@ -402,10 +403,21 @@ export default function App() {
       await sleep(220);
       if (runCounterRef.current !== runId) return;
 
-      // Step 2: Detect platform, account name, and crop box
+      // Step 2: Detect platform, account name, and crop box (using Info panel filename clue if available)
       setPhase('detecting');
       const detectStart = performance.now();
       let detection: DetectionResult | null = null;
+      const activeFileName = uploadedFileName ?? selectedSample.fileName;
+      const fileNameHint = parsePlatformHintFromFileName(activeFileName, 'info_panel_text');
+
+      if (fileNameHint && (fileNameHint.platformHint !== 'unknown' || fileNameHint.appLabel)) {
+        addLog({
+          level: 'INFO',
+          stage: 'INFO_PANEL',
+          message: `Clue nama file panel Info: "${fileNameHint.fileName}" → ${fileNameHint.appLabel || fileNameHint.platformHint}${fileNameHint.isScreenshot ? ' (Screenshot)' : fileNameHint.isCameraPhoto ? ' (Foto Kamera)' : ''}.`,
+          details: { fileNameHint },
+        });
+      }
 
       const runLocalPixelFallback = (): CropBox | null => {
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -423,7 +435,12 @@ export default function App() {
           const resp = await fetch('/api/analyze-screenshot', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ imageBase64: base64, mimeType: 'image/jpeg', mode }),
+            body: JSON.stringify({
+              imageBase64: base64,
+              mimeType: 'image/jpeg',
+              mode,
+              fileNameHint: fileNameHint ?? undefined,
+            }),
           });
           const json = await resp.json();
           if (!resp.ok) {
@@ -543,6 +560,7 @@ export default function App() {
             ocrResult = await detectUsernameLocallyFromCanvas(canvas, resolvedLocalBox, {
               theme: localScan.theme,
               bgRgb: localScan.bgRgb,
+              platformHint: fileNameHint?.platformHint,
             });
           } catch (ocrErr) {
             addLog({
@@ -744,7 +762,7 @@ export default function App() {
         message: `Proses In-Place selesai stabil dalam ${totalMs} ms. Indikator ikon ekstensi: OK.`,
       });
     },
-    [detectionEngine, failureInjection, selectedSample, uploadedImageUrl, addLog],
+    [detectionEngine, failureInjection, selectedSample, uploadedImageUrl, uploadedFileName, addLog],
   );
 
   // Global custom keyboard shortcut handler

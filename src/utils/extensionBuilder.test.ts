@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.10.0');
+  assert.equal(EXTENSION_VERSION, '1.11.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.ok(manifest.permissions.includes('offscreen'), 'offscreen permission required for MV3 offline OCR worker');
   assert.ok(
@@ -73,7 +73,9 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(cropEngineJs.includes('TikTok @'), 'crop-engine.js must support TikTok @username formatting');
   assert.ok(cropEngineJs.includes('X @'), 'crop-engine.js must support Twitter/X @username formatting');
   assert.ok(cropEngineJs.includes('Tinder: '), 'crop-engine.js must support Tinder profile name formatting');
-  assert.ok(contentJs.includes('Twitter|Tinder|X'), 'content.js must detect Twitter/X and Tinder filename hints');
+  assert.ok(cropEngineJs.includes('extractFileNameHintFromInfoText'), 'crop-engine.js must stitch & parse Info panel filenames');
+  assert.ok(contentJs.includes('readFileNameHintWithAutoInfoPanel'), 'content.js must auto-read Info panel filename before OCR/Vision');
+  assert.ok(backgroundJs.includes('reqBody.fileNameHint'), 'background.js must forward fileNameHint to Vision API');
   assert.ok(cropEngineJs.includes('detectStoriesTrayInStripRGBA'), 'crop-engine.js must reject Stories circles tray');
   assert.ok(cropEngineJs.includes('parseLocalUsernameFromOcr'), 'crop-engine.js must parse post-anchored local OCR usernames');
   assert.ok(contentJs.includes('verify_crop'), 'content.js must support Vision post-crop visual verification');
@@ -199,6 +201,14 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
       formattedDescription: string;
       rejectedStoriesTray: boolean;
     };
+    parsePlatformHintFromFileName: (
+      fileName: string,
+      source?: string,
+    ) => { fileName: string; platformHint: string; appLabel: string; isScreenshot: boolean; isCameraPhoto: boolean } | null;
+    extractFileNameHintFromInfoText: (
+      rawText: string,
+      source?: string,
+    ) => { fileName: string; platformHint: string; appLabel: string; isScreenshot: boolean } | null;
   };
 
   // 1. Simulate 300x200 black Google Photos editor stage with 100x200 portrait screenshot centered at x=100..199
@@ -398,6 +408,24 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
   ]);
   assert.equal(vmTinder.found, true);
   assert.equal(vmTinder.formattedDescription, 'Tinder: Nadia');
+
+  // 9. Verify wrapped Info panel filename & package-name parsing inside VM crop-engine.js
+  const vmWrappedIg = engine.extractFileNameHintFromInfoText(
+    'Detail\n26 Nov\nScreenshot_20261126_140058_Instag\nram.jpg\n1,6 MP 1080 × 1438',
+  );
+  assert.ok(vmWrappedIg);
+  assert.equal(vmWrappedIg.fileName, 'Screenshot_20261126_140058_Instagram.jpg');
+  assert.equal(vmWrappedIg.platformHint, 'instagram');
+
+  const vmX = engine.parsePlatformHintFromFileName('Screenshot_20261126_140058_X.jpg');
+  assert.equal(vmX?.platformHint, 'twitter');
+
+  const vmFirefox = engine.parsePlatformHintFromFileName('Screenshot_20261126_140058_Firefox.jpg');
+  assert.equal(vmFirefox?.platformHint, 'unknown');
+  assert.equal(vmFirefox?.appLabel, 'Firefox');
+
+  const vmXiaomiTikTok = engine.parsePlatformHintFromFileName('Screenshot_2026-11-26-14-00-58_com.ss.android.ugc.trill.jpg');
+  assert.equal(vmXiaomiTikTok?.platformHint, 'tiktok');
 });
 
 test('sanitizeExtensionApiUrl blocks unsafe protocols and accepts https or localhost', () => {
