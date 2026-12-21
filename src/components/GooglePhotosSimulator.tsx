@@ -8,9 +8,11 @@ import {
   Loader2,
   RotateCcw,
   SlidersHorizontal,
+  ThumbsDown,
   Upload,
   FileText,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type {
   CropBox,
@@ -23,6 +25,10 @@ import type {
   WorkflowMode,
 } from '../types';
 import { SAMPLE_SCREENSHOTS } from '../data/samples';
+import {
+  CROP_FEEDBACK_TAGS,
+  type CropFeedbackTag,
+} from '../utils/cropFeedback';
 import { parsePlatformHintFromFileName } from '../utils/filenameHint';
 import { renderSampleToCanvas } from '../utils/sampleRenderer';
 import { ExtensionIconBadge } from './ExtensionIconBadge';
@@ -32,6 +38,8 @@ export type FailureInjectionMode =
   | 'info_timeout'
   | 'desc_locked'
   | 'crop_unavailable';
+
+type DragHandleKind = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w' | 'move';
 
 interface GooglePhotosSimulatorProps {
   selectedSample: SampleScreenshot;
@@ -52,6 +60,7 @@ interface GooglePhotosSimulatorProps {
   descriptionText: string;
   onChangeDescriptionText: (val: string) => void;
   activeCropBox: CropBox;
+  onChangeCropBox: (box: CropBox) => void;
   cropApplied: boolean;
   onApplyCropPreview: () => void;
   lastDetection: DetectionResult | null;
@@ -60,6 +69,13 @@ interface GooglePhotosSimulatorProps {
   cropShortcut: string;
   cropOnlyShortcut: string;
   onRunWorkflow: (mode: WorkflowMode, canvas: HTMLCanvasElement | null) => void;
+  onSubmitCropFeedback: (payload: {
+    extensionBox: CropBox;
+    userBox: CropBox;
+    tags: CropFeedbackTag[];
+    note: string;
+    canvas: HTMLCanvasElement | null;
+  }) => { summary: string; iouPct: number } | null;
   onReset: () => void;
   onGoToLogs: () => void;
   onGoToShortcuts: () => void;
@@ -86,6 +102,7 @@ export function GooglePhotosSimulator({
   descriptionText,
   onChangeDescriptionText,
   activeCropBox,
+  onChangeCropBox,
   cropApplied,
   onApplyCropPreview,
   lastDetection,
@@ -94,6 +111,7 @@ export function GooglePhotosSimulator({
   cropShortcut,
   cropOnlyShortcut,
   onRunWorkflow,
+  onSubmitCropFeedback,
   onReset,
   onGoToLogs,
   onGoToShortcuts,
@@ -103,7 +121,22 @@ export function GooglePhotosSimulator({
   const [popupOpen, setPopupOpen] = useState(false);
   const [canvasReady, setCanvasReady] = useState(false);
   const [canvasDims, setCanvasDims] = useState({ width: 540, height: 960 });
+  const [feedbackMode, setFeedbackMode] = useState(false);
+  const [feedbackBaseBox, setFeedbackBaseBox] = useState<CropBox | null>(null);
+  const [feedbackTags, setFeedbackTags] = useState<CropFeedbackTag[]>([]);
+  const [feedbackNote, setFeedbackNote] = useState('');
+  const [feedbackSaved, setFeedbackSaved] = useState<{ summary: string; iouPct: number } | null>(null);
+  const [activeDrag, setActiveDrag] = useState<{
+    handle: DragHandleKind;
+    startClientX: number;
+    startClientY: number;
+    startBox: CropBox;
+    rectW: number;
+    rectH: number;
+  } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const overlayWrapperRef = useRef<HTMLDivElement>(null);
 
   const isBusy =
     phase === 'capturing' ||
@@ -112,6 +145,129 @@ export function GooglePhotosSimulator({
     phase === 'typing_description' ||
     phase === 'opening_edit' ||
     phase === 'dragging_crop';
+
+  // Reset feedback mode whenever image changes or a new run starts/resets
+  useEffect(() => {
+    if (phase === 'idle' || phase === 'capturing' || phase === 'failed') {
+      setFeedbackMode(false);
+      setFeedbackBaseBox(null);
+      setFeedbackTags([]);
+      setFeedbackNote('');
+      setFeedbackSaved(null);
+    }
+  }, [phase, selectedSample.id, uploadedImageUrl]);
+
+  // Smooth interactive pointer drag for corner handles, edge handles, and moving crop box in feedback mode
+  useEffect(() => {
+    if (!activeDrag) return;
+
+    const minSize = 0.08;
+    const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const dx = (e.clientX - activeDrag.startClientX) / Math.max(1, activeDrag.rectW);
+      const dy = (e.clientY - activeDrag.startClientY) / Math.max(1, activeDrag.rectH);
+      const s = activeDrag.startBox;
+      let left = s.x;
+      let top = s.y;
+      let right = s.x + s.width;
+      let bottom = s.y + s.height;
+
+      if (activeDrag.handle === 'move') {
+        const w = s.width;
+        const h = s.height;
+        left = clamp(s.x + dx, 0, 1 - w);
+        top = clamp(s.y + dy, 0, 1 - h);
+        right = left + w;
+        bottom = top + h;
+      } else {
+        if (activeDrag.handle.includes('w')) {
+          left = clamp(s.x + dx, 0, right - minSize);
+        }
+        if (activeDrag.handle.includes('e')) {
+          right = clamp(s.x + s.width + dx, left + minSize, 1);
+        }
+        if (activeDrag.handle.includes('n')) {
+          top = clamp(s.y + dy, 0, bottom - minSize);
+        }
+        if (activeDrag.handle.includes('s')) {
+          bottom = clamp(s.y + s.height + dy, top + minSize, 1);
+        }
+      }
+
+      onChangeCropBox({
+        x: Number(left.toFixed(4)),
+        y: Number(top.toFixed(4)),
+        width: Number((right - left).toFixed(4)),
+        height: Number((bottom - top).toFixed(4)),
+      });
+    };
+
+    const handlePointerUp = () => {
+      setActiveDrag(null);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [activeDrag, onChangeCropBox]);
+
+  const startHandleDrag = (handle: DragHandleKind) => (e: React.PointerEvent) => {
+    if (!feedbackMode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = overlayWrapperRef.current?.getBoundingClientRect();
+    if (!rect || rect.width < 20 || rect.height < 20) return;
+    setActiveDrag({
+      handle,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startBox: { ...activeCropBox },
+      rectW: rect.width,
+      rectH: rect.height,
+    });
+  };
+
+  const handleOpenFeedbackMode = () => {
+    setFeedbackBaseBox({ ...activeCropBox });
+    setFeedbackTags([]);
+    setFeedbackNote('');
+    setFeedbackSaved(null);
+    setFeedbackMode(true);
+  };
+
+  const handleCancelFeedbackMode = () => {
+    if (feedbackBaseBox) {
+      onChangeCropBox(feedbackBaseBox);
+    }
+    setFeedbackMode(false);
+    setFeedbackBaseBox(null);
+  };
+
+  const handleConfirmFeedback = () => {
+    const baseBox = feedbackBaseBox ?? lastDetection?.cropBox ?? activeCropBox;
+    const res = onSubmitCropFeedback({
+      extensionBox: baseBox,
+      userBox: activeCropBox,
+      tags: feedbackTags,
+      note: feedbackNote,
+      canvas: canvasRef.current,
+    });
+    setFeedbackMode(false);
+    setFeedbackBaseBox(null);
+    if (res) {
+      setFeedbackSaved(res);
+    }
+  };
+
+  const toggleFeedbackTag = (tag: CropFeedbackTag) => {
+    setFeedbackTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
+    );
+  };
 
   // Render active screenshot (built-in sample or uploaded image) to the simulator canvas
   useEffect(() => {
@@ -275,41 +431,54 @@ export function GooglePhotosSimulator({
           </div>
         </div>
 
-        {/* Sample Selector + Engine + Scenario Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-          <div
-            className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg"
-            role="group"
-            aria-label="Pilih contoh screenshot"
-          >
-            {SAMPLE_SCREENSHOTS.map((sample) => {
-              const isSelected = !uploadedImageUrl && selectedSample.id === sample.id;
-              return (
-                <button
-                  key={sample.id}
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => onSelectSample(sample)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    isSelected
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                  }`}
-                >
-                  {sample.label}
-                </button>
-              );
-            })}
-          </div>
+        {/* Sample Dropdown + Engine + Scenario Row */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+          <div className="flex flex-wrap items-center gap-3 max-w-full">
+            <label className="inline-flex flex-wrap sm:flex-nowrap items-center gap-1.5 text-slate-600 dark:text-slate-400 max-w-full">
+              <span className="whitespace-nowrap">Contoh:</span>
+              <select
+                aria-label="Pilih contoh screenshot"
+                disabled={isBusy}
+                value={uploadedImageUrl ? '__uploaded__' : selectedSample.id}
+                onChange={(e) => {
+                  const chosen = SAMPLE_SCREENSHOTS.find((s) => s.id === e.target.value);
+                  if (chosen) onSelectSample(chosen);
+                }}
+                className="max-w-full min-w-[200px] border border-slate-300 dark:border-slate-700 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 focus:outline-none focus:border-[#1A73E8] disabled:opacity-55"
+              >
+                {uploadedImageUrl && (
+                  <option value="__uploaded__">
+                    Unggahan: {uploadedFileName ?? 'Screenshot pengguna'}
+                  </option>
+                )}
+                <optgroup label="Screenshot Standar">
+                  {SAMPLE_SCREENSHOTS.filter(
+                    (s) => s.isSocialScreenshot && (!s.layoutVariant || s.layoutVariant === 'feed'),
+                  ).map((sample) => (
+                    <option key={sample.id} value={sample.id}>
+                      {sample.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Kasus Sulit & Uji Gagal">
+                  {SAMPLE_SCREENSHOTS.filter(
+                    (s) => !s.isSocialScreenshot || (s.layoutVariant && s.layoutVariant !== 'feed'),
+                  ).map((sample) => (
+                    <option key={sample.id} value={sample.id}>
+                      {sample.label}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+            </label>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs max-w-full">
             <label className="inline-flex flex-wrap sm:flex-nowrap items-center gap-1.5 text-slate-600 dark:text-slate-400 max-w-full">
               <span className="whitespace-nowrap">Mesin Deteksi:</span>
               <select
                 aria-label="Pilih mesin deteksi"
                 value={detectionEngine}
                 onChange={(e) => onChangeEngine(e.target.value as DetectionEngine)}
-                className="max-w-full min-w-0 border border-slate-300 dark:border-slate-700 rounded-md px-2 py-1 text-xs text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 focus:outline-none focus:border-[#1A73E8]"
+                className="max-w-full min-w-0 border border-slate-300 dark:border-slate-700 rounded-md px-2 py-1.5 text-xs text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 focus:outline-none focus:border-[#1A73E8]"
               >
                 <option value="local">Lokal Offline (Piksel + OCR Username)</option>
                 <option value="gemini">Gemini Vision (Server AI)</option>
@@ -322,7 +491,7 @@ export function GooglePhotosSimulator({
                 aria-label="Pilih skenario pengujian kegagalan"
                 value={failureInjection}
                 onChange={(e) => onChangeFailureInjection(e.target.value as FailureInjectionMode)}
-                className="max-w-full min-w-0 border border-slate-300 dark:border-slate-700 rounded-md px-2 py-1 text-xs text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 focus:outline-none focus:border-[#1A73E8]"
+                className="max-w-full min-w-0 border border-slate-300 dark:border-slate-700 rounded-md px-2 py-1.5 text-xs text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 focus:outline-none focus:border-[#1A73E8]"
               >
                 <option value="none">Normal (Stabil)</option>
                 <option value="info_timeout">Simulasi: Panel Info Timeout</option>
@@ -480,7 +649,7 @@ export function GooglePhotosSimulator({
             )}
 
             {/* Canvas Wrapper with Crop Frame Overlay */}
-            <div className="relative inline-block max-h-[420px] select-none">
+            <div ref={overlayWrapperRef} className="relative inline-block max-h-[420px] select-none touch-none">
               <canvas
                 ref={canvasRef}
                 data-testid="google-photos-canvas"
@@ -492,19 +661,19 @@ export function GooglePhotosSimulator({
               {editModeOpen && !cropApplied && (
                 <div
                   data-testid="crop-frame-overlay"
-                  className="absolute inset-0 pointer-events-none"
+                  className={`absolute inset-0 ${feedbackMode ? 'pointer-events-auto' : 'pointer-events-none'}`}
                 >
                   {/* Darkened exterior masks */}
                   <div
-                    className="absolute left-0 right-0 top-0 bg-black/65 transition-all duration-500 ease-out"
+                    className={`absolute left-0 right-0 top-0 bg-black/65 pointer-events-none ${feedbackMode ? '' : 'transition-all duration-500 ease-out'}`}
                     style={{ height: `${activeCropBox.y * 100}%` }}
                   />
                   <div
-                    className="absolute left-0 right-0 bottom-0 bg-black/65 transition-all duration-500 ease-out"
+                    className={`absolute left-0 right-0 bottom-0 bg-black/65 pointer-events-none ${feedbackMode ? '' : 'transition-all duration-500 ease-out'}`}
                     style={{ height: `${Math.max(0, (1 - activeCropBox.y - activeCropBox.height) * 100)}%` }}
                   />
                   <div
-                    className="absolute left-0 bg-black/65 transition-all duration-500 ease-out"
+                    className={`absolute left-0 bg-black/65 pointer-events-none ${feedbackMode ? '' : 'transition-all duration-500 ease-out'}`}
                     style={{
                       top: `${activeCropBox.y * 100}%`,
                       height: `${activeCropBox.height * 100}%`,
@@ -512,7 +681,7 @@ export function GooglePhotosSimulator({
                     }}
                   />
                   <div
-                    className="absolute right-0 bg-black/65 transition-all duration-500 ease-out"
+                    className={`absolute right-0 bg-black/65 pointer-events-none ${feedbackMode ? '' : 'transition-all duration-500 ease-out'}`}
                     style={{
                       top: `${activeCropBox.y * 100}%`,
                       height: `${activeCropBox.height * 100}%`,
@@ -520,36 +689,105 @@ export function GooglePhotosSimulator({
                     }}
                   />
 
-                  {/* Active White/Blue Crop Box + 4 Corner Handles + Rule of Thirds */}
+                  {/* Original extension crop reference outline during manual user correction */}
+                  {feedbackMode && feedbackBaseBox && (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        left: `${feedbackBaseBox.x * 100}%`,
+                        top: `${feedbackBaseBox.y * 100}%`,
+                        width: `${feedbackBaseBox.width * 100}%`,
+                        height: `${feedbackBaseBox.height * 100}%`,
+                      }}
+                      className="absolute border border-dashed border-rose-400/90 pointer-events-none"
+                    />
+                  )}
+
+                  {/* Active White/Blue (or Emerald during correction) Crop Box + Draggable Handles */}
                   <div
                     data-testid="crop-box-active"
+                    onPointerDown={feedbackMode ? startHandleDrag('move') : undefined}
                     style={{
                       left: `${activeCropBox.x * 100}%`,
                       top: `${activeCropBox.y * 100}%`,
                       width: `${activeCropBox.width * 100}%`,
                       height: `${activeCropBox.height * 100}%`,
                     }}
-                    className="absolute border-2 border-white shadow-[0_0_0_1px_rgba(26,115,232,0.75)] transition-all duration-500 ease-out"
+                    className={`absolute border-2 ${
+                      feedbackMode
+                        ? 'border-emerald-400 shadow-[0_0_0_1px_rgba(16,185,129,0.85)] cursor-move'
+                        : 'border-white shadow-[0_0_0_1px_rgba(26,115,232,0.75)] transition-all duration-500 ease-out'
+                    }`}
                   >
                     {/* Rule of thirds gridlines */}
-                    <div className="absolute inset-x-0 top-1/3 h-px bg-white/35" />
-                    <div className="absolute inset-x-0 top-2/3 h-px bg-white/35" />
-                    <div className="absolute inset-y-0 left-1/3 w-px bg-white/35" />
-                    <div className="absolute inset-y-0 left-2/3 w-px bg-white/35" />
+                    <div className="absolute inset-x-0 top-1/3 h-px bg-white/35 pointer-events-none" />
+                    <div className="absolute inset-x-0 top-2/3 h-px bg-white/35 pointer-events-none" />
+                    <div className="absolute inset-y-0 left-1/3 w-px bg-white/35 pointer-events-none" />
+                    <div className="absolute inset-y-0 left-2/3 w-px bg-white/35 pointer-events-none" />
+
+                    {/* Interactive edge drag zones in feedback mode */}
+                    {feedbackMode && (
+                      <>
+                        <div
+                          data-testid="crop-edge-n"
+                          onPointerDown={startHandleDrag('n')}
+                          className="absolute -top-2 left-3 right-3 h-4 cursor-ns-resize"
+                        />
+                        <div
+                          data-testid="crop-edge-s"
+                          onPointerDown={startHandleDrag('s')}
+                          className="absolute -bottom-2 left-3 right-3 h-4 cursor-ns-resize"
+                        />
+                        <div
+                          data-testid="crop-edge-w"
+                          onPointerDown={startHandleDrag('w')}
+                          className="absolute -left-2 top-3 bottom-3 w-4 cursor-ew-resize"
+                        />
+                        <div
+                          data-testid="crop-edge-e"
+                          onPointerDown={startHandleDrag('e')}
+                          className="absolute -right-2 top-3 bottom-3 w-4 cursor-ew-resize"
+                        />
+                      </>
+                    )}
 
                     {/* 4 Corner Handles */}
-                    <span className="absolute -top-1.5 -left-1.5 h-3.5 w-3.5 border-t-[3px] border-l-[3px] border-[#60A5FA]" />
-                    <span className="absolute -top-1.5 -right-1.5 h-3.5 w-3.5 border-t-[3px] border-r-[3px] border-[#60A5FA]" />
-                    <span className="absolute -bottom-1.5 -left-1.5 h-3.5 w-3.5 border-b-[3px] border-l-[3px] border-[#60A5FA]" />
-                    <span className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 border-b-[3px] border-r-[3px] border-[#60A5FA]" />
+                    <span
+                      data-testid="crop-handle-nw"
+                      onPointerDown={feedbackMode ? startHandleDrag('nw') : undefined}
+                      className={`absolute -top-2 -left-2 h-4 w-4 border-t-[3px] border-l-[3px] ${
+                        feedbackMode ? 'border-emerald-400 cursor-nwse-resize' : 'border-[#60A5FA]'
+                      }`}
+                    />
+                    <span
+                      data-testid="crop-handle-ne"
+                      onPointerDown={feedbackMode ? startHandleDrag('ne') : undefined}
+                      className={`absolute -top-2 -right-2 h-4 w-4 border-t-[3px] border-r-[3px] ${
+                        feedbackMode ? 'border-emerald-400 cursor-nesw-resize' : 'border-[#60A5FA]'
+                      }`}
+                    />
+                    <span
+                      data-testid="crop-handle-sw"
+                      onPointerDown={feedbackMode ? startHandleDrag('sw') : undefined}
+                      className={`absolute -bottom-2 -left-2 h-4 w-4 border-b-[3px] border-l-[3px] ${
+                        feedbackMode ? 'border-emerald-400 cursor-nesw-resize' : 'border-[#60A5FA]'
+                      }`}
+                    />
+                    <span
+                      data-testid="crop-handle-se"
+                      onPointerDown={feedbackMode ? startHandleDrag('se') : undefined}
+                      className={`absolute -bottom-2 -right-2 h-4 w-4 border-b-[3px] border-r-[3px] ${
+                        feedbackMode ? 'border-emerald-400 cursor-nwse-resize' : 'border-[#60A5FA]'
+                      }`}
+                    />
                   </div>
                 </div>
               )}
             </div>
 
             {/* Google Photos Editor Bottom Action Strip */}
-            {editModeOpen && (
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs">
+            {editModeOpen && !feedbackMode && (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5 text-xs">
                 <span className="font-mono tabular-nums text-slate-400">
                   x:{Math.round(activeCropBox.x * 100)}% · y:{Math.round(activeCropBox.y * 100)}% · w:{Math.round(activeCropBox.width * 100)}% · h:{Math.round(activeCropBox.height * 100)}%
                 </span>
@@ -560,6 +798,136 @@ export function GooglePhotosSimulator({
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{cropApplied ? 'Tampilkan Bingkai Asli' : 'Simpan Potongan (Pratinjau)'}</span>
+                </button>
+                {phase === 'completed' && !cropApplied && (
+                  <button
+                    type="button"
+                    data-testid="dislike-crop-btn"
+                    onClick={handleOpenFeedbackMode}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 hover:border-rose-500/70 text-slate-200 hover:text-rose-200 font-medium transition-colors whitespace-nowrap"
+                  >
+                    <ThumbsDown className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
+                    <span>Kurang Pas</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Interactive Feedback Correction Bar */}
+            {editModeOpen && feedbackMode && (
+              <div
+                data-testid="feedback-correction-panel"
+                className="mt-4 w-full max-w-lg rounded-lg border border-emerald-500/50 bg-[#141821] p-3.5 text-xs text-slate-200 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-emerald-300">
+                      Perbaiki posisi crop yang seharusnya
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Geser sudut, sisi, atau kotak hijau (garis merah putus-putus = hasil ekstensi).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCancelFeedbackMode}
+                    aria-label="Batalkan mode perbaikan crop"
+                    className="p-1 text-slate-400 hover:text-white rounded"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {/* Live delta preview */}
+                {feedbackBaseBox && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-slate-300 bg-slate-900/80 border border-slate-800 rounded px-2.5 py-1.5">
+                    <span>
+                      Atas: {((activeCropBox.y - feedbackBaseBox.y) * 100 >= 0 ? '+' : '')}
+                      {((activeCropBox.y - feedbackBaseBox.y) * 100).toFixed(1)}%
+                    </span>
+                    <span>
+                      Bawah: {((feedbackBaseBox.y + feedbackBaseBox.height - (activeCropBox.y + activeCropBox.height)) * 100 >= 0 ? '+' : '')}
+                      {((feedbackBaseBox.y + feedbackBaseBox.height - (activeCropBox.y + activeCropBox.height)) * 100).toFixed(1)}%
+                    </span>
+                    <span>
+                      Kiri: {((activeCropBox.x - feedbackBaseBox.x) * 100 >= 0 ? '+' : '')}
+                      {((activeCropBox.x - feedbackBaseBox.x) * 100).toFixed(1)}%
+                    </span>
+                    <span>
+                      Kanan: {((feedbackBaseBox.x + feedbackBaseBox.width - (activeCropBox.x + activeCropBox.width)) * 100 >= 0 ? '+' : '')}
+                      {((feedbackBaseBox.x + feedbackBaseBox.width - (activeCropBox.x + activeCropBox.width)) * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                )}
+
+                {/* Quick Issue Tags */}
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Pilih alasan koreksi crop">
+                  {CROP_FEEDBACK_TAGS.map((tag) => {
+                    const selected = feedbackTags.includes(tag.id);
+                    return (
+                      <button
+                        key={tag.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => toggleFeedbackTag(tag.id)}
+                        className={`px-2 py-1 rounded text-[11px] font-medium border transition-colors ${
+                          selected
+                            ? 'bg-rose-500/20 border-rose-400 text-rose-200'
+                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        {tag.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Optional note + Submit/Cancel */}
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    aria-label="Catatan koreksi crop (opsional)"
+                    value={feedbackNote}
+                    onChange={(e) => setFeedbackNote(e.target.value)}
+                    placeholder="Catatan singkat (opsional)..."
+                    className="flex-1 min-w-0 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+                  />
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleCancelFeedbackMode}
+                      className="px-3 py-1.5 rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 font-medium whitespace-nowrap"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="submit-feedback-btn"
+                      onClick={handleConfirmFeedback}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold whitespace-nowrap"
+                    >
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Selesai &amp; Catat Koreksi</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Confirmation Strip After Feedback Saved */}
+            {feedbackSaved && !feedbackMode && (
+              <div
+                role="status"
+                data-testid="feedback-saved-banner"
+                className="mt-3 w-full max-w-lg rounded-md border border-emerald-500/40 bg-emerald-950/50 px-3 py-2 text-[11px] text-emerald-200 flex flex-wrap items-center justify-between gap-2"
+              >
+                <span className="leading-snug">{feedbackSaved.summary}</span>
+                <button
+                  type="button"
+                  onClick={onGoToLogs}
+                  className="font-semibold text-emerald-300 hover:text-white underline whitespace-nowrap"
+                >
+                  Lihat di Log
                 </button>
               </div>
             )}

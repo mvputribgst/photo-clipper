@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.12.0');
+  assert.equal(EXTENSION_VERSION, '1.13.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.ok(manifest.permissions.includes('offscreen'), 'offscreen permission required for MV3 offline OCR worker');
   assert.ok(
@@ -57,6 +57,10 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(contentJs.includes('refineCropBoxOnOriginalRGBA'), 'content.js must run Pillar 1 pre-drag clean-image boundary snapping');
   assert.ok(contentJs.includes('measureActualCropAgainstOriginalRGBA'), 'content.js must run Pillar 2 NCC post-drag reference registration');
   assert.ok(contentJs.includes('ncc_aligned_stop'), 'content.js must stop immediately without Pass 2 when NCC confirms alignment');
+  assert.ok(contentJs.includes('openFeedbackCorrectionBar'), 'content.js must include Dislike manual crop correction bar');
+  assert.ok(contentJs.includes('measureUserCorrectedCropInGooglePhotos'), 'content.js must measure user-corrected crop via NCC');
+  assert.ok(cropEngineJs.includes('computeCropFeedbackAnalysis'), 'crop-engine.js must export computeCropFeedbackAnalysis');
+  assert.ok(cropEngineJs.includes('renderComparisonThumbnailDataUrl'), 'crop-engine.js must export renderComparisonThumbnailDataUrl');
   assert.ok(!contentJs.includes('buildOutsideBoostedVisionCanvas'), 'content.js must NOT use the 1.78x gamma outside booster that caused Stage 2 false positives');
   assert.ok(contentJs.includes('inspectCropInsideAndOutsideRGBA'), 'content.js must retain conservative dual-zone fallback');
   assert.ok(contentJs.includes('captureAndInspectCropDualZone'), 'content.js must capture expanded inside+outside region when NCC falls back');
@@ -229,6 +233,23 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
       intendedBox: { x: number; y: number; width: number; height: number },
       opts?: { insetNorm?: { left: number; top: number; right: number; bottom: number } },
     ) => { matched: boolean; aligned: boolean; ncc: number; edgeAdjustments: { left: number; top: number; right: number; bottom: number } };
+    computeCropFeedbackAnalysis: (params: {
+      extensionBox: { x: number; y: number; width: number; height: number };
+      userBox: { x: number; y: number; width: number; height: number };
+      origRgba?: Uint8ClampedArray;
+      origWidth?: number;
+      origHeight?: number;
+      stageTrace?: Record<string, unknown>;
+      userTags?: string[];
+      userNote?: string;
+    }) => {
+      deltas: { topPct: number; bottomPct: number };
+      iou: number;
+      patterns: string[];
+      stageBlame: { culprit: string };
+      changedStripStats: Array<{ edge: string; action: string }>;
+      summary: string;
+    };
   };
 
   // 1. Simulate 300x200 black Google Photos editor stage with 100x200 portrait screenshot centered at x=100..199
@@ -487,6 +508,26 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
   assert.equal(vmNcc.aligned, true);
   assert.ok(vmNcc.ncc >= 0.95);
   assert.deepEqual({ ...vmNcc.edgeAdjustments }, { left: 0, top: 0, right: 0, bottom: 0 });
+
+  // 11. Verify computeCropFeedbackAnalysis inside VM crop-engine.js
+  const vmFeedback = engine.computeCropFeedbackAnalysis({
+    extensionBox: { x: 0, y: 52 / SH, width: 1, height: 240 / SH },
+    userBox: { x: 0, y: 64 / SH, width: 1, height: 240 / SH },
+    origRgba: shot,
+    origWidth: SW,
+    origHeight: SH,
+    stageTrace: {
+      rawDetectionBox: { x: 0, y: 52 / SH, width: 1, height: 240 / SH },
+      pass1ActualBox: { x: 0, y: 52 / SH, width: 1, height: 240 / SH },
+    },
+    userTags: ['vertical_shift'],
+    userNote: 'Atas masih putih, bawah sedikit kepotong',
+  });
+  assert.equal(vmFeedback.deltas.topPct, 3);
+  assert.equal(vmFeedback.deltas.bottomPct, -3);
+  assert.ok(vmFeedback.patterns.includes('vertical_shift_down'));
+  assert.equal(vmFeedback.stageBlame.culprit, 'initial_detection');
+  assert.equal(vmFeedback.changedStripStats.length, 2);
 });
 
 test('sanitizeExtensionApiUrl blocks unsafe protocols and accepts https or localhost', () => {

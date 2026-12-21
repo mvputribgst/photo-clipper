@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
-import { Copy, Download, Search, Trash2, Check, FileText, Upload } from 'lucide-react';
+import { Copy, Download, Search, Trash2, Check, FileText, Upload, ThumbsDown } from 'lucide-react';
 import type { ActivityLogEntry, LogLevel } from '../types';
-import { filterLogs, formatLogTime } from '../utils/logger';
+import { filterLogs, formatLogTime, type LogFilterKey } from '../utils/logger';
+import { CROP_FEEDBACK_TAGS, type CropFeedbackReport } from '../utils/cropFeedback';
 
 interface DebugLogViewProps {
   logs: ActivityLogEntry[];
@@ -12,13 +13,31 @@ interface DebugLogViewProps {
   onImportLogsJson: (rawJson: string, fileName: string) => { ok: boolean; message: string };
 }
 
-const LEVEL_FILTERS: Array<{ value: LogLevel | 'ALL'; label: string }> = [
+const LEVEL_FILTERS: Array<{ value: LogFilterKey; label: string }> = [
   { value: 'ALL', label: 'Semua' },
+  { value: 'FEEDBACK', label: 'Umpan Balik' },
   { value: 'STEP', label: 'Langkah' },
   { value: 'SUCCESS', label: 'Sukses' },
   { value: 'WARN', label: 'Peringatan' },
   { value: 'ERROR', label: 'Gagal' },
 ];
+
+const TAG_LABEL_MAP = new Map(CROP_FEEDBACK_TAGS.map((t) => [t.id, t.label]));
+
+const BLAME_LABEL_MAP: Record<string, string> = {
+  minimal_change: 'Hampir identik',
+  initial_detection: 'Deteksi awal',
+  ratio_snap: 'Snap rasio standar',
+  pre_drag_snap: 'Pre-drag snap',
+  drag_calibration: 'Kalibrasi drag',
+  pass2_verification: 'Verifikasi Pass 2',
+  unknown: 'Crop akhir',
+};
+
+function formatSignedPct(val: number): string {
+  const sign = val > 0 ? '+' : '';
+  return `${sign}${val.toFixed(1)}%`;
+}
 
 export function DebugLogView({
   logs,
@@ -28,7 +47,7 @@ export function DebugLogView({
   onClearLogs,
   onImportLogsJson,
 }: DebugLogViewProps) {
-  const [levelFilter, setLevelFilter] = useState<LogLevel | 'ALL'>('ALL');
+  const [levelFilter, setLevelFilter] = useState<LogFilterKey>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [copied, setCopied] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{ ok: boolean; message: string } | null>(null);
@@ -38,6 +57,7 @@ export function DebugLogView({
   const errorCount = logs.filter((l) => l.level === 'ERROR').length;
   const successCount = logs.filter((l) => l.level === 'SUCCESS').length;
   const warnCount = logs.filter((l) => l.level === 'WARN').length;
+  const feedbackCount = logs.filter((l) => l.stage === 'FEEDBACK').length;
 
   const levelColorClass = (level: LogLevel): string => {
     switch (level) {
@@ -65,6 +85,8 @@ export function DebugLogView({
             </h1>
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
               <span>Total: <strong className="text-slate-900 dark:text-slate-100 font-mono">{logs.length}</strong></span>
+              <span aria-hidden="true">·</span>
+              <span>Umpan Balik: <strong className="text-rose-600 dark:text-rose-400 font-mono">{feedbackCount}</strong></span>
               <span aria-hidden="true">·</span>
               <span>Sukses: <strong className="text-emerald-700 dark:text-emerald-400 font-mono">{successCount}</strong></span>
               <span aria-hidden="true">·</span>
@@ -184,6 +206,7 @@ export function DebugLogView({
                 }`}
               >
                 {f.label}
+                {f.value === 'FEEDBACK' && feedbackCount > 0 ? ` (${feedbackCount})` : ''}
               </button>
             ))}
           </div>
@@ -228,42 +251,157 @@ export function DebugLogView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                {visibleLogs.map((entry) => (
-                  <tr
-                    key={entry.id}
-                    className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/50 ${
-                      entry.level === 'ERROR' ? 'bg-red-50/40 dark:bg-red-950/30' : ''
-                    }`}
-                  >
-                    <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap align-top">
-                      {formatLogTime(entry.timestamp)}
-                    </td>
-                    <td className={`py-2.5 px-3 font-mono whitespace-nowrap align-top ${levelColorClass(entry.level)}`}>
-                      {entry.level}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap align-top">
-                      {entry.stage}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200 align-top">
-                      <div className="leading-relaxed">
-                        {entry.errorCode && (
-                          <span className="font-mono text-red-700 dark:text-red-400 font-semibold mr-1.5">
-                            [{entry.errorCode}]
-                          </span>
-                        )}
-                        <span>{entry.message}</span>
-                      </div>
-                      {entry.details && Object.keys(entry.details).length > 0 && (
-                        <div className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400 break-all">
-                          {JSON.stringify(entry.details)}
+                {visibleLogs.map((entry) => {
+                  const isFeedback = entry.stage === 'FEEDBACK';
+                  const feedbackReport = isFeedback
+                    ? (entry.details?.feedback as CropFeedbackReport | undefined)
+                    : undefined;
+                  const comparisonThumb =
+                    isFeedback && typeof entry.details?.comparisonThumbDataUrl === 'string'
+                      ? entry.details.comparisonThumbDataUrl
+                      : null;
+                  const displayDetails = entry.details
+                    ? Object.fromEntries(
+                        Object.entries(entry.details).filter(([k]) => k !== 'comparisonThumbDataUrl'),
+                      )
+                    : null;
+
+                  return (
+                    <tr
+                      key={entry.id}
+                      className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/50 ${
+                        entry.level === 'ERROR'
+                          ? 'bg-red-50/40 dark:bg-red-950/30'
+                          : isFeedback
+                            ? 'bg-rose-50/35 dark:bg-rose-950/20'
+                            : ''
+                      }`}
+                    >
+                      <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap align-top">
+                        {formatLogTime(entry.timestamp)}
+                      </td>
+                      <td className={`py-2.5 px-3 font-mono whitespace-nowrap align-top ${levelColorClass(entry.level)}`}>
+                        {entry.level}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap align-top">
+                        <span className="inline-flex items-center gap-1">
+                          {isFeedback && <ThumbsDown className="h-3 w-3 text-rose-500" aria-hidden="true" />}
+                          <span>{entry.stage}</span>
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200 align-top">
+                        <div className="leading-relaxed">
+                          {entry.errorCode && (
+                            <span className="font-mono text-red-700 dark:text-red-400 font-semibold mr-1.5">
+                              [{entry.errorCode}]
+                            </span>
+                          )}
+                          <span>{entry.message}</span>
                         </div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 dark:text-slate-400 text-right whitespace-nowrap align-top">
-                      {typeof entry.durationMs === 'number' ? `${entry.durationMs} ms` : '—'}
-                    </td>
-                  </tr>
-                ))}
+
+                        {/* Rich Visual Diff Card for User Dislike Feedback Entries */}
+                        {feedbackReport && (
+                          <div
+                            data-testid="feedback-log-card"
+                            className="mt-2.5 rounded-md border border-rose-200/80 dark:border-rose-900/70 bg-white dark:bg-slate-900/90 p-3 flex flex-col sm:flex-row gap-3.5"
+                          >
+                            {comparisonThumb && (
+                              <div className="shrink-0">
+                                <img
+                                  src={comparisonThumb}
+                                  alt="Perbandingan crop ekstensi (merah) vs koreksi user (hijau)"
+                                  className="w-28 h-auto rounded border border-slate-200 dark:border-slate-700 bg-slate-950"
+                                />
+                              </div>
+                            )}
+
+                            <div className="flex-1 min-w-0 space-y-2">
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums">
+                                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                  IoU: {(feedbackReport.iou * 100).toFixed(1)}%
+                                </span>
+                                <span className="text-slate-600 dark:text-slate-300">
+                                  Atas {formatSignedPct(feedbackReport.deltas.topPct)}
+                                </span>
+                                <span className="text-slate-600 dark:text-slate-300">
+                                  Bawah {formatSignedPct(feedbackReport.deltas.bottomPct)}
+                                </span>
+                                <span className="text-slate-600 dark:text-slate-300">
+                                  Kiri {formatSignedPct(feedbackReport.deltas.leftPct)}
+                                </span>
+                                <span className="text-slate-600 dark:text-slate-300">
+                                  Kanan {formatSignedPct(feedbackReport.deltas.rightPct)}
+                                </span>
+                                {typeof feedbackReport.userNccScore === 'number' && (
+                                  <span className="text-emerald-700 dark:text-emerald-400">
+                                    NCC {(feedbackReport.userNccScore * 100).toFixed(1)}%
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="text-[11px] text-slate-700 dark:text-slate-300">
+                                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                  Sumber dugaan: {BLAME_LABEL_MAP[feedbackReport.stageBlame.culprit] ?? feedbackReport.stageBlame.culprit}
+                                </span>
+                                {' — '}
+                                <span>{feedbackReport.stageBlame.reason}</span>
+                              </div>
+
+                              {(feedbackReport.userTags.length > 0 || feedbackReport.userNote) && (
+                                <div className="text-[11px] text-slate-600 dark:text-slate-400 space-y-1">
+                                  {feedbackReport.userTags.length > 0 && (
+                                    <div>
+                                      <span className="font-medium text-slate-700 dark:text-slate-300">Tag user: </span>
+                                      {feedbackReport.userTags
+                                        .map((t) => TAG_LABEL_MAP.get(t) ?? t)
+                                        .join(', ')}
+                                    </div>
+                                  )}
+                                  {feedbackReport.userNote && (
+                                    <div>
+                                      <span className="font-medium text-slate-700 dark:text-slate-300">Catatan: </span>
+                                      &ldquo;{feedbackReport.userNote}&rdquo;
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {feedbackReport.changedStripStats.length > 0 && (
+                                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 space-y-0.5">
+                                  {feedbackReport.changedStripStats.map((st, idx) => (
+                                    <div key={`${st.edge}-${idx}`}>
+                                      [{st.edge}] {st.action === 'user_removed_ui' ? 'dibuang' : 'dipulihkan'} ({formatSignedPct(st.deltaPct)}) · RGB({st.meanRgb.join(',')}) · luma {st.meanLuma}±{st.lumaStd} · grad {st.meanGradient}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {displayDetails && Object.keys(displayDetails).length > 0 && (
+                          isFeedback ? (
+                            <details className="mt-1.5">
+                              <summary className="cursor-pointer text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200">
+                                Tampilkan detail JSON lengkap
+                              </summary>
+                              <pre className="mt-1 p-2 rounded bg-slate-50 dark:bg-slate-950 font-mono text-[10px] text-slate-600 dark:text-slate-400 overflow-x-auto max-h-48">
+                                {JSON.stringify(displayDetails, null, 2)}
+                              </pre>
+                            </details>
+                          ) : (
+                            <div className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400 break-all">
+                              {JSON.stringify(displayDetails)}
+                            </div>
+                          )
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 dark:text-slate-400 text-right whitespace-nowrap align-top">
+                        {typeof entry.durationMs === 'number' ? `${entry.durationMs} ms` : '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -272,3 +410,4 @@ export function DebugLogView({
     </div>
   );
 }
+

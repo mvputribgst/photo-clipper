@@ -29,6 +29,12 @@ import type {
 } from './types';
 import { SAMPLE_SCREENSHOTS } from './data/samples';
 import { detectPhotoBoundsFromRGBA, refineCropBoxOnOriginalRGBA } from './utils/cropEngine';
+import {
+  computeCropFeedbackAnalysis,
+  renderComparisonThumbnailDataUrl,
+  type CropFeedbackTag,
+  type CropStageTrace,
+} from './utils/cropFeedback';
 import { parsePlatformHintFromFileName } from './utils/filenameHint';
 import { detectUsernameLocallyFromCanvas } from './utils/localOcrBrowser';
 import {
@@ -136,6 +142,17 @@ export default function App() {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const runCounterRef = useRef(0);
+  const lastRunTraceRef = useRef<{
+    stageTrace: CropStageTrace;
+    origBgRgb?: [number, number, number];
+    theme?: 'dark' | 'light';
+    mode: WorkflowMode;
+    fileName: string;
+    sourceApp?: string;
+    platform?: string;
+    engine: DetectionEngine;
+    confidence?: number;
+  } | null>(null);
 
   // Sync theme mode with <html class="dark"> and system preference listener
   useEffect(() => {
@@ -481,16 +498,22 @@ export default function App() {
             return;
           }
 
+          let rawDetectedBox: CropBox | null = null;
           let resolvedBox: CropBox | null = null;
           if (json.cropBox) {
             const boxCheck = validateCropBox(json.cropBox);
-            if (boxCheck.valid) resolvedBox = boxCheck.clamped;
+            if (boxCheck.valid) {
+              rawDetectedBox = { ...boxCheck.clamped };
+              resolvedBox = boxCheck.clamped;
+            }
           }
           if (!resolvedBox && !json.alreadyClean && mode !== 'describe_only') {
             resolvedBox = runLocalPixelFallback();
+            if (resolvedBox) rawDetectedBox = { ...resolvedBox };
           }
 
           // Pillar 1: Pre-drag clean-image boundary snapping on the original canvas RGBA
+          let afterPreSnapBox: CropBox | null = null;
           if (resolvedBox && mode !== 'describe_only') {
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             if (ctx) {
@@ -498,11 +521,12 @@ export default function App() {
               const preSnap = refineCropBoxOnOriginalRGBA(imgData.data, canvas.width, canvas.height, resolvedBox);
               if (preSnap.refined) {
                 resolvedBox = preSnap.cropBox;
+                afterPreSnapBox = { ...preSnap.cropBox };
                 addLog({
                   level: 'STEP',
                   stage: 'DETECT',
                   message: preSnap.reasoning,
-                  details: { snappedEdges: preSnap.snappedEdges, commentPillSnapped: preSnap.commentPillSnapped },
+                  details: { snappedEdges: preSnap.snappedEdges, commentPillSnapped: preSnap.commentPillSnapped, deltas: preSnap.deltas },
                 });
               }
             }
@@ -516,6 +540,22 @@ export default function App() {
             json.platform === 'tinder'
               ? json.platform
               : 'unknown';
+
+          lastRunTraceRef.current = {
+            stageTrace: {
+              rawGeminiBox: rawDetectedBox,
+              rawDetectionBox: rawDetectedBox,
+              afterPreSnapBox: afterPreSnapBox ?? resolvedBox,
+              finalTargetBox: resolvedBox ?? FULL_FRAME_BOX,
+              pass1ActualBox: resolvedBox ?? FULL_FRAME_BOX,
+            },
+            mode,
+            fileName: activeFileName,
+            sourceApp: fileNameHint?.appLabel || resolvedPlatform,
+            platform: resolvedPlatform,
+            engine: 'gemini',
+            confidence: json.confidence ?? 0.92,
+          };
 
           detection = {
             platform: resolvedPlatform,
@@ -558,21 +598,42 @@ export default function App() {
         }
 
         const boxCheck = validateCropBox(localScan.cropBox);
-        let resolvedLocalBox = boxCheck.valid ? boxCheck.clamped : FULL_FRAME_BOX;
+        const rawLocalBox = boxCheck.valid ? { ...boxCheck.clamped } : FULL_FRAME_BOX;
+        let resolvedLocalBox = rawLocalBox;
+        let afterPreSnapLocalBox: CropBox | null = null;
         if (boxCheck.valid && mode !== 'describe_only') {
           const preSnap = refineCropBoxOnOriginalRGBA(imgData.data, canvas.width, canvas.height, resolvedLocalBox, {
             origBgRgb: localScan.bgRgb,
           });
           if (preSnap.refined) {
             resolvedLocalBox = preSnap.cropBox;
+            afterPreSnapLocalBox = { ...preSnap.cropBox };
             addLog({
               level: 'STEP',
               stage: 'DETECT',
               message: preSnap.reasoning,
-              details: { snappedEdges: preSnap.snappedEdges, commentPillSnapped: preSnap.commentPillSnapped },
+              details: { snappedEdges: preSnap.snappedEdges, commentPillSnapped: preSnap.commentPillSnapped, deltas: preSnap.deltas },
             });
           }
         }
+
+        lastRunTraceRef.current = {
+          stageTrace: {
+            rawLocalBox,
+            rawDetectionBox: rawLocalBox,
+            afterPreSnapBox: afterPreSnapLocalBox ?? resolvedLocalBox,
+            finalTargetBox: resolvedLocalBox,
+            pass1ActualBox: resolvedLocalBox,
+          },
+          origBgRgb: localScan.bgRgb,
+          theme: localScan.theme,
+          mode,
+          fileName: activeFileName,
+          sourceApp: fileNameHint?.appLabel || (uploadedImageUrl ? 'unknown' : selectedSample.platform),
+          platform: uploadedImageUrl ? 'unknown' : selectedSample.platform,
+          engine: 'local',
+          confidence: localScan.confidence,
+        };
 
         if (mode === 'crop_only') {
           detection = {
@@ -690,6 +751,12 @@ export default function App() {
         details: {
           engine: detection.engineUsed,
           mode,
+          fileName: activeFileName,
+          fileNameHint: fileNameHint ?? undefined,
+          dimensions: { width: canvas.width, height: canvas.height },
+          theme: detection.theme,
+          origBgRgb: lastRunTraceRef.current?.origBgRgb,
+          stageTrace: lastRunTraceRef.current?.stageTrace,
           cropBox: detection.cropBox,
           confidence: detection.confidence,
         },
@@ -795,6 +862,77 @@ export default function App() {
       });
     },
     [detectionEngine, failureInjection, selectedSample, uploadedImageUrl, uploadedFileName, addLog],
+  );
+
+  const handleSubmitCropFeedback = useCallback(
+    (payload: {
+      extensionBox: CropBox;
+      userBox: CropBox;
+      tags: CropFeedbackTag[];
+      note: string;
+      canvas: HTMLCanvasElement | null;
+    }) => {
+      const canvas = payload.canvas ?? canvasRef.current;
+      let rgba: Uint8ClampedArray | null = null;
+      let width = 0;
+      let height = 0;
+      let comparisonThumbDataUrl: string | null = null;
+
+      if (canvas && canvas.width >= 32 && canvas.height >= 32) {
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (ctx) {
+          rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          width = canvas.width;
+          height = canvas.height;
+        }
+        comparisonThumbDataUrl = renderComparisonThumbnailDataUrl(
+          canvas,
+          payload.extensionBox,
+          payload.userBox,
+          220,
+        );
+      }
+
+      const traceInfo = lastRunTraceRef.current;
+      const report = computeCropFeedbackAnalysis({
+        extensionBox: payload.extensionBox,
+        userBox: payload.userBox,
+        stageTrace: traceInfo?.stageTrace,
+        origRgba: rgba,
+        origWidth: width,
+        origHeight: height,
+        userTags: payload.tags,
+        userNote: payload.note,
+        context: {
+          fileName: traceInfo?.fileName ?? uploadedFileName ?? selectedSample.fileName,
+          sourceApp: traceInfo?.sourceApp,
+          platform: lastDetection?.platform ?? traceInfo?.platform ?? selectedSample.platform,
+          engine: lastDetection?.engineUsed ?? traceInfo?.engine ?? detectionEngine,
+          mode: traceInfo?.mode,
+          confidence: lastDetection?.confidence ?? traceInfo?.confidence,
+          theme: lastDetection?.theme ?? traceInfo?.theme,
+          origBgRgb: traceInfo?.origBgRgb,
+          imageWidth: width || undefined,
+          imageHeight: height || undefined,
+        },
+      });
+
+      addLog({
+        level: 'WARN',
+        stage: 'FEEDBACK',
+        message: report.summary,
+        details: {
+          feedback: report,
+          ...(comparisonThumbDataUrl ? { comparisonThumbDataUrl } : {}),
+        },
+      });
+
+      return {
+        summary: report.summary,
+        iouPct: Number((report.iou * 100).toFixed(1)),
+      };
+    },
+    [addLog, detectionEngine, lastDetection, selectedSample.fileName, selectedSample.platform, uploadedFileName],
   );
 
   // Global custom keyboard shortcut handler
@@ -1230,6 +1368,7 @@ export default function App() {
               descriptionText={descriptionText}
               onChangeDescriptionText={setDescriptionText}
               activeCropBox={activeCropBox}
+              onChangeCropBox={setActiveCropBox}
               cropApplied={cropApplied}
               onApplyCropPreview={() => setCropApplied((v) => !v)}
               lastDetection={lastDetection}
@@ -1238,6 +1377,7 @@ export default function App() {
               cropShortcut={cropShortcut}
               cropOnlyShortcut={cropOnlyShortcut}
               onRunWorkflow={runWorkflow}
+              onSubmitCropFeedback={handleSubmitCropFeedback}
               onReset={handleReset}
               onGoToLogs={() => setActiveTab('logs')}
               onGoToShortcuts={() => setActiveTab('shortcuts')}

@@ -63,6 +63,7 @@ export type LogStage =
   | 'DESCRIPTION'
   | 'CROP_EDITOR'
   | 'CROP_DRAG'
+  | 'FEEDBACK'
   | 'SHORTCUT'
   | 'BADGE'
   | 'EXPORT';

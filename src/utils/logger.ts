@@ -38,14 +38,18 @@ export function formatLogTime(isoString: string): string {
   }
 }
 
+export type LogFilterKey = LogLevel | 'ALL' | 'FEEDBACK';
+
 export function filterLogs(
   logs: ActivityLogEntry[],
-  levelFilter: LogLevel | 'ALL',
+  levelFilter: LogFilterKey,
   searchQuery: string,
 ): ActivityLogEntry[] {
   const q = searchQuery.trim().toLowerCase();
   return logs.filter((entry) => {
-    if (levelFilter !== 'ALL' && entry.level !== levelFilter) {
+    if (levelFilter === 'FEEDBACK') {
+      if (entry.stage !== 'FEEDBACK') return false;
+    } else if (levelFilter !== 'ALL' && entry.level !== levelFilter) {
       return false;
     }
     if (!q) return true;
@@ -54,7 +58,7 @@ export function filterLogs(
       entry.stage,
       entry.level,
       entry.errorCode ?? '',
-      entry.details ? JSON.stringify(entry.details) : '',
+      entry.details ? JSON.stringify({ ...entry.details, comparisonThumbDataUrl: undefined }) : '',
     ]
       .join(' ')
       .toLowerCase();
@@ -66,16 +70,18 @@ export function exportLogsAsJson(
   logs: ActivityLogEntry[],
   meta: Record<string, unknown> = {},
 ): string {
+  const feedbackCount = logs.filter((l) => l.stage === 'FEEDBACK').length;
   return JSON.stringify(
     {
       extension: 'PhotoClipper',
-      version: '1.8.0',
+      version: '1.13.0',
       exportedAt: new Date().toISOString(),
       totalEntries: logs.length,
       summary: {
         errors: logs.filter((l) => l.level === 'ERROR').length,
         warnings: logs.filter((l) => l.level === 'WARN').length,
         successes: logs.filter((l) => l.level === 'SUCCESS').length,
+        feedbacks: feedbackCount,
       },
       environment: meta,
       logs,
@@ -96,7 +102,15 @@ export function exportLogsAsText(logs: ActivityLogEntry[]): string {
   const lines = logs.map((entry) => {
     const dur = typeof entry.durationMs === 'number' ? ` (${entry.durationMs}ms)` : '';
     const err = entry.errorCode ? ` [${entry.errorCode}]` : '';
-    const detailStr = entry.details ? ` | ${JSON.stringify(entry.details)}` : '';
+    const sanitizedDetails = entry.details
+      ? {
+          ...entry.details,
+          ...(typeof entry.details.comparisonThumbDataUrl === 'string'
+            ? { comparisonThumbDataUrl: '[thumbnail-included-in-json]' }
+            : {}),
+        }
+      : undefined;
+    const detailStr = sanitizedDetails ? ` | ${JSON.stringify(sanitizedDetails)}` : '';
     return `[${entry.timestamp}] [${entry.level.padEnd(7)}] [${entry.stage.padEnd(11)}]${err} ${entry.message}${dur}${detailStr}`;
   });
 
@@ -118,7 +132,20 @@ export function loadSavedLogs(): ActivityLogEntry[] {
 export function saveLogs(logs: ActivityLogEntry[]): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LOGS_STORAGE_KEY, JSON.stringify(logs.slice(0, MAX_STORED_LOGS)));
+    // Keep at most 20 comparison thumbnails in localStorage so storage stays fast & lightweight
+    let thumbCount = 0;
+    const capped = logs.slice(0, MAX_STORED_LOGS).map((entry) => {
+      if (entry.details && typeof entry.details.comparisonThumbDataUrl === 'string') {
+        thumbCount += 1;
+        if (thumbCount > 20) {
+          const rest = { ...entry.details };
+          delete rest.comparisonThumbDataUrl;
+          return { ...entry, details: rest };
+        }
+      }
+      return entry;
+    });
+    window.localStorage.setItem(LOGS_STORAGE_KEY, JSON.stringify(capped));
   } catch {
     // ignore storage errors
   }

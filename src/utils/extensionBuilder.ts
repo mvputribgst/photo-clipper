@@ -13,7 +13,7 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.12.0';
+export const EXTENSION_VERSION = '1.13.0';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -147,7 +147,20 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       const store = await chrome.storage.local.get(LOG_KEY);
       const list = Array.isArray(store[LOG_KEY]) ? store[LOG_KEY] : [];
       list.unshift(record);
-      await chrome.storage.local.set({ [LOG_KEY]: list.slice(0, MAX_LOGS) });
+      // Cap stored feedback comparison thumbnails to 20 newest entries to keep chrome.storage.local lightweight
+      let thumbCount = 0;
+      const trimmed = list.slice(0, MAX_LOGS).map((item) => {
+        if (item && item.details && typeof item.details.comparisonThumbDataUrl === 'string') {
+          thumbCount += 1;
+          if (thumbCount > 20) {
+            const copy = Object.assign({}, item.details);
+            delete copy.comparisonThumbDataUrl;
+            return Object.assign({}, item, { details: copy });
+          }
+        }
+        return item;
+      });
+      await chrome.storage.local.set({ [LOG_KEY]: trimmed });
     } catch (err) {
       console.warn('[PhotoClipper] Gagal menyimpan log:', err);
     }
@@ -3139,6 +3152,350 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     };
   }
 
+  /**
+   * Computes exact per-edge deltas, IoU, error patterns, stage blame, and changed-strip pixel forensics
+   * comparing the extension's crop against the user's manually corrected crop.
+   */
+  function computeCropFeedbackAnalysis(params) {
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    const round4 = (v) => Number(v.toFixed(4));
+    const round1 = (v) => Number(v.toFixed(1));
+    const normBox = (b) => {
+      const x = clamp01(b && b.x);
+      const y = clamp01(b && b.y);
+      const right = Math.max(x + 0.01, clamp01((b ? b.x : 0) + (b ? b.width : 1)));
+      const bottom = Math.max(y + 0.01, clamp01((b ? b.y : 0) + (b ? b.height : 1)));
+      return {
+        x: round4(x),
+        y: round4(y),
+        width: round4(Math.min(1 - x, right - x)),
+        height: round4(Math.min(1 - y, bottom - y)),
+      };
+    };
+    const boxIoU = (a, b) => {
+      const iw = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+      const ih = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+      const inter = iw * ih;
+      const union = Math.max(0, a.width * a.height) + Math.max(0, b.width * b.height) - inter;
+      return union <= 1e-6 ? 0 : round4(inter / union);
+    };
+    const maxErrPct = (a, b) => {
+      const dL = Math.abs(a.x - b.x);
+      const dT = Math.abs(a.y - b.y);
+      const dR = Math.abs(a.x + a.width - (b.x + b.width));
+      const dB = Math.abs(a.y + a.height - (b.y + b.height));
+      return round1(Math.max(dL, dT, dR, dB) * 100);
+    };
+
+    const ext = normBox(params.extensionBox);
+    const usr = normBox(params.userBox);
+    const extRight = ext.x + ext.width;
+    const extBottom = ext.y + ext.height;
+    const usrRight = usr.x + usr.width;
+    const usrBottom = usr.y + usr.height;
+
+    const left = round4(usr.x - ext.x);
+    const top = round4(usr.y - ext.y);
+    const right = round4(extRight - usrRight);
+    const bottom = round4(extBottom - usrBottom);
+
+    const leftPct = round1(left * 100);
+    const topPct = round1(top * 100);
+    const rightPct = round1(right * 100);
+    const bottomPct = round1(bottom * 100);
+
+    const centerShiftXPct = round1(((usr.x + usr.width / 2) - (ext.x + ext.width / 2)) * 100);
+    const centerShiftYPct = round1(((usr.y + usr.height / 2) - (ext.y + ext.height / 2)) * 100);
+    const widthDeltaPct = round1((usr.width - ext.width) * 100);
+    const heightDeltaPct = round1((usr.height - ext.height) * 100);
+    const maxEdgeDeltaPct = round1(Math.max(Math.abs(left), Math.abs(top), Math.abs(right), Math.abs(bottom)) * 100);
+
+    const ctxObj = params.context || {};
+    const origW = params.origWidth || ctxObj.imageWidth || 0;
+    const origH = params.origHeight || ctxObj.imageHeight || 0;
+
+    const deltas = {
+      left,
+      top,
+      right,
+      bottom,
+      leftPct,
+      topPct,
+      rightPct,
+      bottomPct,
+      centerShiftXPct,
+      centerShiftYPct,
+      widthDeltaPct,
+      heightDeltaPct,
+      maxEdgeDeltaPct,
+    };
+    if (origW > 0) {
+      deltas.leftPx = Math.round(left * origW);
+      deltas.rightPx = Math.round(right * origW);
+    }
+    if (origH > 0) {
+      deltas.topPx = Math.round(top * origH);
+      deltas.bottomPx = Math.round(bottom * origH);
+    }
+
+    const iou = boxIoU(ext, usr);
+    const patterns = [];
+    const thresh = 0.8;
+    if (maxEdgeDeltaPct < thresh) {
+      patterns.push('minimal_change');
+    } else {
+      if (topPct >= thresh && bottomPct <= -thresh) patterns.push('vertical_shift_down');
+      else if (topPct <= -thresh && bottomPct >= thresh) patterns.push('vertical_shift_up');
+      if (leftPct >= thresh && rightPct <= -thresh) patterns.push('horizontal_shift_right');
+      else if (leftPct <= -thresh && rightPct >= thresh) patterns.push('horizontal_shift_left');
+      if (topPct >= thresh) patterns.push('ui_leaked_top');
+      if (topPct <= -thresh) patterns.push('photo_cut_top');
+      if (bottomPct >= thresh) patterns.push('ui_leaked_bottom');
+      if (bottomPct <= -thresh) patterns.push('photo_cut_bottom');
+      if (leftPct >= thresh) patterns.push('ui_leaked_left');
+      if (leftPct <= -thresh) patterns.push('photo_cut_left');
+      if (rightPct >= thresh) patterns.push('ui_leaked_right');
+      if (rightPct <= -thresh) patterns.push('photo_cut_right');
+    }
+
+    const trace = params.stageTrace || null;
+    const stageErrorsPct = { extensionFinal: maxErrPct(ext, usr) };
+    let stageBlame = {
+      culprit: 'unknown',
+      reason: 'Selisih maksimum ' + maxEdgeDeltaPct + '% terhadap crop akhir ekstensi.',
+      stageErrorsPct,
+    };
+
+    if (maxEdgeDeltaPct < thresh) {
+      stageBlame = {
+        culprit: 'minimal_change',
+        reason: 'Perubahan user sangat kecil (< 0.8%); posisi crop ekstensi sudah hampir identik.',
+        stageErrorsPct,
+      };
+    } else if (trace) {
+      const rawBox = trace.rawDetectionBox || trace.rawGeminiBox || trace.rawLocalBox || null;
+      const ordered = [
+        { key: 'rawDetection', label: 'deteksi awal', box: rawBox, blameKey: 'initial_detection' },
+        { key: 'afterRatioSnap', label: 'snap rasio standar', box: trace.afterRatioSnapBox, blameKey: 'ratio_snap' },
+        { key: 'afterPreSnap', label: 'pre-drag snap gambar asli', box: trace.afterPreSnapBox, blameKey: 'pre_drag_snap' },
+        { key: 'pass1Actual', label: 'drag Pass 1 Google Photos', box: trace.pass1ActualBox, blameKey: 'drag_calibration' },
+        { key: 'pass2Actual', label: 'verifikasi/koreksi Pass 2', box: trace.pass2ActualBox, blameKey: 'pass2_verification' },
+      ];
+      let prevErr = null;
+      let prevLabel = '';
+      let worstJump = 0;
+      let worstBlame = null;
+      let worstReason = '';
+      for (let i = 0; i < ordered.length; i++) {
+        const st = ordered[i];
+        if (!st.box) continue;
+        const err = maxErrPct(normBox(st.box), usr);
+        stageErrorsPct[st.key] = err;
+        if (prevErr !== null) {
+          const jump = err - prevErr;
+          if (jump >= 1.2 && jump > worstJump) {
+            worstJump = jump;
+            worstBlame = st.blameKey;
+            worstReason = 'Tahap "' + st.label + '" memperbesar selisih dari ' + prevErr + '% menjadi ' + err + '% (dibanding ' + prevLabel + ').';
+          }
+        }
+        prevErr = err;
+        prevLabel = st.label;
+      }
+      if (worstBlame) {
+        stageBlame = { culprit: worstBlame, reason: worstReason, stageErrorsPct };
+      } else if (trace.finalTargetBox && trace.pass1ActualBox) {
+        const targetErr = maxErrPct(normBox(trace.finalTargetBox), usr);
+        const p1Err = maxErrPct(normBox(trace.pass1ActualBox), usr);
+        stageErrorsPct.finalTarget = targetErr;
+        if (p1Err - targetErr >= 1.2) {
+          stageBlame = {
+            culprit: 'drag_calibration',
+            reason: 'Target koordinat sudah cukup dekat (' + targetErr + '%), tetapi hasil drag Pass 1 meleset menjadi ' + p1Err + '%.',
+            stageErrorsPct,
+          };
+        } else if (rawBox) {
+          stageBlame = {
+            culprit: 'initial_detection',
+            reason: 'Selisih sudah muncul sejak deteksi awal (' + (stageErrorsPct.rawDetection || maxErrPct(normBox(rawBox), usr)) + '% dibanding koreksi user).',
+            stageErrorsPct,
+          };
+        }
+      } else if (rawBox) {
+        stageBlame = {
+          culprit: 'initial_detection',
+          reason: 'Selisih sudah muncul sejak deteksi awal (' + (stageErrorsPct.rawDetection || maxErrPct(normBox(rawBox), usr)) + '% dibanding koreksi user).',
+          stageErrorsPct,
+        };
+      }
+    }
+
+    const changedStripStats = [];
+    const rgba = params.origRgba;
+    if (rgba && origW >= 32 && origH >= 32 && rgba.length >= origW * origH * 4) {
+      const sampleStrip = (strip, edge, action, deltaPct) => {
+        const x0 = Math.max(0, Math.min(origW - 1, Math.floor(strip.x * origW)));
+        const y0 = Math.max(0, Math.min(origH - 1, Math.floor(strip.y * origH)));
+        const x1 = Math.max(x0 + 1, Math.min(origW, Math.ceil((strip.x + strip.width) * origW)));
+        const y1 = Math.max(y0 + 1, Math.min(origH, Math.ceil((strip.y + strip.height) * origH)));
+        const sw = x1 - x0;
+        const sh = y1 - y0;
+        if (sw < 1 || sh < 1) return null;
+        const stepX = Math.max(1, Math.floor(sw / 48));
+        const stepY = Math.max(1, Math.floor(sh / 24));
+        let sumR = 0, sumG = 0, sumB = 0, sumL = 0, sumL2 = 0, sumSat = 0, sumGrad = 0, whiteCnt = 0, cnt = 0;
+        for (let y = y0; y < y1; y += stepY) {
+          for (let x = x0; x < x1; x += stepX) {
+            const idx = (y * origW + x) * 4;
+            const r = rgba[idx], g = rgba[idx + 1], b = rgba[idx + 2];
+            const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            const sat = Math.max(r, g, b) - Math.min(r, g, b);
+            let grad = 0;
+            if (x + 1 < x1) {
+              const iR = (y * origW + x + 1) * 4;
+              grad += Math.abs(luma - (0.299 * rgba[iR] + 0.587 * rgba[iR + 1] + 0.114 * rgba[iR + 2]));
+            }
+            if (y + 1 < y1) {
+              const iD = ((y + 1) * origW + x) * 4;
+              grad += Math.abs(luma - (0.299 * rgba[iD] + 0.587 * rgba[iD + 1] + 0.114 * rgba[iD + 2]));
+            }
+            sumR += r; sumG += g; sumB += b;
+            sumL += luma; sumL2 += luma * luma;
+            sumSat += sat; sumGrad += grad * 0.5;
+            if (luma >= 205 && sat <= 24) whiteCnt++;
+            cnt++;
+          }
+        }
+        if (cnt === 0) return null;
+        const meanLuma = sumL / cnt;
+        return {
+          edge,
+          action,
+          deltaPct: round1(deltaPct),
+          stripRectNorm: { x: round4(strip.x), y: round4(strip.y), width: round4(strip.width), height: round4(strip.height) },
+          meanRgb: [Math.round(sumR / cnt), Math.round(sumG / cnt), Math.round(sumB / cnt)],
+          meanLuma: round1(meanLuma),
+          lumaStd: round1(Math.sqrt(Math.max(0, sumL2 / cnt - meanLuma * meanLuma))),
+          meanSaturation: round1(sumSat / cnt),
+          meanGradient: round1(sumGrad / cnt),
+          brightWhiteRatio: round4(whiteCnt / cnt),
+          sampleCount: cnt,
+        };
+      };
+
+      const minStrip = 0.006;
+      const xSpanStart = Math.min(ext.x, usr.x);
+      const xSpanEnd = Math.max(extRight, usrRight);
+      const ySpanStart = Math.min(ext.y, usr.y);
+      const ySpanEnd = Math.max(extBottom, usrBottom);
+      if (Math.abs(top) >= minStrip) {
+        const s = sampleStrip({ x: xSpanStart, y: Math.min(ext.y, usr.y), width: Math.max(0.02, xSpanEnd - xSpanStart), height: Math.abs(top) }, 'top', top > 0 ? 'user_removed_ui' : 'user_restored_photo', topPct);
+        if (s) changedStripStats.push(s);
+      }
+      if (Math.abs(bottom) >= minStrip) {
+        const s = sampleStrip({ x: xSpanStart, y: Math.min(extBottom, usrBottom), width: Math.max(0.02, xSpanEnd - xSpanStart), height: Math.abs(bottom) }, 'bottom', bottom > 0 ? 'user_removed_ui' : 'user_restored_photo', bottomPct);
+        if (s) changedStripStats.push(s);
+      }
+      if (Math.abs(left) >= minStrip) {
+        const s = sampleStrip({ x: Math.min(ext.x, usr.x), y: ySpanStart, width: Math.abs(left), height: Math.max(0.02, ySpanEnd - ySpanStart) }, 'left', left > 0 ? 'user_removed_ui' : 'user_restored_photo', leftPct);
+        if (s) changedStripStats.push(s);
+      }
+      if (Math.abs(right) >= minStrip) {
+        const s = sampleStrip({ x: Math.min(extRight, usrRight), y: ySpanStart, width: Math.abs(right), height: Math.max(0.02, ySpanEnd - ySpanStart) }, 'right', right > 0 ? 'user_removed_ui' : 'user_restored_photo', rightPct);
+        if (s) changedStripStats.push(s);
+      }
+    }
+
+    const edgeParts = [];
+    if (Math.abs(topPct) >= thresh) edgeParts.push(topPct > 0 ? 'atas buang UI +' + topPct + '%' : 'atas pulihkan foto ' + topPct + '%');
+    if (Math.abs(bottomPct) >= thresh) edgeParts.push(bottomPct > 0 ? 'bawah buang UI +' + bottomPct + '%' : 'bawah pulihkan foto ' + bottomPct + '%');
+    if (Math.abs(leftPct) >= thresh) edgeParts.push(leftPct > 0 ? 'kiri buang UI +' + leftPct + '%' : 'kiri pulihkan foto ' + leftPct + '%');
+    if (Math.abs(rightPct) >= thresh) edgeParts.push(rightPct > 0 ? 'kanan buang UI +' + rightPct + '%' : 'kanan pulihkan foto ' + rightPct + '%');
+    const shiftLabel = (patterns.includes('vertical_shift_down') || patterns.includes('vertical_shift_up'))
+      ? ' · pola: pergeseran vertikal'
+      : (patterns.includes('horizontal_shift_left') || patterns.includes('horizontal_shift_right'))
+        ? ' · pola: pergeseran horizontal'
+        : '';
+    const blameNames = {
+      minimal_change: 'hampir identik',
+      initial_detection: 'deteksi awal',
+      ratio_snap: 'snap rasio',
+      pre_drag_snap: 'pre-drag snap',
+      drag_calibration: 'kalibrasi drag',
+      pass2_verification: 'verifikasi Pass 2',
+      unknown: 'crop akhir',
+    };
+    const summary = edgeParts.length > 0
+      ? 'Koreksi user (IoU ' + (iou * 100).toFixed(1) + '%): ' + edgeParts.join(', ') + shiftLabel + ' · sumber: ' + (blameNames[stageBlame.culprit] || 'crop akhir') + '.'
+      : 'Umpan balik user dicatat (IoU ' + (iou * 100).toFixed(1) + '%, perubahan tepi < 0.8%).';
+
+    return {
+      extensionBox: ext,
+      userBox: usr,
+      deltas,
+      iou,
+      patterns,
+      stageBlame,
+      stageTrace: trace || undefined,
+      changedStripStats,
+      userTags: Array.isArray(params.userTags) ? params.userTags : [],
+      userNote: String(params.userNote || '').trim().slice(0, 300),
+      userNccScore: typeof params.userNccScore === 'number' ? params.userNccScore : null,
+      context: Object.assign({}, ctxObj, origW > 0 ? { imageWidth: origW } : {}, origH > 0 ? { imageHeight: origH } : {}),
+      summary,
+    };
+  }
+
+  function renderComparisonThumbnailDataUrl(sourceCanvas, extensionBox, userBox, maxWidth) {
+    if (typeof document === 'undefined' || !sourceCanvas || sourceCanvas.width < 16 || sourceCanvas.height < 16) {
+      return null;
+    }
+    try {
+      const limitW = maxWidth || 220;
+      const scale = Math.min(1, limitW / sourceCanvas.width);
+      const tw = Math.max(40, Math.round(sourceCanvas.width * scale));
+      const th = Math.max(40, Math.round(sourceCanvas.height * scale));
+      const headerH = 18;
+      const thumb = document.createElement('canvas');
+      thumb.width = tw;
+      thumb.height = th + headerH;
+      const ctx = thumb.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(0, 0, tw, headerH);
+      ctx.font = 'bold 9px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = '#F87171';
+      ctx.fillText('--- Ekstensi', 6, 12);
+      ctx.fillStyle = '#34D399';
+      ctx.fillText('— User', Math.min(tw - 46, 78), 12);
+      ctx.drawImage(sourceCanvas, 0, headerH, tw, th);
+      ctx.save();
+      ctx.strokeStyle = '#EF4444';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(
+        Math.round(extensionBox.x * tw) + 1,
+        headerH + Math.round(extensionBox.y * th) + 1,
+        Math.max(4, Math.round(extensionBox.width * tw) - 2),
+        Math.max(4, Math.round(extensionBox.height * th) - 2)
+      );
+      ctx.restore();
+      ctx.save();
+      ctx.strokeStyle = '#10B981';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(
+        Math.round(userBox.x * tw) + 1,
+        headerH + Math.round(userBox.y * th) + 1,
+        Math.max(4, Math.round(userBox.width * tw) - 2),
+        Math.max(4, Math.round(userBox.height * th) - 2)
+      );
+      ctx.restore();
+      return thumb.toDataURL('image/jpeg', 0.72);
+    } catch (_err) {
+      return null;
+    }
+  }
+
   globalScope.PhotoClipperEngine = {
     STANDARD_ASPECT_RATIOS,
     detectPhotoBoundsFromRGBA,
@@ -3155,6 +3512,8 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     fuseDualZoneEvaluations,
     refineCropBoxOnOriginalRGBA,
     measureActualCropAgainstOriginalRGBA,
+    computeCropFeedbackAnalysis,
+    renderComparisonThumbnailDataUrl,
     planLocalUsernameRois,
     detectStoriesTrayInStripRGBA,
     parseLocalUsernameFromOcr,
@@ -3844,26 +4203,46 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     };
   }
 
-  function showToast(type, title, detail, recovery) {
+  let lastCropSession = null;
+
+  function showToast(type, title, detail, recovery, options) {
     const existing = document.getElementById('pcgp-toast-root');
     if (existing) existing.remove();
+
+    const opts = options || {};
+    const actions = Array.isArray(opts.actions) ? opts.actions : [];
 
     const root = document.createElement('div');
     root.id = 'pcgp-toast-root';
     root.setAttribute('role', 'status');
     root.style.cssText =
-      'position:fixed;bottom:24px;right:24px;z-index:2147483647;max-width:400px;' +
+      'position:fixed;bottom:24px;right:24px;z-index:2147483647;max-width:410px;' +
       'background:#0F172A;color:#F8FAFC;border:1px solid ' +
       (type === 'error' ? '#DC2626' : type === 'warn' ? '#D97706' : type === 'success' ? '#16A34A' : '#334155') +
       ';border-radius:10px;padding:14px 16px;font-family:system-ui,-apple-system,sans-serif;' +
       'font-size:13px;line-height:1.45;box-shadow:0 12px 32px rgba(0,0,0,0.4);';
 
+    const headerRow = document.createElement('div');
+    headerRow.style.cssText = 'display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:4px;';
+
     const titleEl = document.createElement('div');
     titleEl.style.cssText =
-      'font-weight:600;margin-bottom:4px;color:' +
+      'font-weight:600;color:' +
       (type === 'error' ? '#FCA5A5' : type === 'warn' ? '#FCD34D' : type === 'success' ? '#86EFAC' : '#93C5FD');
     titleEl.textContent = title;
-    root.appendChild(titleEl);
+    headerRow.appendChild(titleEl);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '×';
+    closeBtn.setAttribute('aria-label', 'Tutup notifikasi');
+    closeBtn.style.cssText =
+      'background:transparent;border:none;color:#94A3B8;cursor:pointer;font-size:16px;line-height:1;padding:0 2px;';
+    closeBtn.addEventListener('click', () => {
+      if (root.parentNode) root.remove();
+    });
+    headerRow.appendChild(closeBtn);
+    root.appendChild(headerRow);
 
     if (detail) {
       const detailEl = document.createElement('div');
@@ -3879,10 +4258,298 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       root.appendChild(recEl);
     }
 
+    if (actions.length > 0) {
+      const actionRow = document.createElement('div');
+      actionRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;padding-top:8px;border-top:1px solid #1E293B;';
+      actions.forEach((act) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = act.label;
+        const isDanger = act.variant === 'danger';
+        const isPrimary = act.variant === 'primary';
+        btn.style.cssText =
+          'border-radius:6px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer;' +
+          (isDanger
+            ? 'background:#3B0D16;color:#FDA4AF;border:1px solid #9F1239;'
+            : isPrimary
+              ? 'background:#1A73E8;color:#FFFFFF;border:1px solid #1A73E8;'
+              : 'background:#1E293B;color:#E2E8F0;border:1px solid #334155;');
+        btn.addEventListener('click', () => {
+          if (root.parentNode) root.remove();
+          if (typeof act.onClick === 'function') act.onClick();
+        });
+        actionRow.appendChild(btn);
+      });
+      root.appendChild(actionRow);
+    }
+
     document.body.appendChild(root);
-    setTimeout(() => {
-      if (root.parentNode) root.remove();
-    }, type === 'error' || type === 'warn' ? 10000 : 5500);
+    const defaultDuration = actions.length > 0 ? 16000 : type === 'error' || type === 'warn' ? 10000 : 5500;
+    const duration = typeof opts.durationMs === 'number' ? opts.durationMs : defaultDuration;
+    let hovered = false;
+    root.addEventListener('mouseenter', () => { hovered = true; });
+    root.addEventListener('mouseleave', () => { hovered = false; });
+    const scheduleClose = () => {
+      setTimeout(() => {
+        if (!root.parentNode) return;
+        if (hovered) {
+          scheduleClose();
+          return;
+        }
+        root.remove();
+      }, duration);
+    };
+    scheduleClose();
+  }
+
+  /**
+   * Measures the user's manually adjusted crop frame in Google Photos Edit mode by matching
+   * the live bright interior of the crop box against the pre-edit original photoCanvas via NCC.
+   */
+  async function measureUserCorrectedCropInGooglePhotos(session) {
+    if (!session || !session.origPhotoCanvas) {
+      return { ok: false, error: 'Referensi foto asli sesi ini sudah tidak tersedia.' };
+    }
+    const visualFrame = getCropFrameRect() || session.lastFrameRect;
+    if (!visualFrame || visualFrame.width < 32 || visualFrame.height < 32) {
+      return { ok: false, error: 'Bingkai crop Google Photos tidak terlihat di layar (pastikan editor masih terbuka sebelum klik Simpan).' };
+    }
+
+    const insetPx = Math.max(5, Math.min(10, Math.round(Math.min(visualFrame.width, visualFrame.height) * 0.025)));
+    const innerRect = {
+      left: visualFrame.left + insetPx,
+      top: visualFrame.top + insetPx,
+      width: Math.max(24, visualFrame.width - insetPx * 2),
+      height: Math.max(24, visualFrame.height - insetPx * 2),
+    };
+    const insetNorm = {
+      left: insetPx / Math.max(1, visualFrame.width),
+      top: insetPx / Math.max(1, visualFrame.height),
+      right: insetPx / Math.max(1, visualFrame.width),
+      bottom: insetPx / Math.max(1, visualFrame.height),
+    };
+
+    const postCap = await captureRectCanvas(innerRect);
+    const postCtx = postCap.canvas.getContext('2d', { willReadFrequently: true });
+    const origCtx = session.origPhotoCanvas.getContext('2d', { willReadFrequently: true });
+    const postImgData = postCtx.getImageData(0, 0, postCap.canvas.width, postCap.canvas.height);
+    const origImgData = origCtx.getImageData(0, 0, session.origPhotoCanvas.width, session.origPhotoCanvas.height);
+
+    const reg = window.PhotoClipperEngine.measureActualCropAgainstOriginalRGBA(
+      origImgData.data,
+      session.origPhotoCanvas.width,
+      session.origPhotoCanvas.height,
+      postImgData.data,
+      postCap.canvas.width,
+      postCap.canvas.height,
+      session.extensionActualBox,
+      {
+        insetNorm,
+        alignTolerance: 0.014,
+        minNcc: 0.72,
+        maxSearchMargin: 0.35,
+      }
+    );
+
+    if (!reg || !reg.matched || !reg.actualBox) {
+      return {
+        ok: false,
+        error: 'Posisi crop manual tidak dapat dicocokkan ke gambar asli (NCC ' + (reg && reg.ncc ? (reg.ncc * 100).toFixed(1) + '%' : 'rendah') + '). Pastikan editor crop masih terbuka.',
+        reg,
+      };
+    }
+
+    return {
+      ok: true,
+      userBox: reg.actualBox,
+      ncc: reg.ncc,
+      origImgData,
+      visualFrame,
+    };
+  }
+
+  /**
+   * Opens a compact, non-blocking bottom-right bar after user clicks "👎 Kurang Pas",
+   * guiding them to fix the crop in Google Photos and then measuring & logging the exact diff.
+   */
+  function openFeedbackCorrectionBar(session) {
+    const existing = document.getElementById('pcgp-feedback-bar');
+    if (existing) existing.remove();
+    const toast = document.getElementById('pcgp-toast-root');
+    if (toast) toast.remove();
+
+    if (!session || !session.origPhotoCanvas) {
+      showToast('warn', 'Sesi Crop Tidak Tersedia', 'Jalankan ulang crop terlebih dahulu agar referensi gambar asli tersedia untuk analisis koreksi.');
+      return;
+    }
+
+    const FEEDBACK_TAG_LIST = [
+      { id: 'ui_leaked_top', label: 'UI atas masuk' },
+      { id: 'ui_leaked_bottom', label: 'UI bawah masuk' },
+      { id: 'ui_leaked_sides', label: 'UI samping masuk' },
+      { id: 'photo_cut_top', label: 'Foto atas terpotong' },
+      { id: 'photo_cut_bottom', label: 'Foto bawah terpotong' },
+      { id: 'vertical_shift', label: 'Posisi tergeser' },
+      { id: 'comment_overlay', label: 'Kotak komentar masuk' },
+    ];
+    const selectedTags = new Set();
+
+    const bar = document.createElement('div');
+    bar.id = 'pcgp-feedback-bar';
+    bar.setAttribute('role', 'dialog');
+    bar.setAttribute('aria-label', 'Perbaikan Crop PhotoClipper');
+    bar.style.cssText =
+      'position:fixed;bottom:20px;right:20px;z-index:2147483647;width:360px;max-width:calc(100vw - 32px);' +
+      'background:#0F172A;color:#F8FAFC;border:1px solid #10B981;border-radius:12px;padding:14px 16px;' +
+      'font-family:system-ui,-apple-system,sans-serif;font-size:12px;line-height:1.45;box-shadow:0 16px 38px rgba(0,0,0,0.55);';
+
+    const topRow = document.createElement('div');
+    topRow.style.cssText = 'display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:6px;';
+    const heading = document.createElement('div');
+    heading.style.cssText = 'font-weight:700;font-size:13px;color:#6EE7B7;';
+    heading.textContent = 'Perbaiki Crop di Layar Google Photos';
+    topRow.appendChild(heading);
+
+    const closeX = document.createElement('button');
+    closeX.type = 'button';
+    closeX.textContent = '×';
+    closeX.style.cssText = 'background:transparent;border:none;color:#94A3B8;font-size:16px;cursor:pointer;line-height:1;';
+    closeX.addEventListener('click', () => bar.remove());
+    topRow.appendChild(closeX);
+    bar.appendChild(topRow);
+
+    const desc = document.createElement('div');
+    desc.style.cssText = 'color:#CBD5E1;margin-bottom:10px;';
+    desc.textContent = 'Geser sudut/bingkai crop sampai sesuai (jangan klik Simpan dulu), pilih catatan bila perlu, lalu klik Selesai & Catat.';
+    bar.appendChild(desc);
+
+    const tagWrap = document.createElement('div');
+    tagWrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;';
+    FEEDBACK_TAG_LIST.forEach((tag) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.textContent = tag.label;
+      chip.style.cssText =
+        'border-radius:5px;padding:4px 7px;font-size:11px;font-weight:500;cursor:pointer;' +
+        'background:#1E293B;color:#CBD5E1;border:1px solid #334155;';
+      chip.addEventListener('click', () => {
+        if (selectedTags.has(tag.id)) {
+          selectedTags.delete(tag.id);
+          chip.style.background = '#1E293B';
+          chip.style.color = '#CBD5E1';
+          chip.style.borderColor = '#334155';
+        } else {
+          selectedTags.add(tag.id);
+          chip.style.background = '#3B0D16';
+          chip.style.color = '#FDA4AF';
+          chip.style.borderColor = '#F43F5E';
+        }
+      });
+      tagWrap.appendChild(chip);
+    });
+    bar.appendChild(tagWrap);
+
+    const noteInput = document.createElement('input');
+    noteInput.type = 'text';
+    noteInput.placeholder = 'Catatan singkat (opsional)...';
+    noteInput.style.cssText =
+      'width:100%;box-sizing:border-box;border-radius:6px;border:1px solid #334155;background:#020617;' +
+      'color:#F8FAFC;padding:6px 9px;font-size:12px;margin-bottom:10px;outline:none;';
+    bar.appendChild(noteInput);
+
+    const statusLine = document.createElement('div');
+    statusLine.style.cssText = 'color:#FCA5A5;font-size:11px;margin-bottom:8px;display:none;';
+    bar.appendChild(statusLine);
+
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.textContent = 'Batal';
+    cancelBtn.style.cssText =
+      'border-radius:6px;padding:6px 11px;font-size:12px;font-weight:500;cursor:pointer;' +
+      'background:#1E293B;color:#CBD5E1;border:1px solid #334155;';
+    cancelBtn.addEventListener('click', () => bar.remove());
+
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'button';
+    submitBtn.textContent = 'Selesai & Catat Koreksi';
+    submitBtn.style.cssText =
+      'border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;' +
+      'background:#059669;color:#FFFFFF;border:1px solid #10B981;';
+
+    submitBtn.addEventListener('click', async () => {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Menganalisis...';
+      statusLine.style.display = 'none';
+      try {
+        const measured = await measureUserCorrectedCropInGooglePhotos(session);
+        if (!measured.ok) {
+          statusLine.textContent = measured.error;
+          statusLine.style.display = 'block';
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Selesai & Catat Koreksi';
+          return;
+        }
+
+        const report = window.PhotoClipperEngine.computeCropFeedbackAnalysis({
+          extensionBox: session.extensionActualBox,
+          userBox: measured.userBox,
+          stageTrace: session.stageTrace,
+          origRgba: measured.origImgData.data,
+          origWidth: session.origPhotoCanvas.width,
+          origHeight: session.origPhotoCanvas.height,
+          userTags: Array.from(selectedTags),
+          userNote: noteInput.value || '',
+          userNccScore: measured.ncc,
+          context: session.meta,
+        });
+
+        const comparisonThumbDataUrl = window.PhotoClipperEngine.renderComparisonThumbnailDataUrl
+          ? window.PhotoClipperEngine.renderComparisonThumbnailDataUrl(
+              session.origPhotoCanvas,
+              session.extensionActualBox,
+              measured.userBox,
+              220
+            )
+          : null;
+
+        await window.PhotoClipperLogger.appendLog({
+          runId: session.runId,
+          level: 'WARN',
+          stage: 'FEEDBACK',
+          message: report.summary,
+          details: Object.assign(
+            { feedback: report },
+            comparisonThumbDataUrl ? { comparisonThumbDataUrl } : {}
+          ),
+        });
+
+        bar.remove();
+        showToast(
+          'success',
+          'Koreksi Dicatat ke Log (NCC ' + (measured.ncc * 100).toFixed(1) + '%)',
+          report.summary,
+          'Anda sekarang bisa klik Simpan di Google Photos atau ekspor log (.json).',
+          {
+            actions: [
+              { label: 'Ekspor Log (.json)', variant: 'primary', onClick: () => exportLogsDirectly() },
+            ],
+          }
+        );
+      } catch (err) {
+        statusLine.textContent = 'Gagal menganalisis koreksi: ' + String(err && (err.message || err));
+        statusLine.style.display = 'block';
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Selesai & Catat Koreksi';
+      }
+    });
+
+    btnRow.appendChild(cancelBtn);
+    btnRow.appendChild(submitBtn);
+    bar.appendChild(btnRow);
+    document.body.appendChild(bar);
   }
 
   function isSinglePhotoPage() {
@@ -6303,6 +6970,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       expectedAspect,
       aspectErrorPct,
       snappedRatioInfo,
+      pass1Registration,
+      pass2Registration,
+      finalFrameRect,
       pass2Applied,
       finalVisualClean,
       pass1VisualCheck,
@@ -6856,8 +7526,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
       }
 
+      // Capture raw detection box before ratio-snap & Pillar 1 pre-drag snap for stage-blame telemetry
+      const rawDetectionBoxForTrace = finalCropBox ? { ...finalCropBox } : null;
+
       // Snap detected crop box cleanly to standard Google Photos aspect ratio (16:9, 9:16, 5:4, 4:5, 4:3, 3:4, 3:2, 2:3, 1:1)
       let snappedRatioInfo = null;
+      let afterRatioSnapBoxForTrace = null;
       if (needsCrop && !alreadyCleanPhoto && snapStandardRatio && window.PhotoClipperEngine.snapCropBoxToStandardAspectRatio) {
         const beforeSnapBox = { ...finalCropBox };
         snappedRatioInfo = window.PhotoClipperEngine.snapCropBoxToStandardAspectRatio(
@@ -6867,6 +7541,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         );
         if (snappedRatioInfo.snapped) {
           finalCropBox = snappedRatioInfo.cropBox;
+          afterRatioSnapBoxForTrace = { ...finalCropBox };
           markStep('snap_standard_ratio', {
             matched: snappedRatioInfo.matchedLabel,
             rawAspect: snappedRatioInfo.rawAspect,
@@ -6888,6 +7563,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       // PILLAR 1: Pre-Drag Clean-Image Boundary Snapping directly on un-dimmed photoCanvas BEFORE Edit mode!
       let preDragRefinement = null;
+      let afterPreSnapBoxForTrace = null;
       if (needsCrop && !alreadyCleanPhoto && window.PhotoClipperEngine.refineCropBoxOnOriginalRGBA) {
         const beforePreRefine = { ...finalCropBox };
         preDragRefinement = window.PhotoClipperEngine.refineCropBoxOnOriginalRGBA(
@@ -6899,6 +7575,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         );
         if (preDragRefinement && preDragRefinement.refined) {
           finalCropBox = preDragRefinement.cropBox;
+          afterPreSnapBoxForTrace = { ...finalCropBox };
           markStep('pre_drag_boundary_snap', {
             snappedEdges: preDragRefinement.snappedEdges,
             commentPillSnapped: preDragRefinement.commentPillSnapped,
@@ -7046,6 +7723,58 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const elapsed = Date.now() - startedAt;
       const hadPartialCrop = Boolean(needsCrop && dragResult && dragResult.partialCrop);
 
+      const stageTraceForFeedback = {
+        rawLocalBox: hasUsableLocalBox ? localResult.cropBox : null,
+        rawDetectionBox: rawDetectionBoxForTrace,
+        afterRatioSnapBox: afterRatioSnapBoxForTrace,
+        afterPreSnapBox: afterPreSnapBoxForTrace,
+        finalTargetBox: finalCropBox ? { ...finalCropBox } : null,
+        pass1ActualBox: dragResult && dragResult.pass1Registration && dragResult.pass1Registration.matched
+          ? dragResult.pass1Registration.actualBox
+          : null,
+        pass2ActualBox: dragResult && dragResult.pass2Registration && dragResult.pass2Registration.matched
+          ? dragResult.pass2Registration.actualBox
+          : null,
+      };
+      const extensionActualBox =
+        stageTraceForFeedback.pass2ActualBox ||
+        stageTraceForFeedback.pass1ActualBox ||
+        stageTraceForFeedback.finalTargetBox ||
+        { x: 0, y: 0, width: 1, height: 1 };
+
+      if (needsCrop && dragResult && !dragResult.skippedAlreadyClean && photoCanvas) {
+        lastCropSession = {
+          runId,
+          origPhotoCanvas: photoCanvas,
+          stageTrace: stageTraceForFeedback,
+          extensionActualBox,
+          lastFrameRect: dragResult.finalFrameRect || null,
+          meta: {
+            fileName: pageHint && pageHint.fileName ? pageHint.fileName : undefined,
+            sourceApp,
+            platform: finalPlatform,
+            engine,
+            mode,
+            cropBoxSource,
+            theme: localResult && localResult.theme,
+            origBgRgb: localResult && localResult.bgRgb,
+            imageWidth: photoCanvas.width,
+            imageHeight: photoCanvas.height,
+          },
+        };
+      }
+
+      const dislikeActions =
+        needsCrop && dragResult && !dragResult.skippedAlreadyClean && lastCropSession
+          ? [
+              {
+                label: '👎 Kurang Pas',
+                variant: 'danger',
+                onClick: () => openFeedbackCorrectionBar(lastCropSession),
+              },
+            ]
+          : [];
+
       if (hadPartialCrop) {
         const warnSummary =
           'Sebagian sisi bingkai crop belum bergeser penuh (atas=' +
@@ -7062,13 +7791,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           stage: 'BADGE',
           durationMs: elapsed,
           message: 'Proses selesai dengan peringatan (' + elapsed + 'ms): ' + warnSummary,
-          details: { mode, engine, cropBoxSource, sourceApp, plainPhotoFallback, snappedRatioInfo, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, dragResult, timeline },
+          details: { mode, engine, cropBoxSource, sourceApp, plainPhotoFallback, snappedRatioInfo, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, stageTrace: stageTraceForFeedback, dragResult, timeline },
         });
         showToast(
           'warn',
           'PhotoClipper — Perlu Pemeriksaan',
           warnSummary,
-          'Periksa bingkai di layar atau klik Ekspor Log (.json) untuk diagnosa.'
+          'Periksa bingkai di layar atau klik Kurang Pas untuk mencatat koreksi manual.',
+          { actions: dislikeActions }
         );
         return {
           ok: false,
@@ -7130,10 +7860,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         stage: 'BADGE',
         durationMs: elapsed,
         message: 'Alur "' + mode + '" berhasil & terverifikasi (' + elapsed + 'ms).',
-        details: { mode, engine, cropBoxSource, sourceApp, plainPhotoFallback, alreadyCleanPhoto, snappedRatioInfo, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, dragResult, timeline },
+        details: { mode, engine, cropBoxSource, sourceApp, plainPhotoFallback, alreadyCleanPhoto, snappedRatioInfo, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, stageTrace: stageTraceForFeedback, dragResult, timeline },
       });
 
-      showToast('success', 'PhotoClipper — Selesai', successSummary);
+      showToast('success', 'PhotoClipper — Selesai', successSummary, undefined, { actions: dislikeActions });
 
       setTimeout(() => {
         chrome.runtime.sendMessage({ type: 'SET_BADGE', status: 'idle' });
@@ -7176,6 +7906,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       userAgent: navigator.userAgent,
       settings,
       totalEntries: logs.length,
+      summary: {
+        errors: logs.filter((l) => l && l.level === 'ERROR').length,
+        warnings: logs.filter((l) => l && l.level === 'WARN').length,
+        successes: logs.filter((l) => l && l.level === 'SUCCESS').length,
+        feedbacks: logs.filter((l) => l && l.stage === 'FEEDBACK').length,
+      },
       logs,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
