@@ -13,7 +13,7 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.13.0';
+export const EXTENSION_VERSION = '1.14.0';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -344,30 +344,38 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     const rowTightBgRatio = new Float32Array(height);
     const rowAvgSat = new Float32Array(height);
     const rowAvgGrad = new Float32Array(height);
+    const rowChromaRatio = new Float32Array(height);
+    const rowMidToneRatio = new Float32Array(height);
     const colStep = Math.max(1, Math.floor(width / 120));
     const centerLeft = Math.floor(width * 0.22);
     const centerRight = Math.ceil(width * 0.78);
 
     for (let y = 0; y < height; y++) {
-      let bgHits = 0, tightBgHits = 0, centerBgHits = 0, centerSampled = 0, sampled = 0, gradSum = 0, satSum = 0, prevLuma = -1;
+      let bgHits = 0, tightBgHits = 0, chromaHits = 0, midToneHits = 0, centerBgHits = 0, centerSampled = 0, sampled = 0, gradSum = 0, satSum = 0, prevLuma = -1;
       for (let x = 0; x < width; x += colStep) {
         const i = (y * width + x) * 4;
         const r = data[i], g = data[i + 1], b = data[i + 2];
         const isBg = matchesBg(r, g, b, 42);
+        const isTightBg = matchesBg(r, g, b, 15);
         if (isBg) bgHits++;
-        if (matchesBg(r, g, b, 18)) tightBgHits++;
+        else midToneHits++;
+        if (isTightBg) tightBgHits++;
         if (x >= centerLeft && x <= centerRight) {
           if (isBg) centerBgHits++;
           centerSampled++;
         }
         const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-        satSum += Math.max(r, g, b) - Math.min(r, g, b);
+        const sat = Math.max(r, g, b) - Math.min(r, g, b);
+        satSum += sat;
+        if (!isTightBg && sat >= 16) chromaHits++;
         if (prevLuma >= 0) gradSum += Math.abs(luma - prevLuma);
         prevLuma = luma;
         sampled++;
       }
       const bgRatio = bgHits / Math.max(1, sampled);
       const tightBgRatio = tightBgHits / Math.max(1, sampled);
+      const chromaRatio = chromaHits / Math.max(1, sampled);
+      const midToneRatio = midToneHits / Math.max(1, sampled);
       const centerBgRatio = centerBgHits / Math.max(1, centerSampled);
       const avgGrad = gradSum / Math.max(1, sampled - 1);
       const avgSat = satSum / Math.max(1, sampled);
@@ -375,6 +383,8 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       rowTightBgRatio[y] = tightBgRatio;
       rowAvgSat[y] = avgSat;
       rowAvgGrad[y] = avgGrad;
+      rowChromaRatio[y] = chromaRatio;
+      rowMidToneRatio[y] = midToneRatio;
       if (bgRatio < 0.58 || (bgRatio < 0.72 && avgGrad > 9) || (centerBgRatio < 0.36 && bgRatio < 0.80)) {
         rowIsPhoto[y] = 1;
       }
@@ -408,12 +418,21 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     while (bestStart < bestEnd && rowIsPhoto[bestStart] === 0) bestStart++;
     while (bestEnd > bestStart && rowIsPhoto[bestEnd] === 0) bestEnd--;
 
-    // 3a. Low-contrast similar-color photo edge recovery (e.g. dark vignette photo on dark UI)
-    const maxRecoverPx = Math.max(6, Math.floor(height * 0.075));
-    const isPureFlatUiRow = (ry) => ry < 0 || ry >= height || (rowTightBgRatio[ry] >= 0.86 && rowAvgGrad[ry] < 2.2);
+    // 3a. Low-contrast similar-color photo edge recovery (e.g. dark indoor/night/vignette photo on dark UI)
+    const maxRecoverPx = Math.max(8, Math.floor(height * 0.145));
+    const isPureFlatUiRow = (ry) =>
+      ry < 0 || ry >= height || (rowTightBgRatio[ry] >= 0.86 && rowAvgGrad[ry] < 2.2 && rowChromaRatio[ry] < 0.05);
+    const isFlatDividerRow = (ry) =>
+      ry >= 0 && ry < height && rowAvgGrad[ry] < 0.45 && rowAvgSat[ry] < 3.5 && rowChromaRatio[ry] < 0.02;
     const isSubtlePhotoEdgeRow = (ry) =>
-      ry >= 0 && ry < height && rowTightBgRatio[ry] < 0.74 &&
-      (rowAvgGrad[ry] >= 1.5 || rowAvgSat[ry] >= 6.5 || rowBgRatio[ry] < 0.85);
+      ry >= 0 &&
+      ry < height &&
+      !isPureFlatUiRow(ry) &&
+      !isFlatDividerRow(ry) &&
+      (
+        (rowTightBgRatio[ry] < 0.78 && (rowAvgGrad[ry] >= 1.4 || rowAvgSat[ry] >= 5.5 || rowBgRatio[ry] < 0.86)) ||
+        (rowTightBgRatio[ry] < 0.86 && (rowChromaRatio[ry] >= 0.08 || (rowMidToneRatio[ry] >= 0.12 && rowAvgGrad[ry] >= 1.8)))
+      );
 
     let recoveredTop = 0;
     while (
@@ -2017,11 +2036,14 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     }
 
     let clusters = 0;
+    let oversizedClusters = 0;
+    let bgGapBins = 0;
     let inCluster = false;
     let clusterWidthBins = 0;
     let clusterHasChroma = false;
 
     for (let b = 0; b < bins; b++) {
+      if (binNonBg[b] < 0.28) bgGapBins++;
       const isAvatarBin = binNonBg[b] >= 0.34 && binChroma[b] >= 0.16;
       if (isAvatarBin) {
         if (!inCluster) {
@@ -2033,16 +2055,22 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
           if (binChroma[b] >= 0.18) clusterHasChroma = true;
         }
       } else if (inCluster) {
-        if (clusterWidthBins >= 2 && clusterHasChroma) clusters++;
+        if (clusterWidthBins >= 8) oversizedClusters++;
+        else if (clusterWidthBins >= 2 && clusterHasChroma) clusters++;
         inCluster = false;
         clusterWidthBins = 0;
         clusterHasChroma = false;
       }
     }
-    if (inCluster && clusterWidthBins >= 2 && clusterHasChroma) clusters++;
+    if (inCluster) {
+      if (clusterWidthBins >= 8) oversizedClusters++;
+      else if (clusterWidthBins >= 2 && clusterHasChroma) clusters++;
+    }
 
     const midChromaRatio = Number((midChromaHits / Math.max(1, midSamples)).toFixed(3));
-    const isStoriesTray = clusters >= 3 || (clusters >= 2 && midChromaRatio >= 0.28);
+    const isStoriesTray =
+      (clusters >= 3 && bgGapBins >= 3) ||
+      (clusters >= 2 && oversizedClusters === 0 && bgGapBins >= 4 && midChromaRatio >= 0.3);
 
     return {
       isStoriesTray,
@@ -2050,7 +2078,9 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       midChromaRatio,
       reason: isStoriesTray
         ? 'Terdeteksi ' + clusters + ' lingkaran avatar berwarna sejajar (baris Stories) di atas foto — diabaikan agar tidak salah ambil username.'
-        : 'Strip header sesuai pola avatar tunggal milik postingan.',
+        : oversizedClusters > 0
+          ? 'Strip berisi objek lebar (bukan lingkaran avatar Stories).'
+          : 'Strip header sesuai pola avatar tunggal milik postingan.',
     };
   }
 
@@ -2970,9 +3000,12 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     const keepW = Math.max(0.5, 1 - il - ir);
     const keepH = Math.max(0.5, 1 - it - ib);
 
+    const allowAspectChange = Boolean(opts.allowAspectChange);
     const alignTolerance = typeof opts.alignTolerance === 'number' ? opts.alignTolerance : 0.014;
     const minNcc = typeof opts.minNcc === 'number' ? opts.minNcc : 0.86;
-    const maxSearchMargin = Math.min(0.24, Math.max(0.06, typeof opts.maxSearchMargin === 'number' ? opts.maxSearchMargin : 0.14));
+    const maxSearchMargin = allowAspectChange
+      ? Math.min(0.55, Math.max(0.28, typeof opts.maxSearchMargin === 'number' ? opts.maxSearchMargin : 0.45))
+      : Math.min(0.24, Math.max(0.06, typeof opts.maxSearchMargin === 'number' ? opts.maxSearchMargin : 0.14));
 
     const G = 20;
     const vecLen = G * G * 3;
@@ -3053,17 +3086,150 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     const intendedNcc = evalNcc(expX1, expY1, expX2, expY2);
     let bestX1 = expX1, bestY1 = expY1, bestX2 = expX2, bestY2 = expY2, bestNcc = intendedNcc;
 
+    const targetInteriorRatio = (postW / Math.max(1, postH)) / Math.max(0.05, origW / Math.max(1, origH));
+    const intendedInteriorRatio = expW / Math.max(0.05, expH);
+    const aspectDiverged = Math.abs(targetInteriorRatio / Math.max(0.05, intendedInteriorRatio) - 1) > 0.04;
+
+    if (allowAspectChange || aspectDiverged) {
+      const GC = 10;
+      const coarseLen = GC * GC * 3;
+      const tplCoarse = new Float32Array(coarseLen);
+      let cm = 0, cp = 0;
+      for (let gy = 0; gy < GC; gy++) {
+        const v = (gy + 0.5) / GC;
+        for (let gx = 0; gx < GC; gx++) {
+          const u = (gx + 0.5) / GC;
+          const rgb = sampleBilinearRGB(postInteriorData, postW, postH, u, v);
+          tplCoarse[cp++] = rgb[0]; tplCoarse[cp++] = rgb[1]; tplCoarse[cp++] = rgb[2];
+          cm += rgb[0] + rgb[1] + rgb[2];
+        }
+      }
+      cm /= coarseLen;
+      let cNormSq = 0;
+      for (let i = 0; i < coarseLen; i++) {
+        const d = tplCoarse[i] - cm;
+        tplCoarse[i] = d;
+        cNormSq += d * d;
+      }
+      const cNorm = Math.sqrt(cNormSq);
+      if (cNorm > 1e-3) {
+        for (let i = 0; i < coarseLen; i++) tplCoarse[i] /= cNorm;
+        const candCoarse = new Float32Array(coarseLen);
+        const evalCoarseNcc = (x1, y1, x2, y2) => {
+          const sw = x2 - x1, sh = y2 - y1;
+          if (x1 < -0.01 || y1 < -0.01 || x2 > 1.01 || y2 > 1.01 || sw < 0.08 || sh < 0.08) return -1;
+          let m = 0, q = 0;
+          for (let gy = 0; gy < GC; gy++) {
+            const v = y1 + ((gy + 0.5) / GC) * sh;
+            for (let gx = 0; gx < GC; gx++) {
+              const u = x1 + ((gx + 0.5) / GC) * sw;
+              const rgb = sampleBilinearRGB(origData, origW, origH, u, v);
+              candCoarse[q++] = rgb[0]; candCoarse[q++] = rgb[1]; candCoarse[q++] = rgb[2];
+              m += rgb[0] + rgb[1] + rgb[2];
+            }
+          }
+          m /= coarseLen;
+          let dot = 0, sq = 0;
+          for (let i = 0; i < coarseLen; i++) {
+            const d = candCoarse[i] - m;
+            dot += d * tplCoarse[i];
+            sq += d * d;
+          }
+          return sq < 1e-3 ? -1 : dot / Math.sqrt(sq);
+        };
+
+        const rawCandSw = [
+          expW,
+          keepW,
+          Math.min(keepW, expH * targetInteriorRatio),
+          keepW * 0.94,
+          keepW * 0.86,
+          keepW * 0.78,
+          keepW * 0.68,
+          keepW * 0.56,
+        ];
+        const aspectSizes = [];
+        for (let wi = 0; wi < rawCandSw.length; wi++) {
+          let sw = Math.min(keepW, Math.max(0.12, rawCandSw[wi]));
+          let sh = sw / Math.max(0.05, targetInteriorRatio);
+          if (sh > keepH) {
+            sh = keepH;
+            sw = sh * targetInteriorRatio;
+          }
+          if (sw < 0.12 || sh < 0.12 || sw > 1.005 || sh > 1.005) continue;
+          if (!aspectSizes.some((pair) => Math.abs(pair[0] - sw) < 0.025 && Math.abs(pair[1] - sh) < 0.025)) {
+            aspectSizes.push([sw, sh]);
+          }
+        }
+
+        const topCoarse = [];
+        const pushTop = (score, x1, y1, x2, y2) => {
+          if (score <= 0.45) return;
+          for (let i = 0; i < topCoarse.length; i++) {
+            const t = topCoarse[i];
+            if (Math.abs(t.x1 - x1) < 0.03 && Math.abs(t.y1 - y1) < 0.03 && Math.abs((t.x2 - t.x1) - (x2 - x1)) < 0.04) {
+              if (score > t.score) topCoarse[i] = { score, x1, y1, x2, y2 };
+              return;
+            }
+          }
+          topCoarse.push({ score, x1, y1, x2, y2 });
+          topCoarse.sort((a, b) => b.score - a.score);
+          if (topCoarse.length > 4) topCoarse.length = 4;
+        };
+
+        const scanStep = 0.02;
+        for (let ai = 0; ai < aspectSizes.length; ai++) {
+          const sw = aspectSizes[ai][0];
+          const sh = aspectSizes[ai][1];
+          const minX = allowAspectChange ? 0 : Math.max(0, expX1 - maxSearchMargin);
+          const maxX = allowAspectChange ? Math.max(0, 1 - sw) : Math.min(Math.max(0, 1 - sw), expX1 + maxSearchMargin);
+          const minY = allowAspectChange ? 0 : Math.max(0, expY1 - maxSearchMargin);
+          const maxY = allowAspectChange ? Math.max(0, 1 - sh) : Math.min(Math.max(0, 1 - sh), expY1 + maxSearchMargin);
+
+          const yStops = [];
+          for (let y = minY; y <= maxY + 1e-6; y += scanStep) yStops.push(Math.min(maxY, y));
+          if (yStops.length === 0 || Math.abs(yStops[yStops.length - 1] - maxY) > 0.004) yStops.push(maxY);
+          const xStops = [];
+          for (let x = minX; x <= maxX + 1e-6; x += scanStep) xStops.push(Math.min(maxX, x));
+          if (xStops.length === 0 || Math.abs(xStops[xStops.length - 1] - maxX) > 0.004) xStops.push(maxX);
+          const anchorX = il * (sw / keepW);
+          if (anchorX >= minX && anchorX <= maxX && !xStops.some((v) => Math.abs(v - anchorX) < 0.005)) {
+            xStops.push(anchorX);
+          }
+
+          for (let yi = 0; yi < yStops.length; yi++) {
+            const y1 = yStops[yi];
+            const y2 = y1 + sh;
+            for (let xi = 0; xi < xStops.length; xi++) {
+              const x1 = xStops[xi];
+              const x2 = x1 + sw;
+              pushTop(evalCoarseNcc(x1, y1, x2, y2), x1, y1, x2, y2);
+            }
+          }
+        }
+
+        for (let ti = 0; ti < topCoarse.length; ti++) {
+          const cand = topCoarse[ti];
+          const fullScore = evalNcc(cand.x1, cand.y1, cand.x2, cand.y2);
+          if (fullScore > bestNcc) {
+            bestNcc = fullScore; bestX1 = cand.x1; bestY1 = cand.y1; bestX2 = cand.x2; bestY2 = cand.y2;
+          }
+        }
+      }
+    }
+
     const scaleFactors = [1.0, 0.94, 1.06];
+    const localMargin = Math.min(0.24, maxSearchMargin);
     for (let si = 0; si < scaleFactors.length; si++) {
       const sc = scaleFactors[si];
       const sw = expW * sc, sh = expH * sc;
       const step = sc === 1.0 ? 0.018 : 0.032;
       const cx0 = expX1 + (expW - sw) * 0.5;
       const cy0 = expY1 + (expH - sh) * 0.5;
-      for (let dy = -maxSearchMargin; dy <= maxSearchMargin + 1e-6; dy += step) {
+      for (let dy = -localMargin; dy <= localMargin + 1e-6; dy += step) {
         const y1 = cy0 + dy, y2 = y1 + sh;
         if (y1 < -0.005 || y2 > 1.005) continue;
-        for (let dx = -maxSearchMargin; dx <= maxSearchMargin + 1e-6; dx += step) {
+        for (let dx = -localMargin; dx <= localMargin + 1e-6; dx += step) {
           const x1 = cx0 + dx, x2 = x1 + sw;
           if (x1 < -0.005 || x2 > 1.005) continue;
           const score = evalNcc(x1, y1, x2, y2);
@@ -3074,18 +3240,24 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       }
     }
 
-    const fineSteps = [0.014, 0.006, 0.0025, 0.001];
+    const fineSteps = allowAspectChange ? [0.02, 0.01, 0.004, 0.0015] : [0.014, 0.006, 0.0025, 0.001];
     for (let fi = 0; fi < fineSteps.length; fi++) {
       const s = fineSteps[fi];
       let improved = true, iter = 0;
       while (improved && iter < 8) {
         improved = false;
         iter++;
+        const curW = bestX2 - bestX1;
+        const curH = bestY2 - bestY1;
+        const scaleDx = s * 0.5;
+        const scaleDy = scaleDx * (curH / Math.max(0.05, curW));
         const cands = [
           [bestX1, bestY1 - s, bestX2, bestY2 - s],
           [bestX1, bestY1 + s, bestX2, bestY2 + s],
           [bestX1 - s, bestY1, bestX2 - s, bestY2],
           [bestX1 + s, bestY1, bestX2 + s, bestY2],
+          [bestX1 - scaleDx, bestY1 - scaleDy, bestX2 + scaleDx, bestY2 + scaleDy],
+          [bestX1 + scaleDx, bestY1 + scaleDy, bestX2 - scaleDx, bestY2 - scaleDy],
           [bestX1 - s, bestY1, bestX2, bestY2],
           [bestX1 + s, bestY1, bestX2, bestY2],
           [bestX1, bestY1 - s, bestX2, bestY2],
@@ -3106,7 +3278,7 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       }
     }
 
-    if (intendedNcc >= minNcc && bestNcc - intendedNcc < 0.006) {
+    if (!allowAspectChange && intendedNcc >= minNcc && bestNcc - intendedNcc < 0.006) {
       bestX1 = expX1; bestY1 = expY1; bestX2 = expX2; bestY2 = expY2; bestNcc = intendedNcc;
     }
 
@@ -4347,7 +4519,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         insetNorm,
         alignTolerance: 0.014,
         minNcc: 0.72,
-        maxSearchMargin: 0.35,
+        maxSearchMargin: 0.48,
+        allowAspectChange: true,
       }
     );
 
@@ -8895,6 +9068,20 @@ init();
       </div>
       <div id="msg"></div>
     </div>
+    <div class="panel">
+      <div class="row" style="padding-top:0">
+        <div>
+          <strong>Log Aktivitas &amp; Diagnostik</strong><br />
+          <small id="log-summary" style="color:#64748b">Memuat ringkasan log tersimpan...</small>
+        </div>
+      </div>
+      <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:10px;">
+        <button id="btn-export-logs" class="primary">Ekspor Semua Log (.json)</button>
+        <button id="btn-export-feedback-logs">Ekspor Khusus Umpan Balik (.json)</button>
+        <button id="btn-clear-logs" style="color:#dc2626;border-color:#fecaca;">Hapus Semua Log</button>
+      </div>
+      <div id="log-msg" style="font-size:13px;margin-top:10px;color:#475569;min-height:18px;"></div>
+    </div>
     <script src="options.js"></script>
   </body>
 </html>
@@ -9033,6 +9220,95 @@ document.getElementById('btn-test-api').addEventListener('click', async () => {
 document.getElementById('btn-chrome-shortcuts').addEventListener('click', () => {
   chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
 });
+
+const logSummaryEl = document.getElementById('log-summary');
+const logMsgEl = document.getElementById('log-msg');
+
+async function refreshLogSummary() {
+  const store = await chrome.storage.local.get('photocropper_gp_logs');
+  const logs = Array.isArray(store.photocropper_gp_logs) ? store.photocropper_gp_logs : [];
+  const errors = logs.filter((l) => l && l.level === 'ERROR').length;
+  const feedbacks = logs.filter((l) => l && l.stage === 'FEEDBACK').length;
+  const approxKB = Math.round(JSON.stringify(logs).length / 1024);
+  if (logSummaryEl) {
+    logSummaryEl.textContent =
+      logs.length + ' entri tersimpan (~' + approxKB + ' KB) · ' +
+      feedbacks + ' umpan balik · ' + errors + ' error.';
+  }
+  return logs;
+}
+
+async function downloadLogsFromOptions(feedbackOnly) {
+  const store = await chrome.storage.local.get(['photocropper_gp_logs', 'photocropper_gp_settings']);
+  const allLogs = Array.isArray(store.photocropper_gp_logs) ? store.photocropper_gp_logs : [];
+  let selectedLogs = allLogs;
+  if (feedbackOnly) {
+    const fbRunIds = new Set(
+      allLogs
+        .filter((l) => l && l.stage === 'FEEDBACK' && l.runId)
+        .map((l) => l.runId)
+    );
+    selectedLogs = allLogs.filter(
+      (l) => l && (l.stage === 'FEEDBACK' || (l.runId && fbRunIds.has(l.runId)))
+    );
+  }
+  if (selectedLogs.length === 0) {
+    if (logMsgEl) {
+      logMsgEl.style.color = '#d97706';
+      logMsgEl.textContent = feedbackOnly
+        ? 'Belum ada log umpan balik (Kurang Pas) yang tersimpan.'
+        : 'Belum ada entri log yang tersimpan.';
+    }
+    return;
+  }
+  const payload = {
+    extension: 'PhotoClipper',
+    version: ${JSON.stringify(EXTENSION_VERSION)},
+    exportedAt: new Date().toISOString(),
+    exportScope: feedbackOnly ? 'feedback_runs_only' : 'all',
+    userAgent: navigator.userAgent,
+    settings: store.photocropper_gp_settings || DEFAULT_SETTINGS,
+    totalEntries: selectedLogs.length,
+    summary: {
+      errors: selectedLogs.filter((l) => l && l.level === 'ERROR').length,
+      warnings: selectedLogs.filter((l) => l && l.level === 'WARN').length,
+      successes: selectedLogs.filter((l) => l && l.level === 'SUCCESS').length,
+      feedbacks: selectedLogs.filter((l) => l && l.stage === 'FEEDBACK').length,
+    },
+    logs: selectedLogs,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = feedbackOnly ? 'photoclipper-feedback-logs.json' : 'photoclipper-debug-logs.json';
+  a.click();
+  URL.revokeObjectURL(url);
+  if (logMsgEl) {
+    logMsgEl.style.color = '#16a34a';
+    logMsgEl.textContent =
+      selectedLogs.length + ' entri log berhasil diekspor ke ' + a.download + '.';
+  }
+}
+
+document.getElementById('btn-export-logs').addEventListener('click', () => {
+  downloadLogsFromOptions(false);
+});
+
+document.getElementById('btn-export-feedback-logs').addEventListener('click', () => {
+  downloadLogsFromOptions(true);
+});
+
+document.getElementById('btn-clear-logs').addEventListener('click', async () => {
+  await chrome.storage.local.set({ photocropper_gp_logs: [] });
+  await refreshLogSummary();
+  if (logMsgEl) {
+    logMsgEl.style.color = '#475569';
+    logMsgEl.textContent = 'Semua log lokal berhasil dibersihkan.';
+  }
+});
+
+refreshLogSummary();
 `;
 
   const readmeTxt = `PhotoClipper v${EXTENSION_VERSION} — Panduan Instalasi & Debugging Chrome/Brave

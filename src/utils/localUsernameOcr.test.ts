@@ -289,3 +289,19 @@ test('parseLocalUsernameFromOcr rejects non-Tinder calendar/random text inside c
   ]);
   assert.equal(dateText.found, false);
 });
+
+test('Regression (real log): detectStoriesTrayInStripRGBA does not false-positive on dark photo top with wide subject blob', () => {
+  const width = 280;
+  const height = 56;
+  const bg: [number, number, number] = [8, 8, 8];
+  const buf = new Uint8ClampedArray(width * height * 4);
+  fillRect(buf, width, height, 0, 0, width, height, bg);
+
+  // Left blue mirror reflection (~16% width) + wide right hair/head subject (~42% width = 10 bins >= 8)
+  fillRect(buf, width, height, 26, 2, 72, 48, [48, 92, 175]);
+  fillRect(buf, width, height, 148, 4, 268, 52, [135, 86, 56]);
+
+  const res = detectStoriesTrayInStripRGBA(buf, width, height, bg);
+  assert.equal(res.isStoriesTray, false, `wide photo subject must not be flagged as Stories tray: ${res.reason}`);
+});
+

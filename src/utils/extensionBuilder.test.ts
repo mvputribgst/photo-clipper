@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.13.0');
+  assert.equal(EXTENSION_VERSION, '1.14.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.ok(manifest.permissions.includes('offscreen'), 'offscreen permission required for MV3 offline OCR worker');
   assert.ok(
@@ -59,6 +59,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(contentJs.includes('ncc_aligned_stop'), 'content.js must stop immediately without Pass 2 when NCC confirms alignment');
   assert.ok(contentJs.includes('openFeedbackCorrectionBar'), 'content.js must include Dislike manual crop correction bar');
   assert.ok(contentJs.includes('measureUserCorrectedCropInGooglePhotos'), 'content.js must measure user-corrected crop via NCC');
+  assert.ok(contentJs.includes('allowAspectChange: true'), 'content.js must enable aspect-aware NCC for user-corrected crop measurement');
   assert.ok(cropEngineJs.includes('computeCropFeedbackAnalysis'), 'crop-engine.js must export computeCropFeedbackAnalysis');
   assert.ok(cropEngineJs.includes('renderComparisonThumbnailDataUrl'), 'crop-engine.js must export renderComparisonThumbnailDataUrl');
   assert.ok(!contentJs.includes('buildOutsideBoostedVisionCanvas'), 'content.js must NOT use the 1.78x gamma outside booster that caused Stage 2 false positives');
@@ -106,6 +107,9 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(optionsHtml.includes('auto-copy-desc'), 'options.html must include auto-copy description toggle');
   assert.ok(optionsHtml.includes('snap-standard-ratio'), 'options.html must include standard ratio snap toggle');
   assert.ok(optionsHtml.includes('visual-verify-crop'), 'options.html must include post-crop visual verify toggle');
+  assert.ok(optionsHtml.includes('btn-export-logs'), 'options.html must include Export Logs button');
+  assert.ok(optionsHtml.includes('btn-export-feedback-logs'), 'options.html must include Export Feedback Logs button');
+  assert.ok(optionsHtml.includes('btn-clear-logs'), 'options.html must include Clear Logs button');
 
   const requiredPaths = [
     'background.js',

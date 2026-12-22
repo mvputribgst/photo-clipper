@@ -391,13 +391,18 @@ export function detectStoriesTrayInStripRGBA(
     binChroma[b] = chroma / Math.max(1, n);
   }
 
-  // Count distinct avatar-like clusters (bins with high chromatic/photo content separated by bg gaps)
+  // Count distinct circular avatar-like clusters (2..7 bins wide, separated by clean UI background gaps).
+  // Wide photo objects (>= 8 bins = 33%+ of width, e.g. a person's hair/face/mirror inside the top of a dark photo)
+  // are rejected as oversized blobs rather than Stories avatar circles.
   let clusters = 0;
+  let oversizedClusters = 0;
+  let bgGapBins = 0;
   let inCluster = false;
   let clusterWidthBins = 0;
   let clusterHasChroma = false;
 
   for (let b = 0; b < bins; b++) {
+    if (binNonBg[b] < 0.28) bgGapBins++;
     const isAvatarBin = binNonBg[b] >= 0.34 && binChroma[b] >= 0.16;
     if (isAvatarBin) {
       if (!inCluster) {
@@ -409,7 +414,9 @@ export function detectStoriesTrayInStripRGBA(
         if (binChroma[b] >= 0.18) clusterHasChroma = true;
       }
     } else if (inCluster) {
-      if (clusterWidthBins >= 2 && clusterHasChroma) {
+      if (clusterWidthBins >= 8) {
+        oversizedClusters++;
+      } else if (clusterWidthBins >= 2 && clusterHasChroma) {
         clusters++;
       }
       inCluster = false;
@@ -417,13 +424,20 @@ export function detectStoriesTrayInStripRGBA(
       clusterHasChroma = false;
     }
   }
-  if (inCluster && clusterWidthBins >= 2 && clusterHasChroma) {
-    clusters++;
+  if (inCluster) {
+    if (clusterWidthBins >= 8) {
+      oversizedClusters++;
+    } else if (clusterWidthBins >= 2 && clusterHasChroma) {
+      clusters++;
+    }
   }
 
   const midChromaRatio = Number((midChromaHits / Math.max(1, midSamples)).toFixed(3));
-  // Stories tray has >= 3 distinct colorful circular avatars across the width, OR heavy avatar chroma spread across middle bins
-  const isStoriesTray = clusters >= 3 || (clusters >= 2 && midChromaRatio >= 0.28);
+  // Stories tray has >= 3 distinct circular avatars across the width with clean background gaps,
+  // OR 2 compact circular avatars with zero oversized photo blobs, clear background gaps, and strong mid-strip chroma.
+  const isStoriesTray =
+    (clusters >= 3 && bgGapBins >= 3) ||
+    (clusters >= 2 && oversizedClusters === 0 && bgGapBins >= 4 && midChromaRatio >= 0.3);
 
   return {
     isStoriesTray,
@@ -431,7 +445,9 @@ export function detectStoriesTrayInStripRGBA(
     midChromaRatio,
     reason: isStoriesTray
       ? `Terdeteksi ${clusters} lingkaran avatar berwarna sejajar (baris Stories) di atas foto — diabaikan agar tidak salah ambil username.`
-      : 'Strip header sesuai pola avatar tunggal milik postingan.',
+      : oversizedClusters > 0
+        ? 'Strip berisi objek lebar (bukan lingkaran avatar Stories).'
+        : 'Strip header sesuai pola avatar tunggal milik postingan.',
   };
 }
 

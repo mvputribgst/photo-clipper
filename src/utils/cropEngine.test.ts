@@ -839,4 +839,137 @@ test('Pillar 3 (Do No Harm): fuseDualZoneEvaluations never overrides Vision crop
   assert.deepEqual(fused.edgeAdjustments, { left: 0, top: 0, right: 0, bottom: 0 });
 });
 
+test('Regression (real log): detectPhotoBoundsFromRGBA recovers dark indoor photo top (~9% tall) without crossing into header UI', () => {
+  const W = 280;
+  const H = 623;
+  const bg: [number, number, number] = [8, 8, 8];
+  const data = new Uint8ClampedArray(W * H * 4);
+
+  // Fill entire dark Instagram UI background
+  for (let i = 0; i < W * H; i++) {
+    data[i * 4] = bg[0];
+    data[i * 4 + 1] = bg[1];
+    data[i * 4 + 2] = bg[2];
+    data[i * 4 + 3] = 255;
+  }
+
+  // Simulated "← Post" header bar at y=42..56, followed by pure flat dark padding at y=57..68
+  for (let y = 44; y <= 54; y++) {
+    for (let x = 14; x <= 90; x++) {
+      const idx = (y * W + x) * 4;
+      data[idx] = 210;
+      data[idx + 1] = 210;
+      data[idx + 2] = 210;
+    }
+  }
+
+  // Real photo spans y = 69..462 (0.1108 .. 0.7416)
+  // Upper dark indoor band y = 69..125 (~9% of height): 78% very dark wall near RGB(12,11,10),
+  // plus a blue mirror reflection on the left (x=28..72) and subtle warm hair/head on the right (x=180..248)
+  for (let y = 69; y <= 462; y++) {
+    for (let x = 0; x < W; x++) {
+      const idx = (y * W + x) * 4;
+      if (y <= 125) {
+        if (x >= 28 && x <= 72) {
+          // Blue screen reflection in dark mirror
+          data[idx] = 45;
+          data[idx + 1] = 85;
+          data[idx + 2] = 165;
+        } else if (x >= 180 && x <= 248 && y >= 82) {
+          // Warm dark hair/head
+          data[idx] = 68;
+          data[idx + 1] = 44;
+          data[idx + 2] = 30;
+        } else {
+          // Very dark wall/mirror background (close to RGB 8,8,8!)
+          const grain = ((x * 7 + y * 5) % 9);
+          data[idx] = 11 + grain;
+          data[idx + 1] = 10 + (grain >> 1);
+          data[idx + 2] = 9 + (grain >> 1);
+        }
+      } else {
+        // Brighter main body of photo
+        data[idx] = (70 + ((x * 3 + y * 2) % 150)) & 0xff;
+        data[idx + 1] = (55 + ((x * 5 + y) % 140)) & 0xff;
+        data[idx + 2] = (45 + ((x * 2 + y * 4) % 155)) & 0xff;
+      }
+    }
+  }
+
+  // Caption text below photo at y=476..505 (after 13px pure flat black UI gap)
+  for (let y = 478; y <= 496; y++) {
+    for (let x = 14; x <= 140; x++) {
+      const idx = (y * W + x) * 4;
+      data[idx] = 175;
+      data[idx + 1] = 175;
+      data[idx + 2] = 175;
+    }
+  }
+
+  const res = detectPhotoBoundsFromRGBA(data, W, H);
+  assert.equal(res.isSocialScreenshot, true);
+  assert.ok(res.cropBox.y >= 0.105 && res.cropBox.y <= 0.125, `expected recovered top ~0.111 (not 0.20), got ${res.cropBox.y}`);
+  const bottom = res.cropBox.y + res.cropBox.height;
+  assert.ok(Math.abs(bottom - 463 / H) <= 0.015, `expected bottom ~0.743, got ${bottom}`);
+});
+
+test('Regression (real log): measureActualCropAgainstOriginalRGBA with allowAspectChange accurately measures large single-edge user expansion', () => {
+  const W = 280;
+  const H = 623;
+  // Build textured original photo spanning y=69..462
+  const orig = buildMockScreenshotBuffer(W, H, [8, 8, 8], { yStart: 69, yEnd: 462 });
+
+  // Extension initially cropped too low at top (y=0.1951, h=0.5446 => bottom=0.7397)
+  const extensionBox = { x: 0, y: 0.1951, width: 1, height: 0.5446 };
+  // User manually drags ONLY the top handle up to y=0.111 (height grows +15.4% to 0.6287, bottom & sides unchanged!)
+  const trueUserBox = { x: 0, y: 0.111, width: 1, height: 0.6287 };
+
+  // Google Photos renders the user's new crop box at its new aspect ratio (wider height -> aspect 0.715 instead of 0.824)
+  const frameW = 288;
+  const frameH = 403;
+  const insetPx = 7;
+  const postW = frameW - insetPx * 2;
+  const postH = frameH - insetPx * 2;
+  const insetNorm = {
+    left: insetPx / frameW,
+    top: insetPx / frameH,
+    right: insetPx / frameW,
+    bottom: insetPx / frameH,
+  };
+
+  const post = new Uint8ClampedArray(postW * postH * 4);
+  const sx = trueUserBox.x + insetNorm.left * trueUserBox.width;
+  const sy = trueUserBox.y + insetNorm.top * trueUserBox.height;
+  const sw = trueUserBox.width * (1 - insetNorm.left - insetNorm.right);
+  const sh = trueUserBox.height * (1 - insetNorm.top - insetNorm.bottom);
+  for (let y = 0; y < postH; y++) {
+    const oy = Math.min(H - 1, Math.max(0, Math.round((sy + ((y + 0.5) / postH) * sh) * (H - 1))));
+    for (let x = 0; x < postW; x++) {
+      const ox = Math.min(W - 1, Math.max(0, Math.round((sx + ((x + 0.5) / postW) * sw) * (W - 1))));
+      const oi = (oy * W + ox) * 4;
+      const di = (y * postW + x) * 4;
+      post[di] = orig[oi];
+      post[di + 1] = orig[oi + 1];
+      post[di + 2] = orig[oi + 2];
+      post[di + 3] = 255;
+    }
+  }
+
+  const measured = measureActualCropAgainstOriginalRGBA(orig, W, H, post, postW, postH, extensionBox, {
+    insetNorm,
+    minNcc: 0.72,
+    maxSearchMargin: 0.48,
+    allowAspectChange: true,
+  });
+
+  assert.equal(measured.matched, true);
+  assert.ok(measured.ncc >= 0.95, `expected high aspect-aware NCC >= 0.95 (was 0.725 before fix), got ${measured.ncc}`);
+  assert.ok(Math.abs(measured.actualBox.y - trueUserBox.y) <= 0.012, `expected user y ~0.111, got ${measured.actualBox.y}`);
+  const measuredBottom = measured.actualBox.y + measured.actualBox.height;
+  const trueBottom = trueUserBox.y + trueUserBox.height;
+  assert.ok(Math.abs(measuredBottom - trueBottom) <= 0.012, `expected user bottom ~${trueBottom.toFixed(3)}, got ${measuredBottom.toFixed(3)}`);
+  assert.ok(measured.actualBox.width >= 0.98, `expected full width ~1.0, got ${measured.actualBox.width}`);
+});
+
+
 

@@ -230,12 +230,14 @@ export function detectPhotoBoundsFromRGBA(
     return false;
   };
 
-  // 2. Compute per-row "photo-likeness" + background coverage (full-width & center-band for inset cards) + saturation
+  // 2. Compute per-row "photo-likeness" + background coverage (full-width & center-band for inset cards) + saturation/chroma
   const rowIsPhoto = new Uint8Array(height);
   const rowBgRatio = new Float32Array(height);
   const rowTightBgRatio = new Float32Array(height);
   const rowAvgGrad = new Float32Array(height);
   const rowAvgSat = new Float32Array(height);
+  const rowChromaRatio = new Float32Array(height);
+  const rowMidToneRatio = new Float32Array(height);
   const colStep = Math.max(1, Math.floor(width / 120));
   const centerMinX = Math.floor(width * 0.18);
   const centerMaxX = Math.ceil(width * 0.82);
@@ -243,6 +245,8 @@ export function detectPhotoBoundsFromRGBA(
   for (let y = 0; y < height; y++) {
     let bgMatches = 0;
     let tightBgMatches = 0;
+    let chromaMatches = 0;
+    let midToneMatches = 0;
     let centerBgMatches = 0;
     let centerSampled = 0;
     let centerGradSum = 0;
@@ -259,11 +263,15 @@ export function detectPhotoBoundsFromRGBA(
       const b = data[idx + 2];
 
       const isBg = matchesBg(r, g, b, 42);
+      const isTightBg = matchesBg(r, g, b, 15);
       if (isBg) bgMatches++;
-      if (matchesBg(r, g, b, 15)) tightBgMatches++;
+      else midToneMatches++;
+      if (isTightBg) tightBgMatches++;
 
       const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-      satSum += Math.max(r, g, b) - Math.min(r, g, b);
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      satSum += sat;
+      if (!isTightBg && sat >= 16) chromaMatches++;
       if (prevLuma >= 0) {
         colorDiffSum += Math.abs(luma - prevLuma);
       }
@@ -280,6 +288,8 @@ export function detectPhotoBoundsFromRGBA(
 
     const bgRatio = bgMatches / Math.max(1, sampled);
     const tightBgRatio = tightBgMatches / Math.max(1, sampled);
+    const chromaRatio = chromaMatches / Math.max(1, sampled);
+    const midToneRatio = midToneMatches / Math.max(1, sampled);
     const avgGradient = colorDiffSum / Math.max(1, sampled - 1);
     const avgSat = satSum / Math.max(1, sampled);
     const centerBgRatio = centerBgMatches / Math.max(1, centerSampled);
@@ -289,6 +299,8 @@ export function detectPhotoBoundsFromRGBA(
     rowTightBgRatio[y] = tightBgRatio;
     rowAvgGrad[y] = avgGradient;
     rowAvgSat[y] = avgSat;
+    rowChromaRatio[y] = chromaRatio;
+    rowMidToneRatio[y] = midToneRatio;
 
     // A row belongs to the photo if:
     // - less than 58% of its width is flat UI background, OR
@@ -339,17 +351,25 @@ export function detectPhotoBoundsFromRGBA(
   while (bestStart < bestEnd && rowIsPhoto[bestStart] === 0) bestStart++;
   while (bestEnd > bestStart && rowIsPhoto[bestEnd] === 0) bestEnd--;
 
-  // 3a. Low-contrast similar-color photo edge recovery (e.g. dark vignette photo on dark UI):
-  // Gently walk outward from bestStart/bestEnd while rows are NOT pure flat UI background
-  // (tightBgRatio < 0.78 with subtle texture/color), stopping immediately at the first >=2px exact flat UI band.
-  const maxRecoverPx = Math.max(6, Math.floor(height * 0.075));
+  // 3a. Low-contrast similar-color photo edge recovery (e.g. dark indoor/night/vignette photo on dark UI):
+  // Walk outward up to 14.5% of height while rows carry real dark-photo texture, subtle chroma, or midtone features
+  // (never pure flat UI background), stopping immediately at the first solid flat UI padding strip.
+  const maxRecoverPx = Math.max(8, Math.floor(height * 0.145));
   const isPureFlatUiRow = (y: number): boolean =>
-    y < 0 || y >= height || (rowTightBgRatio[y] >= 0.86 && rowAvgGrad[y] < 2.2);
+    y < 0 ||
+    y >= height ||
+    (rowTightBgRatio[y] >= 0.86 && rowAvgGrad[y] < 2.2 && rowChromaRatio[y] < 0.05);
+  const isFlatDividerRow = (y: number): boolean =>
+    y >= 0 && y < height && rowAvgGrad[y] < 0.45 && rowAvgSat[y] < 3.5 && rowChromaRatio[y] < 0.02;
   const isSubtlePhotoEdgeRow = (y: number): boolean =>
     y >= 0 &&
     y < height &&
-    rowTightBgRatio[y] < 0.74 &&
-    (rowAvgGrad[y] >= 1.5 || rowAvgSat[y] >= 6.5 || rowBgRatio[y] < 0.85);
+    !isPureFlatUiRow(y) &&
+    !isFlatDividerRow(y) &&
+    (
+      (rowTightBgRatio[y] < 0.78 && (rowAvgGrad[y] >= 1.4 || rowAvgSat[y] >= 5.5 || rowBgRatio[y] < 0.86)) ||
+      (rowTightBgRatio[y] < 0.86 && (rowChromaRatio[y] >= 0.08 || (rowMidToneRatio[y] >= 0.12 && rowAvgGrad[y] >= 1.8)))
+    );
 
   let recoveredTop = 0;
   while (
@@ -2448,6 +2468,7 @@ export function measureActualCropAgainstOriginalRGBA(
     alignTolerance?: number;
     minNcc?: number;
     maxSearchMargin?: number;
+    allowAspectChange?: boolean;
   } = {},
 ): TemplateRegistrationResult {
   const zeroAdj: EdgeAdjustments = { left: 0, top: 0, right: 0, bottom: 0 };
@@ -2481,9 +2502,12 @@ export function measureActualCropAgainstOriginalRGBA(
   const keepW = Math.max(0.5, 1 - il - ir);
   const keepH = Math.max(0.5, 1 - it - ib);
 
+  const allowAspectChange = Boolean(options.allowAspectChange);
   const alignTolerance = options.alignTolerance ?? 0.014;
   const minNcc = options.minNcc ?? 0.86;
-  const maxSearchMargin = Math.min(0.24, Math.max(0.06, options.maxSearchMargin ?? 0.14));
+  const maxSearchMargin = allowAspectChange
+    ? Math.min(0.55, Math.max(0.28, options.maxSearchMargin ?? 0.45))
+    : Math.min(0.24, Math.max(0.06, options.maxSearchMargin ?? 0.14));
 
   // Build normalized 20x20x3 RGB feature vector from the clean post-crop interior
   const G = 20;
@@ -2601,7 +2625,151 @@ export function measureActualCropAgainstOriginalRGBA(
   let bestY2 = expY2;
   let bestNcc = intendedNcc;
 
-  // Stage A: Coarse translation + uniform scale search around intended position
+  // Exact normalized aspect ratio implied by the live captured interior (postW / postH) vs original image (origW / origH)
+  const targetInteriorRatio = (postW / Math.max(1, postH)) / Math.max(0.05, origW / Math.max(1, origH));
+  const intendedInteriorRatio = expW / Math.max(0.05, expH);
+  const aspectDiverged = Math.abs(targetInteriorRatio / Math.max(0.05, intendedInteriorRatio) - 1) > 0.04;
+
+  // Stage A1: Aspect-aware global/wide search when user resized aspect ratio (or allowAspectChange is enabled)
+  if (allowAspectChange || aspectDiverged) {
+    const GC = 10;
+    const coarseLen = GC * GC * 3;
+    const tplCoarse = new Float32Array(coarseLen);
+    let cm = 0;
+    let cp = 0;
+    for (let gy = 0; gy < GC; gy++) {
+      const v = (gy + 0.5) / GC;
+      for (let gx = 0; gx < GC; gx++) {
+        const u = (gx + 0.5) / GC;
+        const [r, g, b] = sampleBilinearRGB(postInteriorData, postW, postH, u, v);
+        tplCoarse[cp++] = r;
+        tplCoarse[cp++] = g;
+        tplCoarse[cp++] = b;
+        cm += r + g + b;
+      }
+    }
+    cm /= coarseLen;
+    let cNormSq = 0;
+    for (let i = 0; i < coarseLen; i++) {
+      const d = tplCoarse[i] - cm;
+      tplCoarse[i] = d;
+      cNormSq += d * d;
+    }
+    const cNorm = Math.sqrt(cNormSq);
+    if (cNorm > 1e-3) {
+      for (let i = 0; i < coarseLen; i++) tplCoarse[i] /= cNorm;
+      const candCoarse = new Float32Array(coarseLen);
+      const evalCoarseNcc = (x1: number, y1: number, x2: number, y2: number): number => {
+        const sw = x2 - x1;
+        const sh = y2 - y1;
+        if (x1 < -0.01 || y1 < -0.01 || x2 > 1.01 || y2 > 1.01 || sw < 0.08 || sh < 0.08) return -1;
+        let m = 0;
+        let q = 0;
+        for (let gy = 0; gy < GC; gy++) {
+          const v = y1 + ((gy + 0.5) / GC) * sh;
+          for (let gx = 0; gx < GC; gx++) {
+            const u = x1 + ((gx + 0.5) / GC) * sw;
+            const [r, g, b] = sampleBilinearRGB(origData, origW, origH, u, v);
+            candCoarse[q++] = r;
+            candCoarse[q++] = g;
+            candCoarse[q++] = b;
+            m += r + g + b;
+          }
+        }
+        m /= coarseLen;
+        let dot = 0;
+        let sq = 0;
+        for (let i = 0; i < coarseLen; i++) {
+          const d = candCoarse[i] - m;
+          dot += d * tplCoarse[i];
+          sq += d * d;
+        }
+        return sq < 1e-3 ? -1 : dot / Math.sqrt(sq);
+      };
+
+      // Generate candidate (sw, sh) pairs honoring the exact captured postW/postH aspect ratio
+      const rawCandSw: number[] = [
+        expW,
+        keepW,
+        Math.min(keepW, expH * targetInteriorRatio),
+        keepW * 0.94,
+        keepW * 0.86,
+        keepW * 0.78,
+        keepW * 0.68,
+        keepW * 0.56,
+      ];
+      const aspectSizes: Array<[number, number]> = [];
+      for (const wCand of rawCandSw) {
+        let sw = Math.min(keepW, Math.max(0.12, wCand));
+        let sh = sw / Math.max(0.05, targetInteriorRatio);
+        if (sh > keepH) {
+          sh = keepH;
+          sw = sh * targetInteriorRatio;
+        }
+        if (sw < 0.12 || sh < 0.12 || sw > 1.005 || sh > 1.005) continue;
+        if (!aspectSizes.some(([pw, ph]) => Math.abs(pw - sw) < 0.025 && Math.abs(ph - sh) < 0.025)) {
+          aspectSizes.push([sw, sh]);
+        }
+      }
+
+      const topCoarse: Array<{ score: number; x1: number; y1: number; x2: number; y2: number }> = [];
+      const pushTop = (score: number, x1: number, y1: number, x2: number, y2: number) => {
+        if (score <= 0.45) return;
+        for (let i = 0; i < topCoarse.length; i++) {
+          const t = topCoarse[i];
+          if (Math.abs(t.x1 - x1) < 0.03 && Math.abs(t.y1 - y1) < 0.03 && Math.abs((t.x2 - t.x1) - (x2 - x1)) < 0.04) {
+            if (score > t.score) topCoarse[i] = { score, x1, y1, x2, y2 };
+            return;
+          }
+        }
+        topCoarse.push({ score, x1, y1, x2, y2 });
+        topCoarse.sort((a, b) => b.score - a.score);
+        if (topCoarse.length > 4) topCoarse.length = 4;
+      };
+
+      const scanStep = 0.02;
+      for (const [sw, sh] of aspectSizes) {
+        const minX = allowAspectChange ? 0 : Math.max(0, expX1 - maxSearchMargin);
+        const maxX = allowAspectChange ? Math.max(0, 1 - sw) : Math.min(Math.max(0, 1 - sw), expX1 + maxSearchMargin);
+        const minY = allowAspectChange ? 0 : Math.max(0, expY1 - maxSearchMargin);
+        const maxY = allowAspectChange ? Math.max(0, 1 - sh) : Math.min(Math.max(0, 1 - sh), expY1 + maxSearchMargin);
+
+        const yStops: number[] = [];
+        for (let y = minY; y <= maxY + 1e-6; y += scanStep) yStops.push(Math.min(maxY, y));
+        if (yStops.length === 0 || Math.abs(yStops[yStops.length - 1] - maxY) > 0.004) yStops.push(maxY);
+        const xStops: number[] = [];
+        for (let x = minX; x <= maxX + 1e-6; x += scanStep) xStops.push(Math.min(maxX, x));
+        if (xStops.length === 0 || Math.abs(xStops[xStops.length - 1] - maxX) > 0.004) xStops.push(maxX);
+        // Always include exact left-inset anchor (il * actualW) for full-width crops
+        const anchorX = il * (sw / keepW);
+        if (anchorX >= minX && anchorX <= maxX && !xStops.some((v) => Math.abs(v - anchorX) < 0.005)) {
+          xStops.push(anchorX);
+        }
+
+        for (const y1 of yStops) {
+          const y2 = y1 + sh;
+          for (const x1 of xStops) {
+            const x2 = x1 + sw;
+            const sc = evalCoarseNcc(x1, y1, x2, y2);
+            pushTop(sc, x1, y1, x2, y2);
+          }
+        }
+      }
+
+      for (const cand of topCoarse) {
+        const fullScore = evalNcc(cand.x1, cand.y1, cand.x2, cand.y2);
+        if (fullScore > bestNcc) {
+          bestNcc = fullScore;
+          bestX1 = cand.x1;
+          bestY1 = cand.y1;
+          bestX2 = cand.x2;
+          bestY2 = cand.y2;
+        }
+      }
+    }
+  }
+
+  // Stage A2: Coarse translation + uniform scale search around intended position
   const scaleFactors = [1.0, 0.94, 1.06];
   for (const sc of scaleFactors) {
     const sw = expW * sc;
@@ -2609,11 +2777,12 @@ export function measureActualCropAgainstOriginalRGBA(
     const step = sc === 1.0 ? 0.018 : 0.032;
     const cx0 = expX1 + (expW - sw) * 0.5;
     const cy0 = expY1 + (expH - sh) * 0.5;
-    for (let dy = -maxSearchMargin; dy <= maxSearchMargin + 1e-6; dy += step) {
+    const localMargin = Math.min(0.24, maxSearchMargin);
+    for (let dy = -localMargin; dy <= localMargin + 1e-6; dy += step) {
       const y1 = cy0 + dy;
       const y2 = y1 + sh;
       if (y1 < -0.005 || y2 > 1.005) continue;
-      for (let dx = -maxSearchMargin; dx <= maxSearchMargin + 1e-6; dx += step) {
+      for (let dx = -localMargin; dx <= localMargin + 1e-6; dx += step) {
         const x1 = cx0 + dx;
         const x2 = x1 + sw;
         if (x1 < -0.005 || x2 > 1.005) continue;
@@ -2629,20 +2798,27 @@ export function measureActualCropAgainstOriginalRGBA(
     }
   }
 
-  // Stage B: Fine multi-scale coordinate descent on translation + all 4 independent edges
-  const fineSteps = [0.014, 0.006, 0.0025, 0.001];
+  // Stage B: Fine multi-scale coordinate descent on translation, uniform scale, and all 4 independent edges
+  const fineSteps = allowAspectChange ? [0.02, 0.01, 0.004, 0.0015] : [0.014, 0.006, 0.0025, 0.001];
   for (const s of fineSteps) {
     let improved = true;
     let iter = 0;
     while (improved && iter < 8) {
       improved = false;
       iter++;
+      const curW = bestX2 - bestX1;
+      const curH = bestY2 - bestY1;
+      const scaleDx = s * 0.5;
+      const scaleDy = scaleDx * (curH / Math.max(0.05, curW));
       const candidates: Array<[number, number, number, number]> = [
         // Pure shifts (handles paired top/bottom or left/right offsets cleanly!)
         [bestX1, bestY1 - s, bestX2, bestY2 - s],
         [bestX1, bestY1 + s, bestX2, bestY2 + s],
         [bestX1 - s, bestY1, bestX2 - s, bestY2],
         [bestX1 + s, bestY1, bestX2 + s, bestY2],
+        // Aspect-locked zoom in/out
+        [bestX1 - scaleDx, bestY1 - scaleDy, bestX2 + scaleDx, bestY2 + scaleDy],
+        [bestX1 + scaleDx, bestY1 + scaleDy, bestX2 - scaleDx, bestY2 - scaleDy],
         // Independent 4-edge refinements
         [bestX1 - s, bestY1, bestX2, bestY2],
         [bestX1 + s, bestY1, bestX2, bestY2],
@@ -2667,9 +2843,8 @@ export function measureActualCropAgainstOriginalRGBA(
     }
   }
 
-  // Do-No-Harm tie-breaker: if intended position already matches nearly identically to optimum,
-  // prefer intendedBox so smooth areas don't cause phantom micro-drift
-  if (intendedNcc >= minNcc && bestNcc - intendedNcc < 0.006) {
+  // Do-No-Harm tie-breaker (for automated Stage 2 verification only, never when measuring manual user feedback)
+  if (!allowAspectChange && intendedNcc >= minNcc && bestNcc - intendedNcc < 0.006) {
     bestX1 = expX1;
     bestY1 = expY1;
     bestX2 = expX2;

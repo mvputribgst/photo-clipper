@@ -1,0 +1,2628 @@
+{
+  "extension": "PhotoClipper",
+  "version": "1.13.0",
+  "exportedAt": "2026-12-21T17:13:17.906Z",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+  "settings": {
+    "apiBaseUrl": "https://photoclipper-739795916310.asia-south1.run.app",
+    "autoCopyDescription": true,
+    "detectionEngine": "auto",
+    "shortcuts": {
+      "crop_and_describe": "1",
+      "crop_only": "2",
+      "describe_only": "3",
+      "export_logs": "Alt+L",
+      "reset_crop": "Alt+R"
+    },
+    "snapStandardRatio": true,
+    "visualVerifyCrop": true
+  },
+  "totalEntries": 17,
+  "summary": {
+    "errors": 1,
+    "warnings": 2,
+    "successes": 3,
+    "feedbacks": 1
+  },
+  "logs": [
+    {
+      "details": {
+        "comparisonThumbDataUrl": "data:image/jpeg;base64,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",
+        "feedback": {
+          "changedStripStats": [
+            {
+              "action": "user_restored_photo",
+              "brightWhiteRatio": 0,
+              "deltaPct": -3.1,
+              "edge": "top",
+              "lumaStd": 42.3,
+              "meanGradient": 5.9,
+              "meanLuma": 41.5,
+              "meanRgb": [
+                53,
+                37,
+                35
+              ],
+              "meanSaturation": 42.1,
+              "sampleCount": 1120,
+              "stripRectNorm": {
+                "height": 0.0311,
+                "width": 1,
+                "x": 0,
+                "y": 0.164
+              }
+            },
+            {
+              "action": "user_removed_ui",
+              "brightWhiteRatio": 0,
+              "deltaPct": 2.3,
+              "edge": "bottom",
+              "lumaStd": 35.1,
+              "meanGradient": 8,
+              "meanLuma": 53.8,
+              "meanRgb": [
+                65,
+                51,
+                39
+              ],
+              "meanSaturation": 26.5,
+              "sampleCount": 840,
+              "stripRectNorm": {
+                "height": 0.0228,
+                "width": 1,
+                "x": 0,
+                "y": 0.7169
+              }
+            },
+            {
+              "action": "user_removed_ui",
+              "brightWhiteRatio": 0,
+              "deltaPct": 2,
+              "edge": "right",
+              "lumaStd": 29.6,
+              "meanGradient": 5.3,
+              "meanLuma": 24.3,
+              "meanRgb": [
+                28,
+                22,
+                28
+              ],
+              "meanSaturation": 14.4,
+              "sampleCount": 156,
+              "stripRectNorm": {
+                "height": 0.5757,
+                "width": 0.02,
+                "x": 0.98,
+                "y": 0.164
+              }
+            }
+          ],
+          "context": {
+            "cropBoxSource": "local_fallback_after_api_error",
+            "engine": "auto",
+            "fileName": "Screenshot_20241003_040359_Instagram.jpg",
+            "imageHeight": 623,
+            "imageWidth": 280,
+            "mode": "crop_and_describe",
+            "origBgRgb": [
+              8,
+              8,
+              8
+            ],
+            "platform": "instagram",
+            "sourceApp": "unknown",
+            "theme": "dark"
+          },
+          "deltas": {
+            "bottom": 0.0228,
+            "bottomPct": 2.3,
+            "bottomPx": 14,
+            "centerShiftXPct": -1,
+            "centerShiftYPct": -2.7,
+            "heightDeltaPct": 0.8,
+            "left": 0,
+            "leftPct": 0,
+            "leftPx": 0,
+            "maxEdgeDeltaPct": 3.1,
+            "right": 0.02,
+            "rightPct": 2,
+            "rightPx": 6,
+            "top": -0.0311,
+            "topPct": -3.1,
+            "topPx": -19,
+            "widthDeltaPct": -2
+          },
+          "extensionBox": {
+            "height": 0.5446,
+            "width": 1,
+            "x": 0,
+            "y": 0.1951
+          },
+          "iou": 0.8892,
+          "patterns": [
+            "vertical_shift_up",
+            "photo_cut_top",
+            "ui_leaked_bottom",
+            "ui_leaked_right"
+          ],
+          "stageBlame": {
+            "culprit": "initial_detection",
+            "reason": "Selisih sudah muncul sejak deteksi awal (3.7% dibanding koreksi user).",
+            "stageErrorsPct": {
+              "extensionFinal": 3.1,
+              "finalTarget": 3.7,
+              "pass1Actual": 3.1,
+              "rawDetection": 3.7
+            }
+          },
+          "stageTrace": {
+            "afterPreSnapBox": null,
+            "afterRatioSnapBox": null,
+            "finalTargetBox": {
+              "height": 0.5425,
+              "width": 1,
+              "x": 0,
+              "y": 0.2006
+            },
+            "pass1ActualBox": {
+              "height": 0.5446,
+              "width": 1,
+              "x": 0,
+              "y": 0.1951
+            },
+            "pass2ActualBox": null,
+            "rawDetectionBox": {
+              "height": 0.5425,
+              "width": 1,
+              "x": 0,
+              "y": 0.2006
+            },
+            "rawLocalBox": {
+              "height": 0.5425,
+              "width": 1,
+              "x": 0,
+              "y": 0.2006
+            }
+          },
+          "summary": "Koreksi user (IoU 88.9%): atas pulihkan foto -3.1%, bawah buang UI +2.3%, kanan buang UI +2% · pola: pergeseran vertikal · sumber: deteksi awal.",
+          "userBox": {
+            "height": 0.5529,
+            "width": 0.98,
+            "x": 0,
+            "y": 0.164
+          },
+          "userNccScore": 0.7247,
+          "userNote": "",
+          "userTags": [
+            "photo_cut_top"
+          ]
+        }
+      },
+      "id": "log_1797873189058_kq9u7",
+      "level": "WARN",
+      "message": "Koreksi user (IoU 88.9%): atas pulihkan foto -3.1%, bawah buang UI +2.3%, kanan buang UI +2% · pola: pergeseran vertikal · sumber: deteksi awal.",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "FEEDBACK",
+      "timestamp": "2026-12-21T17:13:09.058Z"
+    },
+    {
+      "details": {
+        "alreadyCleanPhoto": false,
+        "copiedToClipboard": false,
+        "cropBox": {
+          "height": 0.5425,
+          "width": 1,
+          "x": 0,
+          "y": 0.2006
+        },
+        "cropBoxSource": "local_fallback_after_api_error",
+        "description": null,
+        "dragResult": {
+          "allNeededHandlesMoved": true,
+          "aspectAfter": 0.8238,
+          "aspectBefore": 0.4516,
+          "aspectErrorPct": 1,
+          "brMoved": true,
+          "brNeeded": true,
+          "closedLoopSource": "aspect_ratio_vertical",
+          "expectedAspect": 0.8325,
+          "finalFrameRect": {
+            "h": 403,
+            "w": 333,
+            "x": 333,
+            "y": 96
+          },
+          "finalVisualClean": true,
+          "grabHandlesAfter": {
+            "bl": {
+              "ariaLabel": "Tuas ambil kiri bawah",
+              "ariaValueMax": null,
+              "ariaValueMin": null,
+              "ariaValueNow": null,
+              "center": {
+                "x": 337,
+                "y": 503
+              },
+              "className": "q6t6Se",
+              "cursor": "default",
+              "jsname": "cYB6Fd",
+              "offsetLeft": 317,
+              "offsetTop": 483,
+              "parentRect": {
+                "h": 0,
+                "w": 1006,
+                "x": 0,
+                "y": 0
+              },
+              "pointerEvents": "all",
+              "position": "absolute",
+              "rect": {
+                "h": 40,
+                "w": 40,
+                "x": 317,
+                "y": 483
+              },
+              "role": "slider",
+              "tabIndex": 0,
+              "tag": "DIV",
+              "transform": "none"
+            },
+            "br": {
+              "ariaLabel": "Tuas ambil kanan bawah",
+              "ariaValueMax": null,
+              "ariaValueMin": null,
+              "ariaValueNow": null,
+              "center": {
+                "x": 669,
+                "y": 503
+              },
+              "className": "q6t6Se",
+              "cursor": "default",
+              "jsname": "ZESFgd",
+              "offsetLeft": 649,
+              "offsetTop": 483,
+              "parentRect": {
+                "h": 0,
+                "w": 1006,
+                "x": 0,
+                "y": 0
+              },
+              "pointerEvents": "all",
+              "position": "absolute",
+              "rect": {
+                "h": 40,
+                "w": 40,
+                "x": 649,
+                "y": 483
+              },
+              "role": "slider",
+              "tabIndex": 0,
+              "tag": "DIV",
+              "transform": "none"
+            },
+            "tl": {
+              "ariaLabel": "Tuas ambil kiri atas",
+              "ariaValueMax": null,
+              "ariaValueMin": null,
+              "ariaValueNow": null,
+              "center": {
+                "x": 337,
+                "y": 100
+              },
+              "className": "q6t6Se",
+              "cursor": "default",
+              "jsname": "GSHKke",
+              "offsetLeft": 317,
+              "offsetTop": 80,
+              "parentRect": {
+                "h": 0,
+                "w": 1006,
+                "x": 0,
+                "y": 0
+              },
+              "pointerEvents": "all",
+              "position": "absolute",
+              "rect": {
+                "h": 40,
+                "w": 40,
+                "x": 317,
+                "y": 80
+              },
+              "role": "slider",
+              "tabIndex": 0,
+              "tag": "DIV",
+              "transform": "none"
+            },
+            "tr": {
+              "ariaLabel": "Tuas ambil kanan atas",
+              "ariaValueMax": null,
+              "ariaValueMin": null,
+              "ariaValueNow": null,
+              "center": {
+                "x": 669,
+                "y": 100
+              },
+              "className": "q6t6Se",
+              "cursor": "default",
+              "jsname": "yr37Fe",
+              "offsetLeft": 649,
+              "offsetTop": 80,
+              "parentRect": {
+                "h": 0,
+                "w": 1006,
+                "x": 0,
+                "y": 0
+              },
+              "pointerEvents": "all",
+              "position": "absolute",
+              "rect": {
+                "h": 40,
+                "w": 40,
+                "x": 649,
+                "y": 80
+              },
+              "role": "slider",
+              "tabIndex": 0,
+              "tag": "DIV",
+              "transform": "none"
+            }
+          },
+          "partialCrop": false,
+          "pass1Registration": {
+            "actualBox": {
+              "height": 0.5446,
+              "width": 1,
+              "x": 0,
+              "y": 0.1951
+            },
+            "aligned": true,
+            "edgeAdjustments": {
+              "bottom": 0,
+              "left": 0,
+              "right": 0,
+              "top": 0
+            },
+            "matched": true,
+            "maxEdgeDrift": 0.0101,
+            "ncc": 0.9986,
+            "reasoning": "Registrasi NCC cocok kuat (99.9%), deviasi maks 1.0% — crop Tahap 1 sudah akurat, langsung selesai tanpa ubahan.",
+            "shiftPlan": {
+              "hasResize": false,
+              "hasShift": false,
+              "isPureShift": false,
+              "remainingAdj": {
+                "bottom": 0,
+                "left": 0,
+                "right": 0,
+                "top": 0
+              },
+              "shiftX": 0,
+              "shiftY": 0
+            }
+          },
+          "pass1VisualCheck": null,
+          "pass2Applied": false,
+          "pass2Registration": null,
+          "pass2VisualCheck": null,
+          "snappedRatioInfo": {
+            "adjustedAxis": "none",
+            "cropBox": {
+              "height": 0.5425,
+              "width": 1,
+              "x": 0,
+              "y": 0.2006
+            },
+            "errorBeforePct": 3.56,
+            "finalAspect": 0.8285,
+            "matchedId": null,
+            "matchedLabel": null,
+            "rawAspect": 0.8285,
+            "snapped": false,
+            "targetAspect": null
+          },
+          "stepsLog": [
+            {
+              "absoluteTarget": {
+                "x": 401,
+                "y": 181
+              },
+              "frameRectAfter": {
+                "h": 403,
+                "w": 227,
+                "x": 386,
+                "y": 96
+              },
+              "geomAfter": {
+                "aspect": 0.5608,
+                "bottom": 503,
+                "hasAllFour": true,
+                "height": 403,
+                "left": 390,
+                "right": 616,
+                "top": 100,
+                "valid": true,
+                "width": 226
+              },
+              "geomBefore": {
+                "aspect": 0.4516,
+                "bottom": 503,
+                "hasAllFour": true,
+                "height": 403,
+                "left": 412,
+                "right": 594,
+                "top": 100,
+                "valid": true,
+                "width": 182
+              },
+              "grabPoint": {
+                "x": 401,
+                "y": 89
+              },
+              "moved": true,
+              "requestedDelta": {
+                "dx": 0,
+                "dy": 81
+              },
+              "settleMs": 576,
+              "signedAdj": {
+                "left": 0,
+                "top": 0.2006
+              },
+              "step": "pass1_1A_tl_absolute_target",
+              "trace": {
+                "from": {
+                  "x": 401,
+                  "y": 89
+                },
+                "pointStack": [
+                  {
+                    "ariaLabel": "Tuas ambil kiri atas",
+                    "className": "q6t6Se",
+                    "cursor": "default",
+                    "jsname": "GSHKke",
+                    "pointerEvents": "all",
+                    "rect": {
+                      "h": 40,
+                      "w": 40,
+                      "x": 392,
+                      "y": 80
+                    },
+                    "role": "slider",
+                    "tag": "DIV"
+                  },
+                  {
+                    "className": "qI4tg",
+                    "cursor": "default",
+                    "pointerEvents": "all",
+                    "rect": {
+                      "h": 623,
+                      "w": 1006,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "tag": "DIV",
+                    "text": "Gunakan tombol panah untuk mengubah ukuran bingkai"
+                  },
+                  {
+                    "className": "wWyyKd",
+                    "cursor": "auto",
+                    "pointerEvents": "all",
+                    "rect": {
+                      "h": 623,
+                      "w": 1006,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "tag": "DIV",
+                    "text": "Gunakan tombol panah untuk mengubah ukuran bingkai"
+                  },
+                  {
+                    "className": "",
+                    "cursor": "auto",
+                    "pointerEvents": "auto",
+                    "rect": {
+                      "h": 623,
+                      "w": 1006,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "tag": "CANVAS"
+                  },
+                  {
+                    "className": "qC1jUe",
+                    "cursor": "auto",
+                    "jsname": "FoA6t",
+                    "pointerEvents": "auto",
+                    "rect": {
+                      "h": 623,
+                      "w": 1006,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "tag": "DIV"
+                  },
+                  {
+                    "className": "sRlTSe AwnI1b",
+                    "cursor": "auto",
+                    "pointerEvents": "auto",
+                    "rect": {
+                      "h": 623,
+                      "w": 1006,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "tag": "DIV"
+                  }
+                ],
+                "targetElement": {
+                  "ariaLabel": "Tuas ambil kiri atas",
+                  "className": "q6t6Se",
+                  "cursor": "default",
+                  "jsname": "GSHKke",
+                  "pointerEvents": "all",
+                  "rect": {
+                    "h": 40,
+                    "w": 40,
+                    "x": 392,
+                    "y": 80
+                  },
+                  "role": "slider",
+                  "tag": "DIV"
+                },
+                "to": {
+                  "x": 401,
+                  "y": 181
+                }
+              },
+              "zeroPinchAnchored": {
+                "x": true,
+                "y": false
+              }
+            },
+            {
+              "absoluteTarget": {
+                "x": 627,
+                "y": 374
+              },
+              "closedLoopSource": "aspect_ratio_vertical",
+              "effOrigin": {
+                "effLeft": 0,
+                "effTop": 0.1947
+              },
+              "frameRectAfter": {
+                "h": 403,
+                "w": 333,
+                "x": 333,
+                "y": 96
+              },
+              "geomAfter": {
+                "aspect": 0.8238,
+                "bottom": 503,
+                "hasAllFour": true,
+                "height": 403,
+                "left": 337,
+                "right": 669,
+                "top": 100,
+                "valid": true,
+                "width": 332
+              },
+              "geomBefore": {
+                "aspect": 0.5608,
+                "bottom": 503,
+                "hasAllFour": true,
+                "height": 403,
+                "left": 390,
+                "right": 616,
+                "top": 100,
+                "valid": true,
+                "width": 226
+              },
+              "grabPoint": {
+                "x": 627,
+                "y": 514
+              },
+              "moved": true,
+              "remainingFrac": {
+                "bottom": 0.681,
+                "right": 1
+              },
+              "requestedDelta": {
+                "dx": 0,
+                "dy": -129
+              },
+              "rotTop": 522,
+              "settleMs": 582,
+              "signedAdj": {
+                "bottom": 0.2569,
+                "right": 0
+              },
+              "step": "pass1_2A_br_absolute_post_zoom",
+              "trace": {
+                "from": {
+                  "x": 627,
+                  "y": 514
+                },
+                "pointStack": [
+                  {
+                    "ariaLabel": "Tuas ambil kanan bawah",
+                    "className": "q6t6Se",
+                    "cursor": "default",
+                    "jsname": "ZESFgd",
+                    "pointerEvents": "all",
+                    "rect": {
+                      "h": 40,
+                      "w": 40,
+                      "x": 596,
+                      "y": 483
+                    },
+                    "role": "slider",
+                    "tag": "DIV"
+                  },
+                  {
+                    "className": "qI4tg",
+                    "cursor": "default",
+                    "pointerEvents": "all",
+                    "rect": {
+                      "h": 623,
+                      "w": 1006,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "tag": "DIV",
+                    "text": "Gunakan tombol panah untuk mengubah ukuran bingkai"
+                  },
+                  {
+                    "className": "wWyyKd",
+                    "cursor": "auto",
+                    "pointerEvents": "all",
+                    "rect": {
+                      "h": 623,
+                      "w": 1006,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "tag": "DIV",
+                    "text": "Gunakan tombol panah untuk mengubah ukuran bingkai"
+                  },
+                  {
+                    "className": "",
+                    "cursor": "auto",
+                    "pointerEvents": "auto",
+                    "rect": {
+                      "h": 623,
+                      "w": 1006,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "tag": "CANVAS"
+                  },
+                  {
+                    "className": "qC1jUe",
+                    "cursor": "auto",
+                    "jsname": "FoA6t",
+                    "pointerEvents": "auto",
+                    "rect": {
+                      "h": 623,
+                      "w": 1006,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "tag": "DIV"
+                  },
+                  {
+                    "className": "sRlTSe AwnI1b",
+                    "cursor": "auto",
+                    "pointerEvents": "auto",
+                    "rect": {
+                      "h": 623,
+                      "w": 1006,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "tag": "DIV"
+                  }
+                ],
+                "targetElement": {
+                  "ariaLabel": "Tuas ambil kanan bawah",
+                  "className": "q6t6Se",
+                  "cursor": "default",
+                  "jsname": "ZESFgd",
+                  "pointerEvents": "all",
+                  "rect": {
+                    "h": 40,
+                    "w": 40,
+                    "x": 596,
+                    "y": 483
+                  },
+                  "role": "slider",
+                  "tag": "DIV"
+                },
+                "to": {
+                  "x": 627,
+                  "y": 374
+                }
+              },
+              "zeroPinchAnchored": {
+                "x": true,
+                "y": false
+              }
+            }
+          ],
+          "tlMoved": true,
+          "tlNeeded": true,
+          "visionVerifyResult": null,
+          "visualChangeRatio": 0.2597
+        },
+        "engine": "auto",
+        "mode": "crop_and_describe",
+        "plainPhotoFallback": true,
+        "platform": "instagram",
+        "snappedRatioInfo": {
+          "adjustedAxis": "none",
+          "cropBox": {
+            "height": 0.5425,
+            "width": 1,
+            "x": 0,
+            "y": 0.2006
+          },
+          "errorBeforePct": 3.56,
+          "finalAspect": 0.8285,
+          "matchedId": null,
+          "matchedLabel": null,
+          "rawAspect": 0.8285,
+          "snapped": false,
+          "targetAspect": null
+        },
+        "sourceApp": "unknown",
+        "stageTrace": {
+          "afterPreSnapBox": null,
+          "afterRatioSnapBox": null,
+          "finalTargetBox": {
+            "height": 0.5425,
+            "width": 1,
+            "x": 0,
+            "y": 0.2006
+          },
+          "pass1ActualBox": {
+            "height": 0.5446,
+            "width": 1,
+            "x": 0,
+            "y": 0.1951
+          },
+          "pass2ActualBox": null,
+          "rawDetectionBox": {
+            "height": 0.5425,
+            "width": 1,
+            "x": 0,
+            "y": 0.2006
+          },
+          "rawLocalBox": {
+            "height": 0.5425,
+            "width": 1,
+            "x": 0,
+            "y": 0.2006
+          }
+        },
+        "timeline": [
+          {
+            "atMs": 5,
+            "detail": {
+              "autoCopyDescription": true,
+              "engine": "auto",
+              "isInEditCanvas": false,
+              "mode": "crop_and_describe",
+              "pathname": "/photo/AF1QipMDVIJzF2zwu6Y3QDZW7FrQuAxHV3KHiRBLM65A"
+            },
+            "step": "start"
+          },
+          {
+            "atMs": 124,
+            "detail": {
+              "captureSource": "media_rect",
+              "cropBox": {
+                "height": 0.5425,
+                "width": 1,
+                "x": 0,
+                "y": 0.2006
+              },
+              "fileNameHint": {
+                "appLabel": "Instagram",
+                "fileName": "Screenshot_20241003_040359_Instagram.jpg",
+                "platformHint": "instagram"
+              },
+              "isSocial": true
+            },
+            "step": "local_detect"
+          },
+          {
+            "atMs": 8743,
+            "detail": {
+              "alreadyClean": false,
+              "error": "Server AI Google sedang mengalami lonjakan trafik sementara (HTTP 503). Silakan coba klik ulang dalam beberapa detik.",
+              "ok": false,
+              "payloadKB": 32.3,
+              "plainPhotoFallback": false,
+              "visionSize": {
+                "h": 623,
+                "w": 280
+              }
+            },
+            "step": "vision_api"
+          },
+          {
+            "atMs": 10058,
+            "detail": {
+              "description": "",
+              "found": false,
+              "rejectedStoriesTray": true,
+              "source": "none"
+            },
+            "step": "local_ocr_fallback"
+          },
+          {
+            "atMs": 15485,
+            "detail": {
+              "aspectAfter": 0.8238,
+              "aspectErrorPct": 1,
+              "brMoved": true,
+              "expectedAspect": 0.8325,
+              "finalVisualClean": true,
+              "partialCrop": false,
+              "pass2Applied": false,
+              "tlMoved": true
+            },
+            "step": "crop_drag"
+          }
+        ],
+        "wroteDescription": false
+      },
+      "durationMs": 15485,
+      "id": "log_1797873110022_txyi1",
+      "level": "SUCCESS",
+      "message": "Alur \"crop_and_describe\" berhasil & terverifikasi (15485ms).",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "BADGE",
+      "timestamp": "2026-12-21T17:11:50.022Z"
+    },
+    {
+      "details": {
+        "allNeededHandlesMoved": true,
+        "aspectProgression": {
+          "afterFinal": 0.8238,
+          "afterPass1": 0.8238,
+          "afterTL": 0.5608,
+          "aspectErrorPct": 1,
+          "before": 0.4516,
+          "expected": 0.8325,
+          "pass1AspectErrorPct": 1
+        },
+        "brMoved": true,
+        "brNeeded": true,
+        "closedLoopSource": "aspect_ratio_vertical",
+        "finalVisualClean": true,
+        "frameRectAfter": {
+          "h": 403,
+          "w": 333,
+          "x": 333,
+          "y": 96
+        },
+        "grabHandlesAfter": {
+          "bl": {
+            "ariaLabel": "Tuas ambil kiri bawah",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 337,
+              "y": 503
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "cYB6Fd",
+            "offsetLeft": 317,
+            "offsetTop": 483,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 317,
+              "y": 483
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          },
+          "br": {
+            "ariaLabel": "Tuas ambil kanan bawah",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 669,
+              "y": 503
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "ZESFgd",
+            "offsetLeft": 649,
+            "offsetTop": 483,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 649,
+              "y": 483
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          },
+          "tl": {
+            "ariaLabel": "Tuas ambil kiri atas",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 337,
+              "y": 100
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "GSHKke",
+            "offsetLeft": 317,
+            "offsetTop": 80,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 317,
+              "y": 80
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          },
+          "tr": {
+            "ariaLabel": "Tuas ambil kanan atas",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 669,
+              "y": 100
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "yr37Fe",
+            "offsetLeft": 649,
+            "offsetTop": 80,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 649,
+              "y": 80
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          }
+        },
+        "handlesAfterTL": {
+          "bl": {
+            "ariaLabel": "Tuas ambil kiri bawah",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 390,
+              "y": 503
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "cYB6Fd",
+            "offsetLeft": 370,
+            "offsetTop": 483,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 370,
+              "y": 483
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          },
+          "br": {
+            "ariaLabel": "Tuas ambil kanan bawah",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 616,
+              "y": 503
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "ZESFgd",
+            "offsetLeft": 596,
+            "offsetTop": 483,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 596,
+              "y": 483
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          },
+          "tl": {
+            "ariaLabel": "Tuas ambil kiri atas",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 390,
+              "y": 100
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "GSHKke",
+            "offsetLeft": 370,
+            "offsetTop": 80,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 370,
+              "y": 80
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          },
+          "tr": {
+            "ariaLabel": "Tuas ambil kanan atas",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 616,
+              "y": 100
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "yr37Fe",
+            "offsetLeft": 596,
+            "offsetTop": 80,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 596,
+              "y": 80
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          }
+        },
+        "partialCrop": false,
+        "pass1Registration": {
+          "actualBox": {
+            "height": 0.5446,
+            "width": 1,
+            "x": 0,
+            "y": 0.1951
+          },
+          "aligned": true,
+          "edgeAdjustments": {
+            "bottom": 0,
+            "left": 0,
+            "right": 0,
+            "top": 0
+          },
+          "matched": true,
+          "maxEdgeDrift": 0.0101,
+          "ncc": 0.9986,
+          "reasoning": "Registrasi NCC cocok kuat (99.9%), deviasi maks 1.0% — crop Tahap 1 sudah akurat, langsung selesai tanpa ubahan.",
+          "shiftPlan": {
+            "hasResize": false,
+            "hasShift": false,
+            "isPureShift": false,
+            "remainingAdj": {
+              "bottom": 0,
+              "left": 0,
+              "right": 0,
+              "top": 0
+            },
+            "shiftX": 0,
+            "shiftY": 0
+          }
+        },
+        "pass1VisualCheck": null,
+        "pass2Applied": false,
+        "pass2Registration": null,
+        "pass2VisualCheck": null,
+        "snappedRatioInfo": {
+          "adjustedAxis": "none",
+          "cropBox": {
+            "height": 0.5425,
+            "width": 1,
+            "x": 0,
+            "y": 0.2006
+          },
+          "errorBeforePct": 3.56,
+          "finalAspect": 0.8285,
+          "matchedId": null,
+          "matchedLabel": null,
+          "rawAspect": 0.8285,
+          "snapped": false,
+          "targetAspect": null
+        },
+        "stepsLog": [
+          {
+            "absoluteTarget": {
+              "x": 401,
+              "y": 181
+            },
+            "frameRectAfter": {
+              "h": 403,
+              "w": 227,
+              "x": 386,
+              "y": 96
+            },
+            "geomAfter": {
+              "aspect": 0.5608,
+              "bottom": 503,
+              "hasAllFour": true,
+              "height": 403,
+              "left": 390,
+              "right": 616,
+              "top": 100,
+              "valid": true,
+              "width": 226
+            },
+            "geomBefore": {
+              "aspect": 0.4516,
+              "bottom": 503,
+              "hasAllFour": true,
+              "height": 403,
+              "left": 412,
+              "right": 594,
+              "top": 100,
+              "valid": true,
+              "width": 182
+            },
+            "grabPoint": {
+              "x": 401,
+              "y": 89
+            },
+            "moved": true,
+            "requestedDelta": {
+              "dx": 0,
+              "dy": 81
+            },
+            "settleMs": 576,
+            "signedAdj": {
+              "left": 0,
+              "top": 0.2006
+            },
+            "step": "pass1_1A_tl_absolute_target",
+            "trace": {
+              "from": {
+                "x": 401,
+                "y": 89
+              },
+              "pointStack": [
+                {
+                  "ariaLabel": "Tuas ambil kiri atas",
+                  "className": "q6t6Se",
+                  "cursor": "default",
+                  "jsname": "GSHKke",
+                  "pointerEvents": "all",
+                  "rect": {
+                    "h": 40,
+                    "w": 40,
+                    "x": 392,
+                    "y": 80
+                  },
+                  "role": "slider",
+                  "tag": "DIV"
+                },
+                {
+                  "className": "qI4tg",
+                  "cursor": "default",
+                  "pointerEvents": "all",
+                  "rect": {
+                    "h": 623,
+                    "w": 1006,
+                    "x": 0,
+                    "y": 0
+                  },
+                  "tag": "DIV",
+                  "text": "Gunakan tombol panah untuk mengubah ukuran bingkai"
+                },
+                {
+                  "className": "wWyyKd",
+                  "cursor": "auto",
+                  "pointerEvents": "all",
+                  "rect": {
+                    "h": 623,
+                    "w": 1006,
+                    "x": 0,
+                    "y": 0
+                  },
+                  "tag": "DIV",
+                  "text": "Gunakan tombol panah untuk mengubah ukuran bingkai"
+                },
+                {
+                  "className": "",
+                  "cursor": "auto",
+                  "pointerEvents": "auto",
+                  "rect": {
+                    "h": 623,
+                    "w": 1006,
+                    "x": 0,
+                    "y": 0
+                  },
+                  "tag": "CANVAS"
+                },
+                {
+                  "className": "qC1jUe",
+                  "cursor": "auto",
+                  "jsname": "FoA6t",
+                  "pointerEvents": "auto",
+                  "rect": {
+                    "h": 623,
+                    "w": 1006,
+                    "x": 0,
+                    "y": 0
+                  },
+                  "tag": "DIV"
+                },
+                {
+                  "className": "sRlTSe AwnI1b",
+                  "cursor": "auto",
+                  "pointerEvents": "auto",
+                  "rect": {
+                    "h": 623,
+                    "w": 1006,
+                    "x": 0,
+                    "y": 0
+                  },
+                  "tag": "DIV"
+                }
+              ],
+              "targetElement": {
+                "ariaLabel": "Tuas ambil kiri atas",
+                "className": "q6t6Se",
+                "cursor": "default",
+                "jsname": "GSHKke",
+                "pointerEvents": "all",
+                "rect": {
+                  "h": 40,
+                  "w": 40,
+                  "x": 392,
+                  "y": 80
+                },
+                "role": "slider",
+                "tag": "DIV"
+              },
+              "to": {
+                "x": 401,
+                "y": 181
+              }
+            },
+            "zeroPinchAnchored": {
+              "x": true,
+              "y": false
+            }
+          },
+          {
+            "absoluteTarget": {
+              "x": 627,
+              "y": 374
+            },
+            "closedLoopSource": "aspect_ratio_vertical",
+            "effOrigin": {
+              "effLeft": 0,
+              "effTop": 0.1947
+            },
+            "frameRectAfter": {
+              "h": 403,
+              "w": 333,
+              "x": 333,
+              "y": 96
+            },
+            "geomAfter": {
+              "aspect": 0.8238,
+              "bottom": 503,
+              "hasAllFour": true,
+              "height": 403,
+              "left": 337,
+              "right": 669,
+              "top": 100,
+              "valid": true,
+              "width": 332
+            },
+            "geomBefore": {
+              "aspect": 0.5608,
+              "bottom": 503,
+              "hasAllFour": true,
+              "height": 403,
+              "left": 390,
+              "right": 616,
+              "top": 100,
+              "valid": true,
+              "width": 226
+            },
+            "grabPoint": {
+              "x": 627,
+              "y": 514
+            },
+            "moved": true,
+            "remainingFrac": {
+              "bottom": 0.681,
+              "right": 1
+            },
+            "requestedDelta": {
+              "dx": 0,
+              "dy": -129
+            },
+            "rotTop": 522,
+            "settleMs": 582,
+            "signedAdj": {
+              "bottom": 0.2569,
+              "right": 0
+            },
+            "step": "pass1_2A_br_absolute_post_zoom",
+            "trace": {
+              "from": {
+                "x": 627,
+                "y": 514
+              },
+              "pointStack": [
+                {
+                  "ariaLabel": "Tuas ambil kanan bawah",
+                  "className": "q6t6Se",
+                  "cursor": "default",
+                  "jsname": "ZESFgd",
+                  "pointerEvents": "all",
+                  "rect": {
+                    "h": 40,
+                    "w": 40,
+                    "x": 596,
+                    "y": 483
+                  },
+                  "role": "slider",
+                  "tag": "DIV"
+                },
+                {
+                  "className": "qI4tg",
+                  "cursor": "default",
+                  "pointerEvents": "all",
+                  "rect": {
+                    "h": 623,
+                    "w": 1006,
+                    "x": 0,
+                    "y": 0
+                  },
+                  "tag": "DIV",
+                  "text": "Gunakan tombol panah untuk mengubah ukuran bingkai"
+                },
+                {
+                  "className": "wWyyKd",
+                  "cursor": "auto",
+                  "pointerEvents": "all",
+                  "rect": {
+                    "h": 623,
+                    "w": 1006,
+                    "x": 0,
+                    "y": 0
+                  },
+                  "tag": "DIV",
+                  "text": "Gunakan tombol panah untuk mengubah ukuran bingkai"
+                },
+                {
+                  "className": "",
+                  "cursor": "auto",
+                  "pointerEvents": "auto",
+                  "rect": {
+                    "h": 623,
+                    "w": 1006,
+                    "x": 0,
+                    "y": 0
+                  },
+                  "tag": "CANVAS"
+                },
+                {
+                  "className": "qC1jUe",
+                  "cursor": "auto",
+                  "jsname": "FoA6t",
+                  "pointerEvents": "auto",
+                  "rect": {
+                    "h": 623,
+                    "w": 1006,
+                    "x": 0,
+                    "y": 0
+                  },
+                  "tag": "DIV"
+                },
+                {
+                  "className": "sRlTSe AwnI1b",
+                  "cursor": "auto",
+                  "pointerEvents": "auto",
+                  "rect": {
+                    "h": 623,
+                    "w": 1006,
+                    "x": 0,
+                    "y": 0
+                  },
+                  "tag": "DIV"
+                }
+              ],
+              "targetElement": {
+                "ariaLabel": "Tuas ambil kanan bawah",
+                "className": "q6t6Se",
+                "cursor": "default",
+                "jsname": "ZESFgd",
+                "pointerEvents": "all",
+                "rect": {
+                  "h": 40,
+                  "w": 40,
+                  "x": 596,
+                  "y": 483
+                },
+                "role": "slider",
+                "tag": "DIV"
+              },
+              "to": {
+                "x": 627,
+                "y": 374
+              }
+            },
+            "zeroPinchAnchored": {
+              "x": true,
+              "y": false
+            }
+          }
+        ],
+        "tlMoved": true,
+        "tlNeeded": true,
+        "visionVerifyResult": null,
+        "visualChangeRatio": 0.2597
+      },
+      "id": "log_1797873110014_jpfpg",
+      "level": "SUCCESS",
+      "message": "Bingkai crop terverifikasi DOM & NCC (rasio 0.4516 → 0.8238, target 0.8325, selisih 1%, tahap=1, bersih=true).",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "CROP_DRAG",
+      "timestamp": "2026-12-21T17:11:50.014Z"
+    },
+    {
+      "details": {
+        "fusedEvalResult": null,
+        "panShiftResult": null,
+        "pass1AspectErrorPct": 1,
+        "pass1Registration": {
+          "actualBox": {
+            "height": 0.5446,
+            "width": 1,
+            "x": 0,
+            "y": 0.1951
+          },
+          "aligned": true,
+          "edgeAdjustments": {
+            "bottom": 0,
+            "left": 0,
+            "right": 0,
+            "top": 0
+          },
+          "matched": true,
+          "maxEdgeDrift": 0.0101,
+          "ncc": 0.9986,
+          "reasoning": "Registrasi NCC cocok kuat (99.9%), deviasi maks 1.0% — crop Tahap 1 sudah akurat, langsung selesai tanpa ubahan.",
+          "shiftPlan": {
+            "hasResize": false,
+            "hasShift": false,
+            "isPureShift": false,
+            "remainingAdj": {
+              "bottom": 0,
+              "left": 0,
+              "right": 0,
+              "top": 0
+            },
+            "shiftX": 0,
+            "shiftY": 0
+          }
+        },
+        "pass1VisualCheck": null,
+        "pass2Applied": false,
+        "pass2Registration": null,
+        "pass2VisualCheck": null,
+        "refineAdjUsed": null,
+        "refineReason": "ncc_aligned_stop",
+        "visionVerifyResult": null
+      },
+      "id": "log_1797873109914_pk0l0",
+      "level": "SUCCESS",
+      "message": "Registrasi NCC cocok kuat (99.9%), deviasi maks 1.0% — crop Tahap 1 sudah akurat, langsung selesai tanpa ubahan.",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "CROP_DRAG",
+      "timestamp": "2026-12-21T17:11:49.914Z"
+    },
+    {
+      "details": {
+        "cropBox": {
+          "height": 0.5425,
+          "width": 1,
+          "x": 0,
+          "y": 0.2006
+        },
+        "expectedAspect": 0.8325,
+        "frameRectBefore": {
+          "h": 403,
+          "w": 181,
+          "x": 408,
+          "y": 96
+        },
+        "geomBefore": {
+          "aspect": 0.4516,
+          "bottom": 503,
+          "hasAllFour": true,
+          "height": 403,
+          "left": 412,
+          "right": 594,
+          "top": 100,
+          "valid": true,
+          "width": 182
+        },
+        "grabHandlesBefore": {
+          "bl": {
+            "ariaLabel": "Tuas ambil kiri bawah",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 412,
+              "y": 503
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "cYB6Fd",
+            "offsetLeft": 392,
+            "offsetTop": 483,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 392,
+              "y": 483
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          },
+          "br": {
+            "ariaLabel": "Tuas ambil kanan bawah",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 594,
+              "y": 503
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "ZESFgd",
+            "offsetLeft": 574,
+            "offsetTop": 483,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 574,
+              "y": 483
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          },
+          "tl": {
+            "ariaLabel": "Tuas ambil kiri atas",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 412,
+              "y": 100
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "GSHKke",
+            "offsetLeft": 392,
+            "offsetTop": 80,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 392,
+              "y": 80
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          },
+          "tr": {
+            "ariaLabel": "Tuas ambil kanan atas",
+            "ariaValueMax": null,
+            "ariaValueMin": null,
+            "ariaValueNow": null,
+            "center": {
+              "x": 594,
+              "y": 100
+            },
+            "className": "q6t6Se",
+            "cursor": "default",
+            "jsname": "yr37Fe",
+            "offsetLeft": 574,
+            "offsetTop": 80,
+            "parentRect": {
+              "h": 0,
+              "w": 1006,
+              "x": 0,
+              "y": 0
+            },
+            "pointerEvents": "all",
+            "position": "absolute",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 574,
+              "y": 80
+            },
+            "role": "slider",
+            "tabIndex": 0,
+            "tag": "DIV",
+            "transform": "none"
+          }
+        },
+        "pollCount": 3,
+        "pollSamples": [
+          {
+            "aboveSlider": true,
+            "br": {
+              "x": 594,
+              "y": 503
+            },
+            "h": 403,
+            "recoveryCount": 0,
+            "rotTop": 522,
+            "t": 2,
+            "tl": {
+              "x": 412,
+              "y": 100
+            },
+            "valid": true,
+            "w": 182
+          }
+        ],
+        "preEditAspectRatio": 0.4494,
+        "recoveryCount": 0,
+        "rotRect": {
+          "h": 80,
+          "w": 465,
+          "x": 247,
+          "y": 522
+        },
+        "settleElapsedMs": 317,
+        "settleReason": "stable_above_slider",
+        "snappedRatioInfo": {
+          "adjustedAxis": "none",
+          "cropBox": {
+            "height": 0.5425,
+            "width": 1,
+            "x": 0,
+            "y": 0.2006
+          },
+          "errorBeforePct": 3.56,
+          "finalAspect": 0.8285,
+          "matchedId": null,
+          "matchedLabel": null,
+          "rawAspect": 0.8285,
+          "snapped": false,
+          "targetAspect": null
+        }
+      },
+      "id": "log_1797873107371_9eu4a",
+      "level": "STEP",
+      "message": "Tuas pangkas siap (stable_above_slider, 317ms, 182x403, rasio=0.4516 → target=0.8325). Memulai geser koordinat absolut + kalibrasi auto-zoom...",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "CROP_DRAG",
+      "timestamp": "2026-12-21T17:11:47.371Z"
+    },
+    {
+      "details": {
+        "ariaSelected": "false",
+        "cropTabBtn": {
+          "ariaLabel": "Pangkas",
+          "className": "LXTxRc-AznF2e",
+          "cursor": "pointer",
+          "id": "editor-tab-id--2",
+          "pointerEvents": "auto",
+          "rect": {
+            "h": 47,
+            "w": 60,
+            "x": 1066,
+            "y": 0
+          },
+          "role": "tab",
+          "tag": "BUTTON"
+        },
+        "justEnteredEdit": true
+      },
+      "id": "log_1797873106585_t3ovo",
+      "level": "STEP",
+      "message": "Mengaktifkan tab Pangkas / Crop...",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-21T17:11:46.585Z"
+    },
+    {
+      "details": {
+        "checks": 1,
+        "elapsedMs": 1846,
+        "frameFound": true,
+        "nonUniform": 19
+      },
+      "id": "log_1797873106580_8490j",
+      "level": "STEP",
+      "message": "Kanvas WebGL editor siap (1846ms, cek=1, frameFound=true).",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-21T17:11:46.580Z"
+    },
+    {
+      "details": {
+        "editBtn": {
+          "ariaLabel": "Edit",
+          "className": "pYTkkf-Bz112c-LgbsSe pYTkkf-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc O8EXO  cx6Jyd",
+          "cursor": "pointer",
+          "jsname": "LgbsSe",
+          "pointerEvents": "auto",
+          "rect": {
+            "h": 40,
+            "w": 40,
+            "x": 754,
+            "y": 12
+          },
+          "tag": "BUTTON"
+        },
+        "pathnameBefore": "/photo/AF1QipMDVIJzF2zwu6Y3QDZW7FrQuAxHV3KHiRBLM65A"
+      },
+      "id": "log_1797873104607_c7qyw",
+      "level": "STEP",
+      "message": "Mengklik tombol Edit Google Photos (percobaan 1)...",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "CROP_EDITOR",
+      "timestamp": "2026-12-21T17:11:44.607Z"
+    },
+    {
+      "details": {
+        "apiErrorSummary": "Server AI Google sedang mengalami lonjakan trafik sementara (HTTP 503). Silakan coba klik ulang dalam beberapa detik.",
+        "engine": "auto",
+        "platform": "instagram",
+        "sourceApp": "unknown"
+      },
+      "id": "log_1797873104599_h52pv",
+      "level": "INFO",
+      "message": "Tidak ada teks/username sosmed terdeteksi; melanjutkan crop dengan prosedur foto biasa.",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "DESCRIPTION",
+      "timestamp": "2026-12-21T17:11:44.599Z"
+    },
+    {
+      "details": {
+        "finalDescription": null,
+        "httpStatus": 503,
+        "localCropBox": {
+          "height": 0.5425,
+          "width": 1,
+          "x": 0,
+          "y": 0.2006
+        }
+      },
+      "id": "log_1797873104593_funea",
+      "level": "WARN",
+      "message": "Vision API gagal (Server AI Google sedang mengalami lonjakan trafik sementara (HTTP 503). Silakan coba klik ulang dalam beberapa detik.); beralih otomatis ke deteksi batas piksel & OCR lokal.",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "DETECT",
+      "timestamp": "2026-12-21T17:11:44.593Z"
+    },
+    {
+      "details": {
+        "accountName": "",
+        "confidence": 0,
+        "formattedDescription": "",
+        "found": false,
+        "platform": "unknown",
+        "rawZones": [
+          {
+            "text": "— Post\na rine |",
+            "zone": "tweet_header"
+          },
+          {
+            "text": "1 Dicembre 2023\nIe sskaprynii_\n£1 Tazzy - Hf It's Lovin That You Want (Sped Up)",
+            "zone": "post_caption"
+          },
+          {
+            "text": "=i\n(Ney",
+            "zone": "card_overlay_bottom"
+          }
+        ],
+        "rejectedStoriesTray": true,
+        "source": "none"
+      },
+      "id": "log_1797873104590_y06ft",
+      "level": "INFO",
+      "message": "OCR Lokal Username: Baris lingkaran Stories terdeteksi di atas foto (foto kemungkinan diperbesar/zoom); username dikosongkan agar tidak salah akun.",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "DETECT",
+      "timestamp": "2026-12-21T17:11:44.590Z"
+    },
+    {
+      "details": {
+        "regions": [
+          {
+            "confidence": 48,
+            "text": "— Post\na rine |\n",
+            "zone": "tweet_header"
+          },
+          {
+            "confidence": 76,
+            "text": "1 Dicembre 2023\nIe sskaprynii_\n£1 Tazzy - Hf It's Lovin That You Want (Sped Up)\n",
+            "zone": "post_caption"
+          },
+          {
+            "confidence": 61,
+            "text": "=i\n(Ney\n",
+            "zone": "card_overlay_bottom"
+          }
+        ]
+      },
+      "durationMs": 1284,
+      "id": "log_1797873104587_g9ttm",
+      "level": "STEP",
+      "message": "OCR lokal offline selesai (1284ms, 3 zona).",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "DETECT",
+      "timestamp": "2026-12-21T17:11:44.587Z"
+    },
+    {
+      "details": {
+        "avatarClusterCount": 2,
+        "isStoriesTray": true,
+        "midChromaRatio": 0.382,
+        "reason": "Terdeteksi 2 lingkaran avatar berwarna sejajar (baris Stories) di atas foto — diabaikan agar tidak salah ambil username."
+      },
+      "id": "log_1797873103280_jmfbk",
+      "level": "INFO",
+      "message": "Pelindung baris Stories (Lokal): Terdeteksi 2 lingkaran avatar berwarna sejajar (baris Stories) di atas foto — diabaikan agar tidak salah ambil username.",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "DETECT",
+      "timestamp": "2026-12-21T17:11:43.280Z"
+    },
+    {
+      "details": {
+        "bodyLength": 1075,
+        "bodySnippet": "{\"code\":\"ERR_NETWORK_API\",\"error\":\"Server AI Google sedang mengalami lonjakan trafik sementara (HTTP 503). Silakan coba klik ulang dalam beberapa detik.\",\"serverTiming\":{\"serverVersion\":\"1.13.0\",\"mode\":\"crop_and_describe\",\"payloadBytes\":33027,\"totalMs\":8289,\"attempts\":[{\"model\":\"gemini-3.5-flash-lite\",\"attempt\":1,\"dura",
+        "contentType": "application/json; charset=utf-8",
+        "durationMs": 8598,
+        "finalUrl": "https://photoclipper-739795916310.asia-south1.run.app/api/analyze-screenshot",
+        "httpStatus": 503,
+        "redirected": false,
+        "requestUrl": "https://photoclipper-739795916310.asia-south1.run.app/api/analyze-screenshot",
+        "serverTiming": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "durationMs": 3408,
+              "error": "{\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\",\"status\":\"UNAVAILABLE\"}}",
+              "model": "gemini-3.5-flash-lite",
+              "ok": false
+            },
+            {
+              "attempt": 2,
+              "durationMs": 1503,
+              "error": "{\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\",\"status\":\"UNAVAILABLE\"}}",
+              "model": "gemini-3.5-flash-lite",
+              "ok": false
+            },
+            {
+              "attempt": 1,
+              "durationMs": 2677,
+              "error": "{\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\",\"status\":\"UNAVAILABLE\"}}",
+              "model": "gemini-4-hydrogen",
+              "ok": false
+            }
+          ],
+          "mode": "crop_and_describe",
+          "payloadBytes": 33027,
+          "serverVersion": "1.13.0",
+          "totalMs": 8289
+        },
+        "statusText": ""
+      },
+      "durationMs": 8598,
+      "errorCode": "ERR_NETWORK_API",
+      "id": "log_1797873103275_dd77q",
+      "level": "ERROR",
+      "message": "Gemini Vision API gagal (8598ms): Server AI Google sedang mengalami lonjakan trafik sementara (HTTP 503). Silakan coba klik ulang dalam beberapa detik.",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "DETECT",
+      "timestamp": "2026-12-21T17:11:43.275Z"
+    },
+    {
+      "details": {
+        "base64Chars": 44036,
+        "mimeType": "image/jpeg",
+        "mode": "crop_and_describe",
+        "payloadKB": 32.3,
+        "targetUrl": "https://photoclipper-739795916310.asia-south1.run.app/api/analyze-screenshot",
+        "timeoutMs": 28000
+      },
+      "id": "log_1797873094671_xflkj",
+      "level": "STEP",
+      "message": "Mengirim screenshot (32.3 KB) ke Gemini Vision API (mode=crop_and_describe, timeout=28s)...",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "DETECT",
+      "timestamp": "2026-12-21T17:11:34.671Z"
+    },
+    {
+      "details": {
+        "analyzedPhotoSize": {
+          "h": 623,
+          "w": 280
+        },
+        "captureSource": "media_rect",
+        "capturedSize": {
+          "h": 623,
+          "w": 280
+        },
+        "editorFrameRect": {
+          "height": 1,
+          "width": 1,
+          "x": 0,
+          "y": 0
+        },
+        "engine": "auto",
+        "localResult": {
+          "bgRgb": [
+            8,
+            8,
+            8
+          ],
+          "borderUniformity": 0.91,
+          "bottomBarRatio": 0.2568,
+          "confidence": 0.91,
+          "cropBox": {
+            "height": 0.5425,
+            "width": 1,
+            "x": 0,
+            "y": 0.2006
+          },
+          "hasTrimmableBorder": true,
+          "isSocialScreenshot": true,
+          "reasoning": "Terdeteksi bingkai UI screenshot tema gelap.",
+          "theme": "dark",
+          "topBarRatio": 0.2006
+        },
+        "pageHint": {
+          "appLabel": "Instagram",
+          "confidence": 0.96,
+          "fileName": "Screenshot_20241003_040359_Instagram.jpg",
+          "isCameraPhoto": false,
+          "isScreenshot": true,
+          "platformHint": "instagram",
+          "source": "info_panel_aria"
+        },
+        "pillarboxStripped": false,
+        "selectedMedia": {
+          "ariaLabel": "Foto - Potret - 3 Okt 2024, 04.03.59",
+          "centerDist": 0,
+          "inTopStack": true,
+          "kind": "img",
+          "rect": {
+            "h": 623,
+            "w": 280,
+            "x": 363,
+            "y": 0
+          },
+          "score": 2174440
+        }
+      },
+      "id": "log_1797873094659_znom2",
+      "level": "STEP",
+      "message": "Pemindaian lokal selesai (media_rect, isSocial=true, tema=dark, rasio=0.449).",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "DETECT",
+      "timestamp": "2026-12-21T17:11:34.659Z"
+    },
+    {
+      "details": {
+        "autoCopyDescription": true,
+        "canvases": [],
+        "cropHandleCandidates": [],
+        "engine": "auto",
+        "images": [
+          {
+            "area": 174440,
+            "ariaHidden": false,
+            "ariaLabel": "Foto - Potret - 3 Okt 2024, 04.03.59",
+            "centerDist": 0,
+            "complete": true,
+            "inTopStack": true,
+            "kind": "img",
+            "minOpacity": 1,
+            "naturalHeight": 623,
+            "naturalWidth": 280,
+            "rect": {
+              "h": 623,
+              "w": 280,
+              "x": 363,
+              "y": 0
+            },
+            "score": 2174440,
+            "srcHost": "photos.fife.usercontent.google.com",
+            "visible": true
+          },
+          {
+            "area": 174440,
+            "ariaHidden": false,
+            "ariaLabel": "Foto - Potret - 3 Okt 2024, 04.03.56",
+            "centerDist": 0,
+            "complete": true,
+            "hiddenReason": "visibility:hidden@depth0",
+            "inTopStack": true,
+            "kind": "img",
+            "minOpacity": 1,
+            "naturalHeight": 623,
+            "naturalWidth": 280,
+            "rect": {
+              "h": 623,
+              "w": 280,
+              "x": 363,
+              "y": 0
+            },
+            "score": -7825560,
+            "srcHost": "photos.fife.usercontent.google.com",
+            "visible": false
+          },
+          {
+            "area": 174440,
+            "ariaHidden": false,
+            "ariaLabel": "Foto - Potret - 3 Okt 2024, 04.04.04",
+            "centerDist": 151,
+            "complete": true,
+            "hiddenReason": "visibility:hidden@depth0",
+            "inTopStack": true,
+            "kind": "img",
+            "minOpacity": 1,
+            "naturalHeight": 623,
+            "naturalWidth": 280,
+            "rect": {
+              "h": 623,
+              "w": 280,
+              "x": 212,
+              "y": 0
+            },
+            "score": -8354060,
+            "srcHost": "photos.fife.usercontent.google.com",
+            "visible": false
+          }
+        ],
+        "isInEditCanvas": false,
+        "isSinglePhotoPage": true,
+        "label": "workflow_start_crop_and_describe",
+        "pathname": "/photo/AF1QipMDVIJzF2zwu6Y3QDZW7FrQuAxHV3KHiRBLM65A",
+        "textInputs": [
+          {
+            "ariaLabel": "Telusuri foto dan album",
+            "rect": {
+              "h": 48,
+              "w": 627,
+              "x": 312,
+              "y": 8
+            },
+            "tag": "INPUT",
+            "visible": true
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 25,
+              "w": 297,
+              "x": 1030,
+              "y": 76
+            },
+            "tag": "TEXTAREA",
+            "visible": true
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 0,
+              "w": 0,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "TEXTAREA",
+            "visible": false
+          },
+          {
+            "ariaLabel": "Deskripsi",
+            "placeholder": "Tambahkan deskripsi",
+            "rect": {
+              "h": 0,
+              "w": 0,
+              "x": 0,
+              "y": 0
+            },
+            "tag": "TEXTAREA",
+            "visible": false
+          }
+        ],
+        "version": "1.13.0",
+        "viewport": {
+          "dpr": 1,
+          "h": 623,
+          "w": 1366
+        },
+        "visibleButtons": [
+          {
+            "ariaLabel": "Buat dan tambahkan foto",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1134,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Bantuan & Masukan",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1174,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Aplikasi Google",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1254,
+              "y": 12
+            },
+            "role": "button",
+            "tag": "A"
+          },
+          {
+            "ariaLabel": "Akun Google: Putri Bangsat  \n(mvputribgst@gmail.com), Langganan Google",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1302,
+              "y": 12
+            },
+            "role": "button",
+            "tag": "A"
+          },
+          {
+            "ariaLabel": "Semua foto",
+            "ariaSelected": "true",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 88
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Foto"
+          },
+          {
+            "ariaLabel": "Pembaruan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 136
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Pembaruan"
+          },
+          {
+            "ariaLabel": "Luaskan daftar album",
+            "rect": {
+              "h": 48,
+              "w": 24,
+              "x": 12,
+              "y": 248
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Album",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 248
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Album"
+          },
+          {
+            "ariaLabel": "Luaskan daftar dokumen",
+            "rect": {
+              "h": 48,
+              "w": 24,
+              "x": 12,
+              "y": 296
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Dokumen",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 296
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Dokumen"
+          },
+          {
+            "ariaLabel": "Screenshot & rekaman",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 344
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Screenshot & rekaman"
+          },
+          {
+            "ariaLabel": "Favorit",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 392
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Favorit"
+          },
+          {
+            "ariaLabel": "Orang & hewan peliharaan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 440
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Orang & hewan peliharaan"
+          },
+          {
+            "ariaLabel": "Tempat",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 488
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Tempat"
+          },
+          {
+            "ariaLabel": "Video",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 536
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Video"
+          },
+          {
+            "ariaLabel": "Baru ditambahkan",
+            "ariaSelected": "false",
+            "rect": {
+              "h": 48,
+              "w": 217,
+              "x": 12,
+              "y": 584
+            },
+            "role": "tab",
+            "tag": "A",
+            "text": "Baru ditambahkan"
+          },
+          {
+            "rect": {
+              "h": 32,
+              "w": 191,
+              "x": 16,
+              "y": 64
+            },
+            "role": "button",
+            "tag": "C-WIZ",
+            "text": "Screenshot & rekaman"
+          },
+          {
+            "ariaLabel": "Tutup",
+            "rect": {
+              "h": 32,
+              "w": 32,
+              "x": 958,
+              "y": 64
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Bagikan",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 714,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Edit",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 754,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Perbesar",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 794,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Buka info",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 834,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Favorit",
+            "ariaPressed": "true",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 874,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Pindahkan ke sampah",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 914,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Opsi lainnya",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 954,
+              "y": 12
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Lihat foto sebelumnya",
+            "rect": {
+              "h": 56,
+              "w": 56,
+              "x": 28,
+              "y": 284
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Lihat foto berikutnya",
+            "rect": {
+              "h": 56,
+              "w": 56,
+              "x": 922,
+              "y": 284
+            },
+            "role": "button",
+            "tag": "DIV"
+          },
+          {
+            "ariaLabel": "Tutup info",
+            "rect": {
+              "h": 40,
+              "w": 40,
+              "x": 1014,
+              "y": 8
+            },
+            "tag": "BUTTON"
+          },
+          {
+            "ariaLabel": "Edit wajah",
+            "rect": {
+              "h": 44,
+              "w": 345,
+              "x": 1006,
+              "y": 121
+            },
+            "role": "button",
+            "tag": "DIV",
+            "text": "Orang"
+          },
+          {
+            "rect": {
+              "h": 80,
+              "w": 345,
+              "x": 1006,
+              "y": 336
+            },
+            "role": "button",
+            "tag": "DIV",
+            "text": "3 Okt 2024Kam, 04.03GMT+07:00"
+          }
+        ],
+        "visibleButtonsCount": 30
+      },
+      "id": "log_1797873094540_m6a98",
+      "level": "INFO",
+      "message": "Memulai alur \"crop_and_describe\" (mesin=auto) [run_mxxj7y4n_sa4] pada /photo/AF1QipMDVIJzF2zwu6Y3QDZW7FrQuAxHV3KHiRBLM65A",
+      "runId": "run_mxxj7y4n_sa4",
+      "stage": "CAPTURE",
+      "timestamp": "2026-12-21T17:11:34.540Z"
+    }
+  ]
+}
