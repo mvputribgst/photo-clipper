@@ -2880,10 +2880,30 @@ export function measureActualCropAgainstOriginalRGBA(
   const maxEdgeDrift = Number(
     Math.max(Math.abs(rawLeft), Math.abs(rawTop), Math.abs(rawRight), Math.abs(rawBottom)).toFixed(4),
   );
-  const aligned = maxEdgeDrift <= alignTolerance;
 
+  // High-confidence pure-shift detection: when NCC >= 0.95 and opposing edges show a clean
+  // uniform translation (e.g. -0.8% top & +0.8% bottom on IG Stories), 0.75% (~4-5px) is visually
+  // noticeable as a black UI sliver on one side and photo cut on the opposite side.
+  const pureShiftTol = 0.0075;
+  const hasPureShiftY =
+    rawTop * rawBottom < 0 &&
+    Math.min(Math.abs(rawTop), Math.abs(rawBottom)) >= pureShiftTol &&
+    Math.abs(rawTop + rawBottom) <= 0.006 &&
+    Math.abs(rawLeft) <= 0.008 &&
+    Math.abs(rawRight) <= 0.008;
+  const hasPureShiftX =
+    rawLeft * rawRight < 0 &&
+    Math.min(Math.abs(rawLeft), Math.abs(rawRight)) >= pureShiftTol &&
+    Math.abs(rawLeft + rawRight) <= 0.006 &&
+    Math.abs(rawTop) <= 0.008 &&
+    Math.abs(rawBottom) <= 0.008;
+  const highConfPureShift = bestNcc >= 0.95 && (hasPureShiftY || hasPureShiftX);
+
+  const aligned = maxEdgeDrift <= alignTolerance && !highConfPureShift;
+
+  const minKeepDrift = highConfPureShift ? 0.006 : 0.008;
   const clampDrift = (v: number): number => {
-    if (!Number.isFinite(v) || Math.abs(v) < 0.008) return 0;
+    if (!Number.isFinite(v) || Math.abs(v) < minKeepDrift) return 0;
     return Number(Math.max(-0.18, Math.min(0.20, v)).toFixed(4));
   };
 
@@ -2896,7 +2916,7 @@ export function measureActualCropAgainstOriginalRGBA(
         bottom: clampDrift(rawBottom),
       };
 
-  const shiftPlan = decomposeEdgeAdjustmentsToShiftAndResize(edgeAdjustments, 0.008);
+  const shiftPlan = decomposeEdgeAdjustmentsToShiftAndResize(edgeAdjustments, minKeepDrift);
 
   const reasoning = aligned
     ? `Registrasi NCC cocok kuat (${(bestNcc * 100).toFixed(1)}%), deviasi tepi maksimal ${(maxEdgeDrift * 100).toFixed(1)}% <= ${(alignTolerance * 100).toFixed(1)}% — crop Tahap 1 sudah akurat, langsung selesai tanpa ubahan.`

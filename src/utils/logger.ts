@@ -66,6 +66,12 @@ export function filterLogs(
   });
 }
 
+export function scrubSensitiveText(input: string): string {
+  return input
+    .replace(/(Akun Google|Google Account)\s*:\s*[^,\n]+/gi, '$1: [AKUN_DISENSOR]')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[EMAIL_DISENSOR]');
+}
+
 export function exportLogsAsJson(
   logs: ActivityLogEntry[],
   meta: Record<string, unknown> = {},
@@ -74,7 +80,7 @@ export function exportLogsAsJson(
   return JSON.stringify(
     {
       extension: 'PhotoClipper',
-      version: '1.14.0',
+      version: '1.15.0',
       exportedAt: new Date().toISOString(),
       totalEntries: logs.length,
       summary: {

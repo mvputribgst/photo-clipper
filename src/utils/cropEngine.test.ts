@@ -971,5 +971,49 @@ test('Regression (real log): measureActualCropAgainstOriginalRGBA with allowAspe
   assert.ok(measured.actualBox.width >= 0.98, `expected full width ~1.0, got ${measured.actualBox.width}`);
 });
 
+test('Regression (real log fb_0/fb_1): high-confidence pure vertical shift (~0.85% on IG Story) triggers Stage 2 pan instead of being ignored', () => {
+  const W = 280;
+  const H = 623;
+  // Simulate 9:16 Instagram Story photo spanning y=46..543 (0.0738 .. 0.8716, height=0.799)
+  const orig = buildMockScreenshotBuffer(W, H, [0, 0, 0], { yStart: 46, yEnd: 543 });
+  const intended = { x: 0, y: 0.073, width: 1, height: 0.799 };
+  // Real Pass 1 landed -0.85% too high (y=0.0645, h=0.7995 -> black sliver at top + photo cut at bottom)
+  const shiftedPass1 = { x: 0, y: 0.0645, width: 1, height: 0.7995 };
+  const insetNorm = { left: 0.025, top: 0.017, right: 0.025, bottom: 0.017 };
+
+  const postW = 216;
+  const postH = 389;
+  const post = new Uint8ClampedArray(postW * postH * 4);
+  const sx = shiftedPass1.x + insetNorm.left * shiftedPass1.width;
+  const sy = shiftedPass1.y + insetNorm.top * shiftedPass1.height;
+  const sw = shiftedPass1.width * (1 - insetNorm.left - insetNorm.right);
+  const sh = shiftedPass1.height * (1 - insetNorm.top - insetNorm.bottom);
+  for (let y = 0; y < postH; y++) {
+    const oy = Math.min(H - 1, Math.max(0, Math.round((sy + ((y + 0.5) / postH) * sh) * (H - 1))));
+    for (let x = 0; x < postW; x++) {
+      const ox = Math.min(W - 1, Math.max(0, Math.round((sx + ((x + 0.5) / postW) * sw) * (W - 1))));
+      const oi = (oy * W + ox) * 4;
+      const di = (y * postW + x) * 4;
+      post[di] = orig[oi];
+      post[di + 1] = orig[oi + 1];
+      post[di + 2] = orig[oi + 2];
+      post[di + 3] = 255;
+    }
+  }
+
+  const res = measureActualCropAgainstOriginalRGBA(orig, W, H, post, postW, postH, intended, {
+    insetNorm,
+    alignTolerance: 0.014,
+    minNcc: 0.86,
+  });
+
+  assert.equal(res.matched, true);
+  assert.ok(res.ncc >= 0.95, `expected high NCC >= 0.95, got ${res.ncc}`);
+  assert.equal(res.aligned, false, '0.85% pure vertical shift with NCC >= 0.95 must trigger Stage 2 pan correction');
+  assert.equal(res.shiftPlan.isPureShift, true);
+  assert.ok(res.edgeAdjustments.top > 0.006, `expected positive top trim, got ${res.edgeAdjustments.top}`);
+  assert.ok(res.edgeAdjustments.bottom < -0.006, `expected negative bottom expand, got ${res.edgeAdjustments.bottom}`);
+});
+
 
 

@@ -13,7 +13,7 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.14.0';
+export const EXTENSION_VERSION = '1.15.0';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -118,10 +118,60 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     defaultShortcutMap[s.id] = s.combo;
   }
 
-  const loggerJs = `// PhotoClipper v${EXTENSION_VERSION} — Detailed Debug Activity Logger (chrome.storage.local)
+  const loggerJs = `// PhotoClipper v${EXTENSION_VERSION} — Adaptive Tiered Activity Logger (chrome.storage.local)
+// Clean successful runs are automatically compacted into 1 concise summary entry (~0.8 KB).
+// Failed runs (ERROR/WARN) and user-corrected runs (FEEDBACK) retain 100% full forensic logs.
+// Personal Google Account names and email addresses are automatically redacted from all entries.
 (function initPhotoClipperLogger(globalScope) {
   const LOG_KEY = 'photocropper_gp_logs';
   const MAX_LOGS = 800;
+
+  function scrubSensitiveText(str) {
+    if (typeof str !== 'string' || !str) return str;
+    return str
+      .replace(/(Akun Google|Google Account)\\s*:\\s*[^,\\n]+/gi, '$1: [AKUN_DISENSOR]')
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '[EMAIL_DISENSOR]');
+  }
+
+  function scrubSensitiveData(value, depth = 0) {
+    if (value == null || depth > 7) return value;
+    if (typeof value === 'string') {
+      if (value.startsWith('data:image/')) return value;
+      return scrubSensitiveText(value);
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => scrubSensitiveData(item, depth + 1));
+    }
+    if (typeof value === 'object') {
+      const out = {};
+      const keys = Object.keys(value);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (k === 'comparisonThumbDataUrl') {
+          out[k] = value[k];
+        } else {
+          out[k] = scrubSensitiveData(value[k], depth + 1);
+        }
+      }
+      return out;
+    }
+    return value;
+  }
+
+  function trimAndCapLogs(list) {
+    let thumbCount = 0;
+    return list.slice(0, MAX_LOGS).map((item) => {
+      if (item && item.details && typeof item.details.comparisonThumbDataUrl === 'string') {
+        thumbCount += 1;
+        if (thumbCount > 20) {
+          const copy = Object.assign({}, item.details);
+          delete copy.comparisonThumbDataUrl;
+          return Object.assign({}, item, { details: copy });
+        }
+      }
+      return item;
+    });
+  }
 
   async function appendLog(entry) {
     const record = {
@@ -130,10 +180,10 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       runId: entry.runId || undefined,
       level: entry.level || 'INFO',
       stage: entry.stage || 'INIT',
-      message: String(entry.message || ''),
+      message: scrubSensitiveText(String(entry.message || '')),
       durationMs: typeof entry.durationMs === 'number' ? entry.durationMs : undefined,
       errorCode: entry.errorCode || undefined,
-      details: entry.details || undefined,
+      details: entry.details ? scrubSensitiveData(entry.details) : undefined,
     };
     try {
       const prefix = '[PhotoClipper][' + record.level + '][' + record.stage + ']' + (record.runId ? '[' + record.runId + ']' : '');
@@ -147,20 +197,7 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       const store = await chrome.storage.local.get(LOG_KEY);
       const list = Array.isArray(store[LOG_KEY]) ? store[LOG_KEY] : [];
       list.unshift(record);
-      // Cap stored feedback comparison thumbnails to 20 newest entries to keep chrome.storage.local lightweight
-      let thumbCount = 0;
-      const trimmed = list.slice(0, MAX_LOGS).map((item) => {
-        if (item && item.details && typeof item.details.comparisonThumbDataUrl === 'string') {
-          thumbCount += 1;
-          if (thumbCount > 20) {
-            const copy = Object.assign({}, item.details);
-            delete copy.comparisonThumbDataUrl;
-            return Object.assign({}, item, { details: copy });
-          }
-        }
-        return item;
-      });
-      await chrome.storage.local.set({ [LOG_KEY]: trimmed });
+      await chrome.storage.local.set({ [LOG_KEY]: trimAndCapLogs(list) });
     } catch (err) {
       console.warn('[PhotoClipper] Gagal menyimpan log:', err);
     }
@@ -172,11 +209,64 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     return Array.isArray(store[LOG_KEY]) ? store[LOG_KEY] : [];
   }
 
+  async function getRunLogs(runId) {
+    if (!runId) return [];
+    const list = await getLogs();
+    return list.filter((item) => item && item.runId === runId).reverse();
+  }
+
+  /**
+   * Collapses all intermediate logs of a clean successful run into 1 concise summary entry.
+   * Never compacts runs that contain any ERROR, WARN, or FEEDBACK entry.
+   */
+  async function compactRunLogs(runId, summaryEntry) {
+    if (!runId || !summaryEntry) return { compacted: false, removedCount: 0 };
+    try {
+      const store = await chrome.storage.local.get(LOG_KEY);
+      const list = Array.isArray(store[LOG_KEY]) ? store[LOG_KEY] : [];
+      const runItems = list.filter((item) => item && item.runId === runId);
+      const hasProblemOrFeedback = runItems.some(
+        (item) => item.level === 'ERROR' || item.level === 'WARN' || item.stage === 'FEEDBACK'
+      );
+      if (hasProblemOrFeedback) {
+        return { compacted: false, removedCount: 0, reason: 'retained_full_due_to_warn_error_or_feedback' };
+      }
+
+      const record = {
+        id: 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        timestamp: new Date().toISOString(),
+        runId,
+        level: summaryEntry.level || 'SUCCESS',
+        stage: summaryEntry.stage || 'BADGE',
+        message: scrubSensitiveText(String(summaryEntry.message || '')),
+        durationMs: typeof summaryEntry.durationMs === 'number' ? summaryEntry.durationMs : undefined,
+        details: summaryEntry.details ? scrubSensitiveData(summaryEntry.details) : undefined,
+      };
+      const others = list.filter((item) => !item || item.runId !== runId);
+      others.unshift(record);
+      await chrome.storage.local.set({ [LOG_KEY]: trimAndCapLogs(others) });
+      console.log('[PhotoClipper][SUCCESS][BADGE][' + runId + ']', record.message, record.details || '');
+      return { compacted: true, removedCount: runItems.length, record };
+    } catch (err) {
+      console.warn('[PhotoClipper] Gagal meringkas log run:', err);
+      return { compacted: false, removedCount: 0, error: String(err) };
+    }
+  }
+
   async function clearLogs() {
     await chrome.storage.local.set({ [LOG_KEY]: [] });
   }
 
-  globalScope.PhotoClipperLogger = { appendLog, getLogs, clearLogs, LOG_KEY };
+  globalScope.PhotoClipperLogger = {
+    appendLog,
+    getLogs,
+    getRunLogs,
+    compactRunLogs,
+    clearLogs,
+    scrubSensitiveText,
+    scrubSensitiveData,
+    LOG_KEY,
+  };
 })(typeof self !== 'undefined' ? self : window);
 `;
 
@@ -3302,13 +3392,28 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     const rawRight = (actualBox.x + actualBox.width - (intendedBox.x + intendedBox.width)) / actualBox.width;
     const rawBottom = (actualBox.y + actualBox.height - (intendedBox.y + intendedBox.height)) / actualBox.height;
     const maxEdgeDrift = Number(Math.max(Math.abs(rawLeft), Math.abs(rawTop), Math.abs(rawRight), Math.abs(rawBottom)).toFixed(4));
-    const aligned = maxEdgeDrift <= alignTolerance;
+    const pureShiftTol = 0.0075;
+    const hasPureShiftY =
+      rawTop * rawBottom < 0 &&
+      Math.min(Math.abs(rawTop), Math.abs(rawBottom)) >= pureShiftTol &&
+      Math.abs(rawTop + rawBottom) <= 0.006 &&
+      Math.abs(rawLeft) <= 0.008 &&
+      Math.abs(rawRight) <= 0.008;
+    const hasPureShiftX =
+      rawLeft * rawRight < 0 &&
+      Math.min(Math.abs(rawLeft), Math.abs(rawRight)) >= pureShiftTol &&
+      Math.abs(rawLeft + rawRight) <= 0.006 &&
+      Math.abs(rawTop) <= 0.008 &&
+      Math.abs(rawBottom) <= 0.008;
+    const highConfPureShift = bestNcc >= 0.95 && (hasPureShiftY || hasPureShiftX);
+    const aligned = maxEdgeDrift <= alignTolerance && !highConfPureShift;
 
-    const clampDrift = (v) => (!Number.isFinite(v) || Math.abs(v) < 0.008 ? 0 : Number(Math.max(-0.18, Math.min(0.20, v)).toFixed(4)));
+    const minKeepDrift = highConfPureShift ? 0.006 : 0.008;
+    const clampDrift = (v) => (!Number.isFinite(v) || Math.abs(v) < minKeepDrift ? 0 : Number(Math.max(-0.18, Math.min(0.20, v)).toFixed(4)));
     const edgeAdjustments = aligned
       ? { left: 0, top: 0, right: 0, bottom: 0 }
       : { left: clampDrift(rawLeft), top: clampDrift(rawTop), right: clampDrift(rawRight), bottom: clampDrift(rawBottom) };
-    const shiftPlan = decomposeEdgeAdjustmentsToShiftAndResize(edgeAdjustments, 0.008);
+    const shiftPlan = decomposeEdgeAdjustmentsToShiftAndResize(edgeAdjustments, minKeepDrift);
 
     return {
       matched: true,
@@ -4694,8 +4799,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           stage: 'FEEDBACK',
           message: report.summary,
           details: Object.assign(
-            { feedback: report },
-            comparisonThumbDataUrl ? { comparisonThumbDataUrl } : {}
+            { logMode: 'full_feedback', feedback: report },
+            comparisonThumbDataUrl ? { comparisonThumbDataUrl } : {},
+            session.fullDiagnostics ? { fullRunDiagnostics: session.fullDiagnostics } : {}
           ),
         });
 
@@ -4881,17 +4987,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
    */
   function collectDomDiagnosticSnapshot(label) {
     const media = inspectMediaTargets();
+    const isSensitiveAccountButton = (ariaLabel, text) => {
+      const combined = (ariaLabel || '') + ' ' + (text || '');
+      return /akun google|google account|[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(combined);
+    };
     const visibleButtons = Array.from(document.querySelectorAll('button, [role="button"], [role="tab"]'))
       .map((el) => {
         const r = el.getBoundingClientRect();
         if (r.width < 8 || r.height < 8) return null;
         if (r.right < 0 || r.left > window.innerWidth || r.bottom < 0 || r.top > window.innerHeight) return null;
+        const ariaLabel = el.getAttribute('aria-label') || undefined;
+        const text = (el.textContent || '').trim().slice(0, 40) || undefined;
+        if (isSensitiveAccountButton(ariaLabel, text)) return null;
         return {
           tag: el.tagName,
           role: el.getAttribute('role') || undefined,
-          ariaLabel: el.getAttribute('aria-label') || undefined,
+          ariaLabel,
           dataTooltip: el.getAttribute('data-tooltip') || undefined,
-          text: (el.textContent || '').trim().slice(0, 40) || undefined,
+          text,
           ariaPressed: el.getAttribute('aria-pressed') || undefined,
           ariaSelected: el.getAttribute('aria-selected') || undefined,
           rect: roundRect(r),
@@ -5999,7 +6112,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   async function openCropTabReliably(runId, justEnteredEdit = false) {
     if (justEnteredEdit) {
-      await waitForEditorCanvasReady(runId, 4500);
+      await waitForEditorCanvasReady(runId, 6500);
     }
 
     const cropTabBtn = await waitForElement(findCropTabButton, 5500, 120);
@@ -6764,7 +6877,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     async function tryDirectPhotoPanInsideFrame(geom, shiftX, shiftY) {
       const panDx = -shiftX * geom.width;
       const panDy = -shiftY * geom.height;
-      if (Math.max(Math.abs(panDx), Math.abs(panDy)) < 4) {
+      if (Math.max(Math.abs(panDx), Math.abs(panDy)) < 2.5) {
         return { applied: false, panVisualDiff: 0, reason: 'below_threshold' };
       }
       const inset = Math.max(8, Math.round(Math.min(geom.width, geom.height) * 0.08));
@@ -6902,12 +7015,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const rightPx = candidateAdj.right * currentGeom.width;
           const bottomPx = candidateAdj.bottom * currentGeom.height;
           const maxDeltaPx = Math.max(Math.abs(leftPx), Math.abs(topPx), Math.abs(rightPx), Math.abs(bottomPx));
+          const preShiftPlan = window.PhotoClipperEngine.decomposeEdgeAdjustmentsToShiftAndResize
+            ? window.PhotoClipperEngine.decomposeEdgeAdjustmentsToShiftAndResize(candidateAdj, 0.006)
+            : { shiftX: 0, shiftY: 0, remainingAdj: candidateAdj, hasShift: false, hasResize: true, isPureShift: false };
+          const minTriggerPx = preShiftPlan.isPureShift ? 2.8 : 4;
 
-          if (maxDeltaPx >= 4) {
+          if (maxDeltaPx >= minTriggerPx) {
             refineAdjUsed = candidateAdj;
-            const shiftPlan = window.PhotoClipperEngine.decomposeEdgeAdjustmentsToShiftAndResize
-              ? window.PhotoClipperEngine.decomposeEdgeAdjustmentsToShiftAndResize(refineAdjUsed, 0.008)
-              : { shiftX: 0, shiftY: 0, remainingAdj: refineAdjUsed, hasShift: false, hasResize: true, isPureShift: false };
+            const shiftPlan = preShiftPlan;
 
             const hasExpansion = candidateAdj.left < 0 || candidateAdj.top < 0 || candidateAdj.right < 0 || candidateAdj.bottom < 0;
             updateFloatingBadgeState(
@@ -7399,8 +7514,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       const rawCapture = await captureRectCanvas(targetRect);
+      const isDirectLightboxImg = captureSource === 'media_rect' && media.best && media.best.kind === 'img';
       const { photoCanvas, stripped, frameInfo } =
-        captureSource === 'edit_grab_handles_exact' || captureSource === 'edit_crop_frame_exact'
+        isDirectLightboxImg || captureSource === 'edit_grab_handles_exact' || captureSource === 'edit_crop_frame_exact'
           ? { photoCanvas: rawCapture.canvas, stripped: false, frameInfo: { found: false, normalized: null } }
           : stripEditorPillarboxIfPresent(rawCapture.canvas);
       const preEditAspectRatio = photoCanvas.width / Math.max(1, photoCanvas.height);
@@ -7964,7 +8080,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           stage: 'BADGE',
           durationMs: elapsed,
           message: 'Proses selesai dengan peringatan (' + elapsed + 'ms): ' + warnSummary,
-          details: { mode, engine, cropBoxSource, sourceApp, plainPhotoFallback, snappedRatioInfo, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, stageTrace: stageTraceForFeedback, dragResult, timeline },
+          details: { logMode: 'full_warning', mode, engine, cropBoxSource, sourceApp, plainPhotoFallback, snappedRatioInfo, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, stageTrace: stageTraceForFeedback, dragResult, timeline },
         });
         showToast(
           'warn',
@@ -8027,14 +8143,71 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         title: 'Selesai: ' + successSummary,
       });
       updateFloatingBadgeState('success', successSummary);
-      await window.PhotoClipperLogger.appendLog({
-        runId,
-        level: 'SUCCESS',
-        stage: 'BADGE',
-        durationMs: elapsed,
-        message: 'Alur "' + mode + '" berhasil & terverifikasi (' + elapsed + 'ms).',
-        details: { mode, engine, cropBoxSource, sourceApp, plainPhotoFallback, alreadyCleanPhoto, snappedRatioInfo, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, stageTrace: stageTraceForFeedback, dragResult, timeline },
-      });
+
+      // Preserve the complete forensic bundle in memory on lastCropSession so if the user
+      // clicks "👎 Kurang Pas" after a clean run, 100% of full diagnostics are saved with FEEDBACK.
+      const fullRunLogsBeforeCompact = window.PhotoClipperLogger.getRunLogs
+        ? await window.PhotoClipperLogger.getRunLogs(runId)
+        : [];
+      if (lastCropSession && lastCropSession.runId === runId) {
+        lastCropSession.fullDiagnostics = {
+          mode,
+          engine,
+          cropBoxSource,
+          sourceApp,
+          platform: finalPlatform,
+          description: finalDescription,
+          snappedRatioInfo,
+          stageTrace: stageTraceForFeedback,
+          dragResult,
+          timeline,
+          stepLogs: fullRunLogsBeforeCompact,
+        };
+      }
+
+      const finalReg = (dragResult && (dragResult.pass2Registration || dragResult.pass1Registration)) || null;
+      const compactDetails = {
+        logMode: 'compact_success',
+        mode,
+        engine,
+        fileName: pageHint && pageHint.fileName ? pageHint.fileName : undefined,
+        platform: finalPlatform,
+        sourceApp,
+        cropBoxSource,
+        description: finalDescription || undefined,
+        wroteDescription: Boolean(wroteDescription),
+        copiedToClipboard: Boolean(copiedToClipboard),
+        alreadyCleanPhoto: Boolean(alreadyCleanPhoto),
+        snappedRatio: snappedRatioInfo && snappedRatioInfo.snapped ? snappedRatioInfo.matchedLabel : undefined,
+        cropBox: finalCropBox,
+        actualBox: extensionActualBox,
+        aspectErrorPct: dragResult && dragResult.aspectErrorPct != null ? dragResult.aspectErrorPct : undefined,
+        ncc: finalReg && finalReg.matched ? finalReg.ncc : undefined,
+        maxEdgeDrift: finalReg && finalReg.matched ? finalReg.maxEdgeDrift : undefined,
+        pass2Applied: Boolean(dragResult && dragResult.pass2Applied),
+      };
+
+      const compactOutcome = window.PhotoClipperLogger.compactRunLogs
+        ? await window.PhotoClipperLogger.compactRunLogs(runId, {
+            level: 'SUCCESS',
+            stage: 'BADGE',
+            durationMs: elapsed,
+            message: 'Alur "' + mode + '" berhasil & terverifikasi (' + elapsed + 'ms).',
+            details: compactDetails,
+          })
+        : { compacted: false };
+
+      if (!compactOutcome || !compactOutcome.compacted) {
+        // Run had a WARN/ERROR intermediate entry (e.g., API retry or handle recovery) — keep full detail!
+        await window.PhotoClipperLogger.appendLog({
+          runId,
+          level: 'SUCCESS',
+          stage: 'BADGE',
+          durationMs: elapsed,
+          message: 'Alur "' + mode + '" berhasil setelah pemulihan (' + elapsed + 'ms).',
+          details: { logMode: 'full_recovered', mode, engine, cropBoxSource, sourceApp, plainPhotoFallback, alreadyCleanPhoto, snappedRatioInfo, platform: finalPlatform, description: finalDescription, copiedToClipboard, wroteDescription, cropBox: finalCropBox, stageTrace: stageTraceForFeedback, dragResult, timeline },
+        });
+      }
 
       showToast('success', 'PhotoClipper — Selesai', successSummary, undefined, { actions: dislikeActions });
 
@@ -9071,8 +9244,9 @@ init();
     <div class="panel">
       <div class="row" style="padding-top:0">
         <div>
-          <strong>Log Aktivitas &amp; Diagnostik</strong><br />
-          <small id="log-summary" style="color:#64748b">Memuat ringkasan log tersimpan...</small>
+          <strong>Log Aktivitas &amp; Diagnostik (Adaptif)</strong><br />
+          <small style="color:#64748b;display:block;margin-bottom:2px;">Otomatis ringkas untuk proses berhasil, lengkap penuh untuk gagal &amp; koreksi (email/akun Google disensor otomatis).</small>
+          <small id="log-summary" style="color:#475569">Memuat ringkasan log tersimpan...</small>
         </div>
       </div>
       <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:10px;">

@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.14.0');
+  assert.equal(EXTENSION_VERSION, '1.15.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.ok(manifest.permissions.includes('offscreen'), 'offscreen permission required for MV3 offline OCR worker');
   assert.ok(
@@ -60,6 +60,10 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(contentJs.includes('openFeedbackCorrectionBar'), 'content.js must include Dislike manual crop correction bar');
   assert.ok(contentJs.includes('measureUserCorrectedCropInGooglePhotos'), 'content.js must measure user-corrected crop via NCC');
   assert.ok(contentJs.includes('allowAspectChange: true'), 'content.js must enable aspect-aware NCC for user-corrected crop measurement');
+  assert.ok(contentJs.includes('isDirectLightboxImg'), 'content.js must skip editor pillarbox stripping on direct lightbox <img> captures');
+  assert.ok(contentJs.includes('fullRunDiagnostics'), 'content.js must attach fullRunDiagnostics to FEEDBACK entries');
+  assert.ok(contentJs.includes('compactRunLogs'), 'content.js must compact clean successful runs into 1 concise log entry');
+  assert.ok(contentJs.includes('isSensitiveAccountButton'), 'content.js must exclude Google Account PII buttons from DOM snapshots');
   assert.ok(cropEngineJs.includes('computeCropFeedbackAnalysis'), 'crop-engine.js must export computeCropFeedbackAnalysis');
   assert.ok(cropEngineJs.includes('renderComparisonThumbnailDataUrl'), 'crop-engine.js must export renderComparisonThumbnailDataUrl');
   assert.ok(!contentJs.includes('buildOutsideBoostedVisionCanvas'), 'content.js must NOT use the 1.78x gamma outside booster that caused Stage 2 false positives');
@@ -612,3 +616,100 @@ test('generateExtensionFiles bakes DEFAULT_EXTENSION_API_URL into manifest and b
   assert.ok(manifest.host_permissions.includes(`${DEFAULT_EXTENSION_API_URL}/*`));
   assert.ok(bg.includes(DEFAULT_EXTENSION_API_URL));
 });
+
+test('generated logger.js scrubs Google Account PII, compacts clean SUCCESS runs, and preserves full logs for ERROR/WARN/FEEDBACK', async () => {
+  const files = generateExtensionFiles();
+  const loggerFile = files.find((f) => f.path === 'logger.js');
+  assert.ok(loggerFile);
+
+  const backingStore: Record<string, unknown> = {};
+  const sandbox: Record<string, unknown> = {
+    window: {},
+    console: { log: () => {}, warn: () => {}, error: () => {} },
+    chrome: {
+      storage: {
+        local: {
+          get: async (key: string) => ({ [key]: backingStore[key] }),
+          set: async (obj: Record<string, unknown>) => {
+            Object.assign(backingStore, obj);
+          },
+        },
+      },
+    },
+  };
+  vm.runInNewContext(loggerFile.content, sandbox);
+
+  const logger = (sandbox.window as Record<string, unknown>).PhotoClipperLogger as {
+    appendLog: (e: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    getLogs: () => Promise<Array<Record<string, unknown>>>;
+    getRunLogs: (runId: string) => Promise<Array<Record<string, unknown>>>;
+    compactRunLogs: (runId: string, summary: Record<string, unknown>) => Promise<{ compacted: boolean; removedCount: number }>;
+  };
+
+  // 1. Clean successful run with 4 intermediate steps (including PII in CAPTURE details)
+  await logger.appendLog({
+    runId: 'run_clean',
+    level: 'INFO',
+    stage: 'CAPTURE',
+    message: 'Start run_clean',
+    details: {
+      visibleButtons: [{ ariaLabel: 'Akun Google: Budi Santoso (budi.santoso@gmail.com), Langganan Google' }],
+    },
+  });
+  await logger.appendLog({ runId: 'run_clean', level: 'STEP', stage: 'DETECT', message: 'Local scan ok' });
+  await logger.appendLog({ runId: 'run_clean', level: 'STEP', stage: 'CROP_EDITOR', message: 'Edit opened' });
+  await logger.appendLog({ runId: 'run_clean', level: 'STEP', stage: 'CROP_DRAG', message: 'Drag complete' });
+
+  // Verify PII was scrubbed immediately even before compaction
+  const preCompact = await logger.getRunLogs('run_clean');
+  assert.equal(preCompact.length, 4);
+  const preCompactJson = JSON.stringify(preCompact);
+  assert.ok(!preCompactJson.includes('budi.santoso@gmail.com'), 'email must be scrubbed from stored logs');
+  assert.ok(!preCompactJson.includes('Budi Santoso'), 'Google Account name must be scrubbed from stored logs');
+
+  // Compact the clean successful run into 1 concise summary entry
+  const compactRes = await logger.compactRunLogs('run_clean', {
+    level: 'SUCCESS',
+    stage: 'BADGE',
+    durationMs: 4200,
+    message: 'Alur berhasil (4200ms).',
+    details: { logMode: 'compact_success', mode: 'crop_and_describe', ncc: 0.996 },
+  });
+  assert.equal(compactRes.compacted, true);
+  assert.equal(compactRes.removedCount, 4);
+
+  const cleanAfter = await logger.getRunLogs('run_clean');
+  assert.equal(cleanAfter.length, 1);
+  assert.equal(cleanAfter[0].level, 'SUCCESS');
+  assert.equal((cleanAfter[0].details as Record<string, unknown>).logMode, 'compact_success');
+
+  // 2. Run with WARN or ERROR must NEVER be compacted (keeps 100% full detail)
+  await logger.appendLog({ runId: 'run_err', level: 'INFO', stage: 'CAPTURE', message: 'Start run_err' });
+  await logger.appendLog({ runId: 'run_err', level: 'ERROR', stage: 'CROP_EDITOR', message: 'Canvas timeout' });
+  const errCompact = await logger.compactRunLogs('run_err', {
+    level: 'SUCCESS',
+    stage: 'BADGE',
+    message: 'Should not compact',
+  });
+  assert.equal(errCompact.compacted, false);
+  assert.equal((await logger.getRunLogs('run_err')).length, 2);
+
+  // 3. Feedback entry keeps full comparisonThumbDataUrl untouched by scrubber
+  const thumb = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  await logger.appendLog({
+    runId: 'run_clean',
+    level: 'WARN',
+    stage: 'FEEDBACK',
+    message: 'User corrected crop',
+    details: {
+      logMode: 'full_feedback',
+      comparisonThumbDataUrl: thumb,
+      fullRunDiagnostics: { stepLogs: preCompact },
+    },
+  });
+  const afterFb = await logger.getRunLogs('run_clean');
+  const fbEntry = afterFb.find((e) => e.stage === 'FEEDBACK');
+  assert.ok(fbEntry);
+  assert.equal((fbEntry.details as Record<string, unknown>).comparisonThumbDataUrl, thumb);
+});
+
