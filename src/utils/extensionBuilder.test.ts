@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.15.0');
+  assert.equal(EXTENSION_VERSION, '1.16.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.ok(manifest.permissions.includes('offscreen'), 'offscreen permission required for MV3 offline OCR worker');
   assert.ok(
@@ -64,6 +64,10 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(contentJs.includes('fullRunDiagnostics'), 'content.js must attach fullRunDiagnostics to FEEDBACK entries');
   assert.ok(contentJs.includes('compactRunLogs'), 'content.js must compact clean successful runs into 1 concise log entry');
   assert.ok(contentJs.includes('isSensitiveAccountButton'), 'content.js must exclude Google Account PII buttons from DOM snapshots');
+  assert.ok(contentJs.includes('pass1VerticalCompPx'), 'content.js must calibrate Pass-1 Google Photos vertical frame offset');
+  assert.ok(contentJs.includes('viewportHeightPx'), 'content.js must pass viewportHeightPx to NCC registration for pixel-aware pure shifts');
+  assert.ok(contentJs.includes('dedupedStepLogs'), 'content.js must deduplicate fullRunDiagnostics stepLogs');
+  assert.ok(cropEngineJs.includes('computeVerticalFrameOffsetCompensation'), 'crop-engine.js must export computeVerticalFrameOffsetCompensation');
   assert.ok(cropEngineJs.includes('computeCropFeedbackAnalysis'), 'crop-engine.js must export computeCropFeedbackAnalysis');
   assert.ok(cropEngineJs.includes('renderComparisonThumbnailDataUrl'), 'crop-engine.js must export renderComparisonThumbnailDataUrl');
   assert.ok(!contentJs.includes('buildOutsideBoostedVisionCanvas'), 'content.js must NOT use the 1.78x gamma outside booster that caused Stage 2 false positives');
@@ -239,8 +243,9 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
       postW: number,
       postH: number,
       intendedBox: { x: number; y: number; width: number; height: number },
-      opts?: { insetNorm?: { left: number; top: number; right: number; bottom: number } },
+      opts?: { insetNorm?: { left: number; top: number; right: number; bottom: number }; viewportHeightPx?: number },
     ) => { matched: boolean; aligned: boolean; ncc: number; edgeAdjustments: { left: number; top: number; right: number; bottom: number } };
+    computeVerticalFrameOffsetCompensation: (geomTop: number, frameRectTop: number | null) => number;
     computeCropFeedbackAnalysis: (params: {
       extensionBox: { x: number; y: number; width: number; height: number };
       userBox: { x: number; y: number; width: number; height: number };
@@ -313,6 +318,15 @@ test('generated crop-engine.js strips dark pillarboxed editor canvas, snaps stan
   assert.equal(snapped.snapped, true);
   assert.equal(snapped.matchedId, '3:4');
   assert.ok(Math.abs(snapped.finalAspect - 0.75) < 0.002);
+
+  // 3b. Refuse to over-crop inside local photo bounds (v1.16 fb_1 guard) & verify vertical offset calibration
+  const guardedSnap = engine.snapCropBoxToStandardAspectRatio(
+    { x: 0, y: 0.079, width: 1, height: 0.697 },
+    426 / 946,
+    { localCropBox: { x: 0, y: 0.0497, width: 1, height: 0.7283 } },
+  );
+  assert.equal(guardedSnap.snapped, false);
+  assert.equal(engine.computeVerticalFrameOffsetCompensation(100, 96), 3);
 
   // 4. Inspect post-crop frame with leftover 12px dark top strip
   const CW = 200;

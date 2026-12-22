@@ -13,7 +13,7 @@ export interface ExtensionBuildOptions {
   apiBaseUrl?: string;
 }
 
-export const EXTENSION_VERSION = '1.15.0';
+export const EXTENSION_VERSION = '1.16.0';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -820,6 +820,18 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     let nextW = cropBox.width;
     let nextH = cropBox.height;
 
+    const noSnapResult = () => ({
+      snapped: false,
+      cropBox: { ...cropBox },
+      matchedLabel: null,
+      matchedId: null,
+      targetAspect: null,
+      rawAspect,
+      finalAspect: rawAspect,
+      errorBeforePct,
+      adjustedAxis: 'none',
+    });
+
     if (adjustAxis === 'height') {
       const deltaH = targetH - cropBox.height;
       if (deltaH < 0) {
@@ -829,12 +841,24 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
           const topOverhang = Math.max(0, local.y - cropBox.y);
           const bottomOverhang = Math.max(0, (cropBox.y + cropBox.height) - (local.y + local.height));
           const totalOverhang = topOverhang + bottomOverhang;
+          const localAspect = (local.width / Math.max(0.01, local.height)) * safeAspect;
+          const localRelErr = Math.abs(localAspect - targetAspect) / targetAspect;
+          if (totalOverhang < 0.002 && (localRelErr > 0.045 || trim > 0.012)) {
+            return noSnapResult();
+          }
           if (totalOverhang >= 0.002) topFrac = topOverhang / totalOverhang;
         }
         nextY = cropBox.y + trim * topFrac;
         nextH = targetH;
       } else {
-        nextY = cropBox.y - deltaH / 2;
+        let topExpFrac = 0.5;
+        if (local && local.height >= 0.15) {
+          const topRoom = Math.max(0, cropBox.y - local.y);
+          const botRoom = Math.max(0, (local.y + local.height) - (cropBox.y + cropBox.height));
+          const totalRoom = topRoom + botRoom;
+          if (totalRoom >= 0.002) topExpFrac = topRoom / totalRoom;
+        }
+        nextY = cropBox.y - deltaH * topExpFrac;
         nextH = targetH;
         if (nextY < 0) nextY = 0;
         if (nextY + nextH > 1) nextY = Math.max(0, 1 - nextH);
@@ -848,12 +872,24 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
           const leftOverhang = Math.max(0, local.x - cropBox.x);
           const rightOverhang = Math.max(0, (cropBox.x + cropBox.width) - (local.x + local.width));
           const totalOverhang = leftOverhang + rightOverhang;
+          const localAspect = (local.width / Math.max(0.01, local.height)) * safeAspect;
+          const localRelErr = Math.abs(localAspect - targetAspect) / targetAspect;
+          if (totalOverhang < 0.002 && (localRelErr > 0.045 || trim > 0.012)) {
+            return noSnapResult();
+          }
           if (totalOverhang >= 0.002) leftFrac = leftOverhang / totalOverhang;
         }
         nextX = cropBox.x + trim * leftFrac;
         nextW = targetW;
       } else {
-        nextX = cropBox.x - deltaW / 2;
+        let leftExpFrac = 0.5;
+        if (local && local.width >= 0.15) {
+          const leftRoom = Math.max(0, cropBox.x - local.x);
+          const rightRoom = Math.max(0, (local.x + local.width) - (cropBox.x + cropBox.width));
+          const totalRoom = leftRoom + rightRoom;
+          if (totalRoom >= 0.002) leftExpFrac = leftRoom / totalRoom;
+        }
+        nextX = cropBox.x - deltaW * leftExpFrac;
         nextW = targetW;
         if (nextX < 0) nextX = 0;
         if (nextX + nextW > 1) nextX = Math.max(0, 1 - nextW);
@@ -2842,9 +2878,21 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       }
     }
 
-    const maxWinRatio = Math.min(0.06, Math.max(0.02, typeof opts.maxWindowRatio === 'number' ? opts.maxWindowRatio : 0.042));
-    const winY = Math.max(4, Math.min(28, Math.round(height * maxWinRatio)));
-    const winX = Math.max(4, Math.min(28, Math.round(width * maxWinRatio)));
+    const maxWinRatio = Math.min(0.085, Math.max(0.02, typeof opts.maxWindowRatio === 'number' ? opts.maxWindowRatio : 0.055));
+    const winY = Math.max(6, Math.min(72, Math.round(height * maxWinRatio)));
+    const winX = Math.max(6, Math.min(72, Math.round(width * maxWinRatio)));
+
+    const localBox = opts.localCropBox || null;
+    const maxLocalOutY = Math.max(winY, Math.min(96, Math.round(height * 0.095)));
+    const maxLocalOutX = Math.max(winX, Math.min(96, Math.round(width * 0.095)));
+    const localX0 = localBox && localBox.width >= 0.15 ? Math.round(localBox.x * width) : x0;
+    const localY0 = localBox && localBox.height >= 0.15 ? Math.round(localBox.y * height) : y0;
+    const localX1 = localBox && localBox.width >= 0.15 ? Math.round((localBox.x + localBox.width) * width) - 1 : x1;
+    const localY1 = localBox && localBox.height >= 0.15 ? Math.round((localBox.y + localBox.height) * height) - 1 : y1;
+    const outWinLeft = localX0 < x0 ? Math.max(winX, Math.min(maxLocalOutX, x0 - localX0 + 12)) : winX;
+    const outWinRight = localX1 > x1 ? Math.max(winX, Math.min(maxLocalOutX, localX1 - x1 + 12)) : winX;
+    const outWinTop = localY0 < y0 ? Math.max(winY, Math.min(maxLocalOutY, y0 - localY0 + 12)) : winY;
+    const outWinBottom = localY1 > y1 ? Math.max(winY, Math.min(maxLocalOutY, localY1 - y1 + 12)) : winY;
 
     const spanXStart = x0 + Math.floor(boxW * 0.14);
     const spanXEnd = x0 + Math.ceil(boxW * 0.86);
@@ -2902,15 +2950,15 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       return s / n;
     }
 
-    function snapSingleEdge(isRow, edgeCoord, inwardSign, maxWinPx, minValidCoord, maxValidCoord) {
+    function snapSingleEdge(isRow, edgeCoord, inwardSign, maxInWinPx, maxOutWinPx, minValidCoord, maxValidCoord) {
       const maxCoord = (isRow ? height : width) - 1;
       const atEdge = analyzeCleanSpan(isRow, edgeCoord);
 
       if (atEdge.isPureUi) {
         let uiRun = 1;
-        for (let d = 1; d <= maxWinPx; d++) {
+        for (let d = 1; d <= maxInWinPx; d++) {
           const c = edgeCoord + inwardSign * d;
-          if (c < minValidCoord || c > maxValidCoord) return edgeCoord;
+          if (c < minValidCoord || c > maxValidCoord) return { coord: edgeCoord, trimmedPureUi: false };
           const info = analyzeCleanSpan(isRow, c);
           if (info.isPureUi) {
             uiRun = d + 1;
@@ -2922,26 +2970,26 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
               const nInfo = analyzeCleanSpan(isRow, nc);
               if (!nInfo.isPureUi && (nInfo.isDefinitelyPhoto || spanMeanRgbDiff(atEdge, nInfo) >= 12)) photoConfirm++;
             }
-            if (photoConfirm >= 2 && uiRun >= 2) return edgeCoord + inwardSign * d;
-            return edgeCoord;
+            if (photoConfirm >= 2 && uiRun >= 2) return { coord: edgeCoord + inwardSign * d, trimmedPureUi: true };
+            return { coord: edgeCoord, trimmedPureUi: false };
           }
         }
-        return edgeCoord;
+        return { coord: edgeCoord, trimmedPureUi: false };
       }
 
       const firstOutCoord = edgeCoord - inwardSign;
-      if (firstOutCoord < 0 || firstOutCoord > maxCoord) return edgeCoord;
+      if (firstOutCoord < 0 || firstOutCoord > maxCoord) return { coord: edgeCoord, trimmedPureUi: false };
       const firstOut = analyzeCleanSpan(isRow, firstOutCoord);
-      if (firstOut.isPureUi) return edgeCoord;
+      if (firstOut.isPureUi) return { coord: edgeCoord, trimmedPureUi: false };
       const firstContinuous =
         firstOut.isDefinitelyPhoto ||
         (!firstOut.isPureUi && (origBg === null || firstOut.origBgRatio < 0.50) && spanMeanRgbDiff(atEdge, firstOut) <= 22);
-      if (!firstContinuous) return edgeCoord;
+      if (!firstContinuous) return { coord: edgeCoord, trimmedPureUi: false };
 
       let photoOutRun = 1;
       let prevOut = firstOut;
       let hitUiWall = false;
-      for (let d = 2; d <= maxWinPx; d++) {
+      for (let d = 2; d <= maxOutWinPx; d++) {
         const c = edgeCoord - inwardSign * d;
         if (c < 0 || c > maxCoord) {
           photoOutRun = d;
@@ -2967,15 +3015,19 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
         }
       }
       if (hitUiWall && photoOutRun >= 2) {
-        return Math.max(0, Math.min(maxCoord, edgeCoord - inwardSign * photoOutRun));
+        return { coord: Math.max(0, Math.min(maxCoord, edgeCoord - inwardSign * photoOutRun)), trimmedPureUi: false };
       }
-      return edgeCoord;
+      return { coord: edgeCoord, trimmedPureUi: false };
     }
 
-    let newX0 = snapSingleEdge(false, x0, 1, winX, 0, x1 - 24);
-    let newX1 = snapSingleEdge(false, x1, -1, winX, newX0 + 24, width - 1);
-    let newY0 = snapSingleEdge(true, y0, 1, winY, 0, y1 - 24);
-    let newY1 = snapSingleEdge(true, y1, -1, winY, newY0 + 24, height - 1);
+    const snapLeft = snapSingleEdge(false, x0, 1, winX, outWinLeft, 0, x1 - 24);
+    const snapRight = snapSingleEdge(false, x1, -1, winX, outWinRight, snapLeft.coord + 24, width - 1);
+    const snapTop = snapSingleEdge(true, y0, 1, winY, outWinTop, 0, y1 - 24);
+    const snapBottom = snapSingleEdge(true, y1, -1, winY, outWinBottom, snapTop.coord + 24, height - 1);
+    let newX0 = snapLeft.coord;
+    let newX1 = snapRight.coord;
+    let newY0 = snapTop.coord;
+    let newY1 = snapBottom.coord;
 
     let commentPillSnapped = false;
     if (opts.checkStoryCommentPill !== false && boxH / height >= 0.55) {
@@ -3022,10 +3074,10 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
 
     const minDeltaX = Math.max(2, Math.round(width * 0.004));
     const minDeltaY = Math.max(2, Math.round(height * 0.004));
-    if (Math.abs(newX0 - x0) < minDeltaX) newX0 = x0;
-    if (Math.abs(newX1 - x1) < minDeltaX) newX1 = x1;
-    if (Math.abs(newY0 - y0) < minDeltaY) newY0 = y0;
-    if (!commentPillSnapped && Math.abs(newY1 - y1) < minDeltaY) newY1 = y1;
+    if (Math.abs(newX0 - x0) < (snapLeft.trimmedPureUi ? 2 : minDeltaX)) newX0 = x0;
+    if (Math.abs(newX1 - x1) < (snapRight.trimmedPureUi ? 2 : minDeltaX)) newX1 = x1;
+    if (Math.abs(newY0 - y0) < (snapTop.trimmedPureUi ? 2 : minDeltaY)) newY0 = y0;
+    if (!commentPillSnapped && Math.abs(newY1 - y1) < (snapBottom.trimmedPureUi ? 2 : minDeltaY)) newY1 = y1;
 
     const snappedEdges = [];
     if (newX0 !== x0) snappedEdges.push('left');
@@ -3392,7 +3444,13 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     const rawRight = (actualBox.x + actualBox.width - (intendedBox.x + intendedBox.width)) / actualBox.width;
     const rawBottom = (actualBox.y + actualBox.height - (intendedBox.y + intendedBox.height)) / actualBox.height;
     const maxEdgeDrift = Number(Math.max(Math.abs(rawLeft), Math.abs(rawTop), Math.abs(rawRight), Math.abs(rawBottom)).toFixed(4));
-    const pureShiftTol = 0.0075;
+    const vpHeight = typeof opts.viewportHeightPx === 'number' && opts.viewportHeightPx > 120 ? opts.viewportHeightPx : 0;
+    const pureShiftTol =
+      bestNcc >= 0.97
+        ? vpHeight > 0
+          ? Math.max(0.0038, Math.min(0.007, 2.4 / Math.max(80, vpHeight * actualBox.height)))
+          : 0.0042
+        : 0.0075;
     const hasPureShiftY =
       rawTop * rawBottom < 0 &&
       Math.min(Math.abs(rawTop), Math.abs(rawBottom)) >= pureShiftTol &&
@@ -3408,7 +3466,9 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     const highConfPureShift = bestNcc >= 0.95 && (hasPureShiftY || hasPureShiftX);
     const aligned = maxEdgeDrift <= alignTolerance && !highConfPureShift;
 
-    const minKeepDrift = highConfPureShift ? 0.006 : 0.008;
+    const minKeepDrift = highConfPureShift
+      ? Math.min(0.006, Number((pureShiftTol * 0.85).toFixed(4)))
+      : 0.008;
     const clampDrift = (v) => (!Number.isFinite(v) || Math.abs(v) < minKeepDrift ? 0 : Number(Math.max(-0.18, Math.min(0.20, v)).toFixed(4)));
     const edgeAdjustments = aligned
       ? { left: 0, top: 0, right: 0, bottom: 0 }
@@ -3427,6 +3487,13 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
         ? 'Registrasi NCC cocok kuat (' + (bestNcc * 100).toFixed(1) + '%), deviasi maks ' + (maxEdgeDrift * 100).toFixed(1) + '% — crop Tahap 1 sudah akurat, langsung selesai tanpa ubahan.'
         : 'Registrasi NCC cocok (' + (bestNcc * 100).toFixed(1) + '%), terukur deviasi nyata ' + (maxEdgeDrift * 100).toFixed(1) + '% (L:' + (edgeAdjustments.left * 100).toFixed(1) + '%, T:' + (edgeAdjustments.top * 100).toFixed(1) + '%, R:' + (edgeAdjustments.right * 100).toFixed(1) + '%, B:' + (edgeAdjustments.bottom * 100).toFixed(1) + '%).',
     };
+  }
+
+  function computeVerticalFrameOffsetCompensation(geomTop, frameRectTop) {
+    if (!Number.isFinite(geomTop) || typeof frameRectTop !== 'number' || !Number.isFinite(frameRectTop)) return 0;
+    const offset = geomTop - frameRectTop;
+    if (offset < 1 || offset > 10) return 0;
+    return Math.max(0, Math.min(4, Math.round(offset * 0.75)));
   }
 
   /**
@@ -3789,6 +3856,7 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     fuseDualZoneEvaluations,
     refineCropBoxOnOriginalRGBA,
     measureActualCropAgainstOriginalRGBA,
+    computeVerticalFrameOffsetCompensation,
     computeCropFeedbackAnalysis,
     renderComparisonThumbnailDataUrl,
     planLocalUsernameRois,
@@ -6277,6 +6345,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     async function performTwoHandleCropPass(boxOrAdj, startHandles, startGeom, initialRotTop, passPrefix, passOptions = {}) {
       const minEdgeRatio = typeof passOptions.minEdgeRatio === 'number' ? passOptions.minEdgeRatio : 0.012;
       const uncroppedEdges = passOptions.uncroppedEdges || { left: false, top: false, right: false, bottom: false };
+      const yCompPx = typeof passOptions.verticalOffsetCompPx === 'number' && Number.isFinite(passOptions.verticalOffsetCompPx)
+        ? passOptions.verticalOffsetCompPx
+        : 0;
+      const yCompNorm = yCompPx > 0 && startGeom && startGeom.height > 40 ? yCompPx / startGeom.height : 0;
       const adj = boxOrAdj && boxOrAdj.edgeAdjustments
         ? {
             left: Number(boxOrAdj.edgeAdjustments.left || 0),
@@ -6320,7 +6392,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const targetXBr1 = brNeededX
           ? clampX(curGeom.right - adj.right * curGeom.width, curGeom.left + 36, stageRect.right - 4)
           : uncroppedEdges.right
-            ? Math.max(grabBr1.x, curGeom.right + 8)
+            ? Math.min(stageRect.right - 4, Math.max(grabBr1.x, curGeom.right + 16))
             : curGeom.right;
         const targetYBr1 = brNeededY
           ? clampY(curGeom.bottom - adj.bottom * curGeom.height, curGeom.top + 36, maxBottomYBr)
@@ -6384,7 +6456,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const targetXTl2 = tlNeededX
           ? clampX(curGeom.left + tlFracs.tlTargetFracX * curGeom.width, stageRect.left + 4, curGeom.right - 36)
           : uncroppedEdges.left
-            ? Math.min(grabTl2.x, curGeom.left - 8)
+            ? Math.max(stageRect.left + 4, Math.min(grabTl2.x, curGeom.left - 16))
             : curGeom.left;
         const targetYTl2 = tlNeededY
           ? clampY(curGeom.top + tlFracs.tlTargetFracY * curGeom.height, stageRect.top + 4, curGeom.bottom - 36)
@@ -6447,10 +6519,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const targetX1 = tlNeededX
           ? clampX(curGeom.left + adj.left * curGeom.width, stageRect.left + 4, curGeom.right - 36)
           : uncroppedEdges.left
-            ? Math.min(grab1.x, curGeom.left - 8)
+            ? Math.max(stageRect.left + 4, Math.min(grab1.x, curGeom.left - 16))
             : curGeom.left;
         const targetY1 = tlNeededY
-          ? clampY(curGeom.top + adj.top * curGeom.height, stageRect.top + 4, curGeom.bottom - 36)
+          ? clampY(curGeom.top + adj.top * curGeom.height + yCompPx, stageRect.top + 4, curGeom.bottom - 36)
           : uncroppedEdges.top
             ? Math.min(grab1.y, curGeom.top - 8)
             : curGeom.top;
@@ -6470,6 +6542,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         passSteps.push({
           step: passPrefix + '_1A_tl_absolute_target',
           signedAdj: { left: adj.left, top: adj.top },
+          verticalOffsetCompPx: tlNeededY ? yCompPx : 0,
           zeroPinchAnchored: { x: !tlNeededX && uncroppedEdges.left, y: !tlNeededY && uncroppedEdges.top },
           requestedDelta: { dx: Math.round(dx1), dy: Math.round(dy1) },
           absoluteTarget: { x: Math.round(targetX1), y: Math.round(targetY1) },
@@ -6490,10 +6563,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             const retryTargetX1 = tlNeededX
               ? clampX(freshG.left + adj.left * freshG.width, stageRect.left + 4, freshG.right - 36)
               : uncroppedEdges.left
-                ? Math.min(grab1Retry.x, freshG.left - 8)
+                ? Math.max(stageRect.left + 4, Math.min(grab1Retry.x, freshG.left - 16))
                 : freshG.left;
             const retryTargetY1 = tlNeededY
-              ? clampY(freshG.top + adj.top * freshG.height, stageRect.top + 4, freshG.bottom - 36)
+              ? clampY(freshG.top + adj.top * freshG.height + yCompPx, stageRect.top + 4, freshG.bottom - 36)
               : uncroppedEdges.top
                 ? Math.min(grab1Retry.y, freshG.top - 8)
                 : freshG.top;
@@ -6551,11 +6624,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       if (brActuallyNeeded && curGeom.valid) {
+        // When Pass-1 vertical offset compensation shifted TL downward by +yCompPx (+yCompNorm),
+        // subtract yCompNorm from adj.bottom so total cropped height stays 100% invariant while
+        // both top and bottom shift downward together onto the true photo boundaries.
+        const adjForBR = yCompNorm > 0 && brNeededY
+          ? { ...adj, bottom: Math.max(0, Number((adj.bottom - yCompNorm).toFixed(4))) }
+          : adj;
         const brFracs = window.PhotoClipperEngine.computeBidirectionalBRTargetFractions
-          ? window.PhotoClipperEngine.computeBidirectionalBRTargetFractions(adj, { effLeft, effTop })
+          ? window.PhotoClipperEngine.computeBidirectionalBRTargetFractions(adjForBR, { effLeft, effTop })
           : {
-              brTargetFracX: (1 - effLeft - adj.right) / Math.max(0.15, 1 - effLeft),
-              brTargetFracY: (1 - effTop - adj.bottom) / Math.max(0.15, 1 - effTop),
+              brTargetFracX: (1 - effLeft - adjForBR.right) / Math.max(0.15, 1 - effLeft),
+              brTargetFracY: (1 - effTop - adjForBR.bottom) / Math.max(0.15, 1 - effTop),
             };
         const freshRot = getRotationSliderRect();
         const freshRotTop = freshRot ? freshRot.top : initialRotTop;
@@ -6565,7 +6644,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const targetX2 = brNeededX
           ? clampX(curGeom.left + brFracs.brTargetFracX * curGeom.width, curGeom.left + 36, stageRect.right - 4)
           : uncroppedEdges.right
-            ? Math.max(grab2.x, curGeom.right + 8)
+            ? Math.min(stageRect.right - 4, Math.max(grab2.x, curGeom.right + 16))
             : curGeom.right;
         const targetY2 = brNeededY
           ? clampY(curGeom.top + brFracs.brTargetFracY * curGeom.height, curGeom.top + 36, maxBottomY)
@@ -6615,7 +6694,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               const retryTargetX2 = brNeededX
                 ? clampX(freshG2.left + brFracs.brTargetFracX * freshG2.width, freshG2.left + 36, stageRect.right - 4)
                 : uncroppedEdges.right
-                  ? Math.max(grab2Retry.x, freshG2.right + 8)
+                  ? Math.min(stageRect.right - 4, Math.max(grab2Retry.x, freshG2.right + 16))
                   : freshG2.right;
               const retryTargetY2 = brNeededY
                 ? clampY(freshG2.top + brFracs.brTargetFracY * freshG2.height, freshG2.top + 36, maxBottomY)
@@ -6781,11 +6860,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     // =========================================================================
-    // PASS 1: Initial 2-handle crop (with zero-pinch anchoring on uncropped edges)
+    // PASS 1: Initial 2-handle crop (with zero-pinch anchoring + vertical frame offset calibration)
     // =========================================================================
+    const pass1VerticalCompPx =
+      window.PhotoClipperEngine && window.PhotoClipperEngine.computeVerticalFrameOffsetCompensation
+        ? window.PhotoClipperEngine.computeVerticalFrameOffsetCompensation(
+            g1.top,
+            settleInit.frameRect ? settleInit.frameRect.y : null
+          )
+        : 0;
     const pass1 = await performTwoHandleCropPass(cropBox, h1, g1, rotTop, 'pass1', {
       minEdgeRatio: 0.012,
       uncroppedEdges: { left: true, top: true, right: true, bottom: true },
+      verticalOffsetCompPx: pass1VerticalCompPx,
     });
     const stepsLog = [...pass1.steps];
     let currentHandles = pass1.handles;
@@ -6865,6 +6952,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           alignTolerance: 0.014,
           minNcc: 0.86,
           maxSearchMargin: 0.14,
+          viewportHeightPx: visualFrame.height,
         }
       );
     }
@@ -6877,7 +6965,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     async function tryDirectPhotoPanInsideFrame(geom, shiftX, shiftY) {
       const panDx = -shiftX * geom.width;
       const panDy = -shiftY * geom.height;
-      if (Math.max(Math.abs(panDx), Math.abs(panDy)) < 2.5) {
+      if (Math.max(Math.abs(panDx), Math.abs(panDy)) < 2.2) {
         return { applied: false, panVisualDiff: 0, reason: 'below_threshold' };
       }
       const inset = Math.max(8, Math.round(Math.min(geom.width, geom.height) * 0.08));
@@ -7016,9 +7104,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const bottomPx = candidateAdj.bottom * currentGeom.height;
           const maxDeltaPx = Math.max(Math.abs(leftPx), Math.abs(topPx), Math.abs(rightPx), Math.abs(bottomPx));
           const preShiftPlan = window.PhotoClipperEngine.decomposeEdgeAdjustmentsToShiftAndResize
-            ? window.PhotoClipperEngine.decomposeEdgeAdjustmentsToShiftAndResize(candidateAdj, 0.006)
+            ? window.PhotoClipperEngine.decomposeEdgeAdjustmentsToShiftAndResize(candidateAdj, 0.0035)
             : { shiftX: 0, shiftY: 0, remainingAdj: candidateAdj, hasShift: false, hasResize: true, isPureShift: false };
-          const minTriggerPx = preShiftPlan.isPureShift ? 2.8 : 4;
+          const minTriggerPx = preShiftPlan.isPureShift ? 2.4 : 4;
 
           if (maxDeltaPx >= minTriggerPx) {
             refineAdjUsed = candidateAdj;
@@ -7860,7 +7948,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           photoCanvas.width,
           photoCanvas.height,
           finalCropBox,
-          { origBgRgb: localResult && localResult.bgRgb }
+          {
+            origBgRgb: localResult && localResult.bgRgb,
+            localCropBox: hasUsableLocalBox ? localResult.cropBox : null,
+          }
         );
         if (preDragRefinement && preDragRefinement.refined) {
           finalCropBox = preDragRefinement.cropBox;
@@ -8145,10 +8236,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       updateFloatingBadgeState('success', successSummary);
 
       // Preserve the complete forensic bundle in memory on lastCropSession so if the user
-      // clicks "👎 Kurang Pas" after a clean run, 100% of full diagnostics are saved with FEEDBACK.
+      // clicks "👎 Kurang Pas" after a clean run, 100% of unique diagnostics are saved with FEEDBACK
+      // (deduplicating fields already held on dragResult so exported feedback JSON stays clean & lean).
       const fullRunLogsBeforeCompact = window.PhotoClipperLogger.getRunLogs
         ? await window.PhotoClipperLogger.getRunLogs(runId)
         : [];
+      const dedupedStepLogs = fullRunLogsBeforeCompact.map((entry) => {
+        if (!entry || !entry.details || typeof entry.details !== 'object') return entry;
+        const d = { ...entry.details };
+        if (dragResult) {
+          if (d.stepsLog && dragResult.stepsLog) delete d.stepsLog;
+          if (d.grabHandlesAfter && dragResult.grabHandlesAfter) delete d.grabHandlesAfter;
+          if (d.pass1Registration && dragResult.pass1Registration) delete d.pass1Registration;
+          if (d.pass2Registration && dragResult.pass2Registration) delete d.pass2Registration;
+          if (d.snappedRatioInfo && snappedRatioInfo) delete d.snappedRatioInfo;
+        }
+        if (entry.level !== 'ERROR' && Array.isArray(d.visibleButtons) && d.visibleButtons.length > 12) {
+          d.visibleButtons = d.visibleButtons.slice(0, 12);
+        }
+        return { ...entry, details: d };
+      });
       if (lastCropSession && lastCropSession.runId === runId) {
         lastCropSession.fullDiagnostics = {
           mode,
@@ -8161,7 +8268,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           stageTrace: stageTraceForFeedback,
           dragResult,
           timeline,
-          stepLogs: fullRunLogsBeforeCompact,
+          stepLogs: dedupedStepLogs,
         };
       }
 

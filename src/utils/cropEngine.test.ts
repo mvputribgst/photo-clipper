@@ -5,6 +5,7 @@ import {
   computeBidirectionalBRTargetFractions,
   computeBidirectionalTLTargetFractions,
   computeSignedEdgeAdjustmentsFromDualZone,
+  computeVerticalFrameOffsetCompensation,
   decomposeEdgeAdjustmentsToShiftAndResize,
   detectPhotoBoundsFromRGBA,
   fuseDualZoneEvaluations,
@@ -1013,6 +1014,156 @@ test('Regression (real log fb_0/fb_1): high-confidence pure vertical shift (~0.8
   assert.equal(res.shiftPlan.isPureShift, true);
   assert.ok(res.edgeAdjustments.top > 0.006, `expected positive top trim, got ${res.edgeAdjustments.top}`);
   assert.ok(res.edgeAdjustments.bottom < -0.006, `expected negative bottom expand, got ${res.edgeAdjustments.bottom}`);
+});
+
+test('Regression v1.16 (fb_1 TikTok 135553): snapCropBoxToStandardAspectRatio refuses to over-crop inside local photo bounds', () => {
+  // Exact real values from v1.15.0 log run_mxy4rada_p9i (426x946, aspect 0.4503):
+  // Local CV found true photo y=0.0497..0.7780 (aspect 0.618, NOT 2:3),
+  // while Vision cut top to y=0.0790..0.7760 (aspect 0.646, within 3.1% of 2:3).
+  const visionBox = { x: 0, y: 0.079, width: 1, height: 0.697 };
+  const localBox = { x: 0, y: 0.0497, width: 1, height: 0.7283 };
+  const snapped = snapCropBoxToStandardAspectRatio(visionBox, 426 / 946, { localCropBox: localBox });
+
+  assert.equal(snapped.snapped, false, 'must NOT shrink inside local photo bounds to chase 2:3');
+  assert.equal(snapped.cropBox.y, visionBox.y);
+  assert.equal(snapped.cropBox.height, visionBox.height);
+});
+
+test('Regression v1.16 (fb_1 TikTok 135553): refineCropBoxOnOriginalRGBA recovers 38px wooden pelmet cut off by Vision on 946px image', () => {
+  const W = 213;
+  const H = 946;
+  const data = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      if (y < 44 || y > 735) {
+        // Pure black TikTok status bar / bottom bar (RGB 4,4,4)
+        data[i] = 4; data[i + 1] = 4; data[i + 2] = 4;
+      } else if (y < 82) {
+        // Warm brown wooden pelmet strip above curtains (RGB ~139,89,59 with grain)
+        const grain = ((x * 5 + y * 3) % 18) - 9;
+        data[i] = Math.min(255, Math.max(0, 139 + grain));
+        data[i + 1] = Math.min(255, Math.max(0, 89 + grain));
+        data[i + 2] = Math.min(255, Math.max(0, 59 + grain));
+      } else {
+        // Main interior photo (curtains + window + room)
+        data[i] = (65 + ((x * 3 + y * 2) % 160)) & 0xff;
+        data[i + 1] = (55 + ((x * 5 + y) % 150)) & 0xff;
+        data[i + 2] = (45 + ((x * 2 + y * 4) % 140)) & 0xff;
+      }
+      data[i + 3] = 255;
+    }
+  }
+
+  // Vision landed below the wooden pelmet at y=0.079 (row 75); local CV found true top at y=0.0497 (row 47)
+  const refined = refineCropBoxOnOriginalRGBA(
+    data,
+    W,
+    H,
+    { x: 0, y: 0.079, width: 1, height: 0.697 },
+    { origBgRgb: [4, 4, 4], localCropBox: { x: 0, y: 0.0497, width: 1, height: 0.7283 } },
+  );
+
+  assert.equal(refined.refined, true);
+  assert.ok(refined.snappedEdges.includes('top'), 'top edge must recover the cut-off wooden pelmet');
+  assert.ok(
+    Math.abs(refined.cropBox.y - 44 / H) <= 0.006,
+    `expected top recovered to ~0.0465 (row 44), got ${refined.cropBox.y}`,
+  );
+});
+
+test('Regression v1.16 (fb_0 TikTok 135307): refineCropBoxOnOriginalRGBA trims thin 2-3px pure-black UI sliver on 946px image', () => {
+  const W = 200;
+  const H = 946;
+  const data = buildMockScreenshotBuffer(W, H, [17, 17, 17], { yStart: 62, yEnd: 699 });
+  // Candidate starts 3px too high (row 59 -> inside pure-black status bar) and ends 3px too low (row 702)
+  const refined = refineCropBoxOnOriginalRGBA(
+    data,
+    W,
+    H,
+    { x: 0, y: 59 / H, width: 1, height: (702 - 59 + 1) / H },
+    { origBgRgb: [17, 17, 17] },
+  );
+
+  assert.equal(refined.refined, true);
+  assert.ok(refined.snappedEdges.includes('top'), '3px pure-black top sliver must be trimmed');
+  assert.ok(refined.snappedEdges.includes('bottom'), '3px pure-black bottom sliver must be trimmed');
+  assert.ok(Math.abs(refined.cropBox.y - 62 / H) <= 0.002);
+  assert.ok(Math.abs(refined.cropBox.y + refined.cropBox.height - 700 / H) <= 0.002);
+});
+
+test('Regression v1.16 (fb_2/fb_3 726px viewport): ultra-high-NCC pure shift (~0.55% / 3.5px) triggers Stage 2 pan while <0.3% stays aligned', () => {
+  const W = 280;
+  const H = 946;
+  const orig = buildMockScreenshotBuffer(W, H, [14, 14, 18], { yStart: 75, yEnd: 831 });
+  const intended = { x: 0, y: 0.079, width: 1, height: 0.8 };
+  const insetNorm = { left: 0.024, top: 0.014, right: 0.024, bottom: 0.014 };
+
+  const samplePost = (box: { x: number; y: number; width: number; height: number }) => {
+    const postW = 240;
+    const postH = 420;
+    const post = new Uint8ClampedArray(postW * postH * 4);
+    const sx = box.x + insetNorm.left * box.width;
+    const sy = box.y + insetNorm.top * box.height;
+    const sw = box.width * (1 - insetNorm.left - insetNorm.right);
+    const sh = box.height * (1 - insetNorm.top - insetNorm.bottom);
+    for (let y = 0; y < postH; y++) {
+      const oy = Math.min(H - 1, Math.max(0, Math.round((sy + ((y + 0.5) / postH) * sh) * (H - 1))));
+      for (let x = 0; x < postW; x++) {
+        const ox = Math.min(W - 1, Math.max(0, Math.round((sx + ((x + 0.5) / postW) * sw) * (W - 1))));
+        const oi = (oy * W + ox) * 4;
+        const di = (y * postW + x) * 4;
+        post[di] = orig[oi];
+        post[di + 1] = orig[oi + 1];
+        post[di + 2] = orig[oi + 2];
+        post[di + 3] = 255;
+      }
+    }
+    return { post, postW, postH };
+  };
+
+  // Case A: Exact fb_2 shift (-0.47% of image = ~0.59% of crop height = 3.5px on 726px viewport!)
+  const shifted = samplePost({ x: 0, y: 0.0743, width: 1, height: 0.8 });
+  const resShifted = measureActualCropAgainstOriginalRGBA(
+    orig,
+    W,
+    H,
+    shifted.post,
+    shifted.postW,
+    shifted.postH,
+    intended,
+    { insetNorm, alignTolerance: 0.014, minNcc: 0.86, viewportHeightPx: 726 },
+  );
+  assert.equal(resShifted.matched, true);
+  assert.ok(resShifted.ncc >= 0.97, `expected NCC >= 0.97, got ${resShifted.ncc}`);
+  assert.equal(resShifted.aligned, false, '0.59% pure shift on 726px viewport must trigger Stage 2 pan');
+  assert.equal(resShifted.shiftPlan.isPureShift, true);
+  assert.ok(resShifted.edgeAdjustments.top > 0.004);
+  assert.ok(resShifted.edgeAdjustments.bottom < -0.004);
+
+  // Case B: Already aligned within ~1px (0.15%) stays aligned=true with zero edits
+  const clean = samplePost({ x: 0, y: 0.078, width: 1, height: 0.8 });
+  const resClean = measureActualCropAgainstOriginalRGBA(
+    orig,
+    W,
+    H,
+    clean.post,
+    clean.postW,
+    clean.postH,
+    intended,
+    { insetNorm, alignTolerance: 0.014, minNcc: 0.86, viewportHeightPx: 726 },
+  );
+  assert.equal(resClean.matched, true);
+  assert.equal(resClean.aligned, true);
+  assert.deepEqual(resClean.edgeAdjustments, { left: 0, top: 0, right: 0, bottom: 0 });
+});
+
+test('computeVerticalFrameOffsetCompensation calibrates +4px Google Photos handle-vs-frame offset to +3px safely', () => {
+  assert.equal(computeVerticalFrameOffsetCompensation(100, 96), 3);
+  assert.equal(computeVerticalFrameOffsetCompensation(96, 96), 0);
+  assert.equal(computeVerticalFrameOffsetCompensation(106, 100), 4);
+  assert.equal(computeVerticalFrameOffsetCompensation(100, null), 0);
+  assert.equal(computeVerticalFrameOffsetCompensation(120, 96), 0);
 });
 
 

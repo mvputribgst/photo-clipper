@@ -701,6 +701,18 @@ export function snapCropBoxToStandardAspectRatio(
   let nextW = cropBox.width;
   let nextH = cropBox.height;
 
+  const noSnapResult = (): AspectRatioSnapResult => ({
+    snapped: false,
+    cropBox: { ...cropBox },
+    matchedLabel: null,
+    matchedId: null,
+    targetAspect: null,
+    rawAspect,
+    finalAspect: rawAspect,
+    errorBeforePct,
+    adjustedAxis: 'none',
+  });
+
   if (adjustAxis === 'height') {
     const deltaH = targetH - cropBox.height; // negative => trim height, positive => expand height
     if (deltaH < 0) {
@@ -712,6 +724,13 @@ export function snapCropBoxToStandardAspectRatio(
         const localBottom = local.y + local.height;
         const bottomOverhang = Math.max(0, curBottom - localBottom);
         const totalOverhang = topOverhang + bottomOverhang;
+        const localAspect = (local.width / Math.max(0.01, local.height)) * safeAspect;
+        const localRelErr = Math.abs(localAspect - targetAspect) / targetAspect;
+        // Over-crop guard: if cropBox is already strictly inside/flush with the local pixel photo box
+        // (zero UI overhang on both edges), never slice real photo content just to chase a standard ratio!
+        if (totalOverhang < 0.002 && (localRelErr > 0.045 || trim > 0.012)) {
+          return noSnapResult();
+        }
         if (totalOverhang >= 0.002) {
           topFrac = topOverhang / totalOverhang;
         }
@@ -719,9 +738,18 @@ export function snapCropBoxToStandardAspectRatio(
       nextY = cropBox.y + trim * topFrac;
       nextH = targetH;
     } else {
-      // Expand symmetrically while staying clamped inside [0, 1]
+      // Expand weighted toward whichever side still has local photo room (never spill blindly into UI!)
       const expand = deltaH;
-      nextY = cropBox.y - expand / 2;
+      let topExpFrac = 0.5;
+      if (local && local.height >= 0.15) {
+        const topRoom = Math.max(0, cropBox.y - local.y);
+        const botRoom = Math.max(0, (local.y + local.height) - (cropBox.y + cropBox.height));
+        const totalRoom = topRoom + botRoom;
+        if (totalRoom >= 0.002) {
+          topExpFrac = topRoom / totalRoom;
+        }
+      }
+      nextY = cropBox.y - expand * topExpFrac;
       nextH = targetH;
       if (nextY < 0) nextY = 0;
       if (nextY + nextH > 1) nextY = Math.max(0, 1 - nextH);
@@ -735,6 +763,11 @@ export function snapCropBoxToStandardAspectRatio(
         const leftOverhang = Math.max(0, local.x - cropBox.x);
         const rightOverhang = Math.max(0, (cropBox.x + cropBox.width) - (local.x + local.width));
         const totalOverhang = leftOverhang + rightOverhang;
+        const localAspect = (local.width / Math.max(0.01, local.height)) * safeAspect;
+        const localRelErr = Math.abs(localAspect - targetAspect) / targetAspect;
+        if (totalOverhang < 0.002 && (localRelErr > 0.045 || trim > 0.012)) {
+          return noSnapResult();
+        }
         if (totalOverhang >= 0.002) {
           leftFrac = leftOverhang / totalOverhang;
         }
@@ -743,7 +776,16 @@ export function snapCropBoxToStandardAspectRatio(
       nextW = targetW;
     } else {
       const expand = deltaW;
-      nextX = cropBox.x - expand / 2;
+      let leftExpFrac = 0.5;
+      if (local && local.width >= 0.15) {
+        const leftRoom = Math.max(0, cropBox.x - local.x);
+        const rightRoom = Math.max(0, (local.x + local.width) - (cropBox.x + cropBox.width));
+        const totalRoom = leftRoom + rightRoom;
+        if (totalRoom >= 0.002) {
+          leftExpFrac = leftRoom / totalRoom;
+        }
+      }
+      nextX = cropBox.x - expand * leftExpFrac;
       nextW = targetW;
       if (nextX < 0) nextX = 0;
       if (nextX + nextW > 1) nextX = Math.max(0, 1 - nextW);
@@ -2055,6 +2097,7 @@ export function refineCropBoxOnOriginalRGBA(
   candidateBox: CropBox,
   options: {
     origBgRgb?: [number, number, number] | null;
+    localCropBox?: CropBox | null;
     maxWindowRatio?: number;
     checkStoryCommentPill?: boolean;
   } = {},
@@ -2124,9 +2167,25 @@ export function refineCropBoxOnOriginalRGBA(
     }
   }
 
-  const maxWinRatio = Math.min(0.06, Math.max(0.02, options.maxWindowRatio ?? 0.042));
-  const winY = Math.max(4, Math.min(28, Math.round(height * maxWinRatio)));
-  const winX = Math.max(4, Math.min(28, Math.round(width * maxWinRatio)));
+  const maxWinRatio = Math.min(0.085, Math.max(0.02, options.maxWindowRatio ?? 0.055));
+  const winY = Math.max(6, Math.min(72, Math.round(height * maxWinRatio)));
+  const winX = Math.max(6, Math.min(72, Math.round(width * maxWinRatio)));
+
+  // When high-confidence local pixel bounds extend outward past Vision's box (e.g., Vision mistook
+  // a bright wooden beam or textured photo header for a UI bar), allow that edge's outward scan
+  // window to reach the local boundary + 12px so continuous photo pixels are cleanly recovered up
+  // to the true pure-UI wall.
+  const localBox = options.localCropBox;
+  const maxLocalOutY = Math.max(winY, Math.min(96, Math.round(height * 0.095)));
+  const maxLocalOutX = Math.max(winX, Math.min(96, Math.round(width * 0.095)));
+  const localX0 = localBox && localBox.width >= 0.15 ? Math.round(localBox.x * width) : x0;
+  const localY0 = localBox && localBox.height >= 0.15 ? Math.round(localBox.y * height) : y0;
+  const localX1 = localBox && localBox.width >= 0.15 ? Math.round((localBox.x + localBox.width) * width) - 1 : x1;
+  const localY1 = localBox && localBox.height >= 0.15 ? Math.round((localBox.y + localBox.height) * height) - 1 : y1;
+  const outWinLeft = localX0 < x0 ? Math.max(winX, Math.min(maxLocalOutX, x0 - localX0 + 12)) : winX;
+  const outWinRight = localX1 > x1 ? Math.max(winX, Math.min(maxLocalOutX, localX1 - x1 + 12)) : winX;
+  const outWinTop = localY0 < y0 ? Math.max(winY, Math.min(maxLocalOutY, y0 - localY0 + 12)) : winY;
+  const outWinBottom = localY1 > y1 ? Math.max(winY, Math.min(maxLocalOutY, localY1 - y1 + 12)) : winY;
 
   // Sample central 72% of candidate span so rounded corners / status icons don't interfere
   const spanXStart = x0 + Math.floor(boxW * 0.14);
@@ -2245,19 +2304,20 @@ export function refineCropBoxOnOriginalRGBA(
     isRow: boolean,
     edgeCoord: number,
     inwardSign: 1 | -1,
-    maxWinPx: number,
+    maxInWinPx: number,
+    maxOutWinPx: number,
     minValidCoord: number,
     maxValidCoord: number,
-  ): number => {
+  ): { coord: number; trimmedPureUi: boolean } => {
     const maxCoord = (isRow ? height : width) - 1;
     const atEdge = analyzeCleanSpan(isRow, edgeCoord);
 
     // Case A: Candidate edge starts on pure UI -> walk INWARD to exact photo start
     if (atEdge.isPureUi) {
       let uiRun = 1;
-      for (let d = 1; d <= maxWinPx; d++) {
+      for (let d = 1; d <= maxInWinPx; d++) {
         const c = edgeCoord + inwardSign * d;
-        if (c < minValidCoord || c > maxValidCoord) return edgeCoord;
+        if (c < minValidCoord || c > maxValidCoord) return { coord: edgeCoord, trimmedPureUi: false };
         const info = analyzeCleanSpan(isRow, c);
         if (info.isPureUi) {
           uiRun = d + 1;
@@ -2273,31 +2333,31 @@ export function refineCropBoxOnOriginalRGBA(
             }
           }
           if (photoConfirm >= 2 && uiRun >= 2) {
-            return edgeCoord + inwardSign * d;
+            return { coord: edgeCoord + inwardSign * d, trimmedPureUi: true };
           }
-          return edgeCoord;
+          return { coord: edgeCoord, trimmedPureUi: false };
         }
       }
-      return edgeCoord;
+      return { coord: edgeCoord, trimmedPureUi: false };
     }
 
-    // Case B: Candidate edge is already photo -> check if a thin photo slice was cut off just OUTSIDE
+    // Case B: Candidate edge is already photo -> check if a photo slice was cut off just OUTSIDE
     const firstOutCoord = edgeCoord - inwardSign;
-    if (firstOutCoord < 0 || firstOutCoord > maxCoord) return edgeCoord;
+    if (firstOutCoord < 0 || firstOutCoord > maxCoord) return { coord: edgeCoord, trimmedPureUi: false };
     const firstOut = analyzeCleanSpan(isRow, firstOutCoord);
-    if (firstOut.isPureUi) return edgeCoord;
+    if (firstOut.isPureUi) return { coord: edgeCoord, trimmedPureUi: false };
 
     const firstContinuous =
       firstOut.isDefinitelyPhoto ||
       (!firstOut.isPureUi &&
         (origBg === null || firstOut.origBgRatio < 0.50) &&
         spanMeanRgbDiff(atEdge, firstOut) <= 22);
-    if (!firstContinuous) return edgeCoord;
+    if (!firstContinuous) return { coord: edgeCoord, trimmedPureUi: false };
 
     let photoOutRun = 1;
     let prevOut = firstOut;
     let hitUiWall = false;
-    for (let d = 2; d <= maxWinPx; d++) {
+    for (let d = 2; d <= maxOutWinPx; d++) {
       const c = edgeCoord - inwardSign * d;
       if (c < 0 || c > maxCoord) {
         // Reached outer screenshot border while still continuous photo (e.g. full-width photo slightly trimmed!)
@@ -2327,17 +2387,24 @@ export function refineCropBoxOnOriginalRGBA(
       }
     }
 
-    // Only snap outward if we cleanly hit the UI wall (or image edge) within the tight window
+    // Only snap outward if we cleanly hit the UI wall (or image edge) within the window
     if (hitUiWall && photoOutRun >= 2) {
-      return Math.max(0, Math.min(maxCoord, edgeCoord - inwardSign * photoOutRun));
+      return {
+        coord: Math.max(0, Math.min(maxCoord, edgeCoord - inwardSign * photoOutRun)),
+        trimmedPureUi: false,
+      };
     }
-    return edgeCoord;
+    return { coord: edgeCoord, trimmedPureUi: false };
   };
 
-  let newX0 = snapSingleEdge(false, x0, 1, winX, 0, x1 - 24);
-  let newX1 = snapSingleEdge(false, x1, -1, winX, newX0 + 24, width - 1);
-  let newY0 = snapSingleEdge(true, y0, 1, winY, 0, y1 - 24);
-  let newY1 = snapSingleEdge(true, y1, -1, winY, newY0 + 24, height - 1);
+  const snapLeft = snapSingleEdge(false, x0, 1, winX, outWinLeft, 0, x1 - 24);
+  const snapRight = snapSingleEdge(false, x1, -1, winX, outWinRight, snapLeft.coord + 24, width - 1);
+  const snapTop = snapSingleEdge(true, y0, 1, winY, outWinTop, 0, y1 - 24);
+  const snapBottom = snapSingleEdge(true, y1, -1, winY, outWinBottom, snapTop.coord + 24, height - 1);
+  let newX0 = snapLeft.coord;
+  let newX1 = snapRight.coord;
+  let newY0 = snapTop.coord;
+  let newY1 = snapBottom.coord;
 
   // Special Hard-Case Handler: Instagram Story overlapping white-outlined comment pill ("Kirim pesan")
   // sitting slightly on top of the bottom edge of the photo.
@@ -2396,13 +2463,14 @@ export function refineCropBoxOnOriginalRGBA(
     }
   }
 
-  // Apply minimum pixel/ratio deadzone so sub-pixel rounding never mutates already-exact boxes
+  // Apply minimum pixel/ratio deadzone so sub-pixel rounding never mutates already-exact boxes.
+  // Allow >= 2px when trimming genuine pure-UI black/white slivers inward (e.g. 2-3px status/letterbox bar).
   const minDeltaX = Math.max(2, Math.round(width * 0.004));
   const minDeltaY = Math.max(2, Math.round(height * 0.004));
-  if (Math.abs(newX0 - x0) < minDeltaX) newX0 = x0;
-  if (Math.abs(newX1 - x1) < minDeltaX) newX1 = x1;
-  if (Math.abs(newY0 - y0) < minDeltaY) newY0 = y0;
-  if (!commentPillSnapped && Math.abs(newY1 - y1) < minDeltaY) newY1 = y1;
+  if (Math.abs(newX0 - x0) < (snapLeft.trimmedPureUi ? 2 : minDeltaX)) newX0 = x0;
+  if (Math.abs(newX1 - x1) < (snapRight.trimmedPureUi ? 2 : minDeltaX)) newX1 = x1;
+  if (Math.abs(newY0 - y0) < (snapTop.trimmedPureUi ? 2 : minDeltaY)) newY0 = y0;
+  if (!commentPillSnapped && Math.abs(newY1 - y1) < (snapBottom.trimmedPureUi ? 2 : minDeltaY)) newY1 = y1;
 
   const snappedEdges: Array<'left' | 'top' | 'right' | 'bottom'> = [];
   if (newX0 !== x0) snappedEdges.push('left');
@@ -2469,6 +2537,7 @@ export function measureActualCropAgainstOriginalRGBA(
     minNcc?: number;
     maxSearchMargin?: number;
     allowAspectChange?: boolean;
+    viewportHeightPx?: number;
   } = {},
 ): TemplateRegistrationResult {
   const zeroAdj: EdgeAdjustments = { left: 0, top: 0, right: 0, bottom: 0 };
@@ -2882,9 +2951,19 @@ export function measureActualCropAgainstOriginalRGBA(
   );
 
   // High-confidence pure-shift detection: when NCC >= 0.95 and opposing edges show a clean
-  // uniform translation (e.g. -0.8% top & +0.8% bottom on IG Stories), 0.75% (~4-5px) is visually
+  // uniform translation (e.g. +0.55% top & -0.55% bottom on IG Stories), even 3-4px is visually
   // noticeable as a black UI sliver on one side and photo cut on the opposite side.
-  const pureShiftTol = 0.0075;
+  // On large desktop viewports (726px+), scale pureShiftTol by real rendered pixel height (~2.4px)
+  // whenever NCC >= 0.97 so 3-4px shifts never slip under a fixed percentage threshold.
+  const vpHeight = typeof options.viewportHeightPx === 'number' && options.viewportHeightPx > 120
+    ? options.viewportHeightPx
+    : 0;
+  const pureShiftTol =
+    bestNcc >= 0.97
+      ? vpHeight > 0
+        ? Math.max(0.0038, Math.min(0.007, 2.4 / Math.max(80, vpHeight * actualBox.height)))
+        : 0.0042
+      : 0.0075;
   const hasPureShiftY =
     rawTop * rawBottom < 0 &&
     Math.min(Math.abs(rawTop), Math.abs(rawBottom)) >= pureShiftTol &&
@@ -2901,7 +2980,9 @@ export function measureActualCropAgainstOriginalRGBA(
 
   const aligned = maxEdgeDrift <= alignTolerance && !highConfPureShift;
 
-  const minKeepDrift = highConfPureShift ? 0.006 : 0.008;
+  const minKeepDrift = highConfPureShift
+    ? Math.min(0.006, Number((pureShiftTol * 0.85).toFixed(4)))
+    : 0.008;
   const clampDrift = (v: number): number => {
     if (!Number.isFinite(v) || Math.abs(v) < minKeepDrift) return 0;
     return Number(Math.max(-0.18, Math.min(0.20, v)).toFixed(4));
@@ -2932,6 +3013,25 @@ export function measureActualCropAgainstOriginalRGBA(
     shiftPlan,
     reasoning,
   };
+}
+
+/**
+ * Computes Pass-1 Google Photos vertical handle-vs-frame offset compensation (in CSS px).
+ * In Google Photos' crop editor, the 40x40 corner handle centers (`geom.top`) sit ~4px below
+ * the visual crop frame box (`YGQqMe` `frameRect.y`), causing Pass-1 absolute handle drags to
+ * systematically land ~3-4px too high. Compensating by 75% of that measured offset (clamped to
+ * 0..4px) centers Pass-1 landings within ~1px across both small and large desktop viewports.
+ */
+export function computeVerticalFrameOffsetCompensation(
+  geomTop: number,
+  frameRectTop: number | null | undefined,
+): number {
+  if (!Number.isFinite(geomTop) || typeof frameRectTop !== 'number' || !Number.isFinite(frameRectTop)) {
+    return 0;
+  }
+  const offset = geomTop - frameRectTop;
+  if (offset < 1 || offset > 10) return 0;
+  return Math.max(0, Math.min(4, Math.round(offset * 0.75)));
 }
 
 

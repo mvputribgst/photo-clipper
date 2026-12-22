@@ -518,7 +518,11 @@ export default function App() {
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             if (ctx) {
               const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-              const preSnap = refineCropBoxOnOriginalRGBA(imgData.data, canvas.width, canvas.height, resolvedBox);
+              const localHint = detectPhotoBoundsFromRGBA(imgData.data, canvas.width, canvas.height);
+              const preSnap = refineCropBoxOnOriginalRGBA(imgData.data, canvas.width, canvas.height, resolvedBox, {
+                origBgRgb: localHint.bgRgb,
+                localCropBox: localHint.isSocialScreenshot || localHint.hasTrimmableBorder ? localHint.cropBox : null,
+              });
               if (preSnap.refined) {
                 resolvedBox = preSnap.cropBox;
                 afterPreSnapBox = { ...preSnap.cropBox };
