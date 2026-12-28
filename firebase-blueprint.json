@@ -1,0 +1,145 @@
+{
+  "entities": {
+    "ExtensionLogEntry": {
+      "title": "ExtensionLogEntry",
+      "description": "Privacy-scrubbed, anonymized diagnostic telemetry log ingested from the PhotoClipper Chrome/Brave extension. Contains zero PII.",
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "number",
+          "description": "Schema version integer (currently 1)."
+        },
+        "clientLogId": {
+          "type": "string",
+          "description": "Unique client-generated log identifier for idempotent retries.",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "privacyScrubbed": {
+          "type": "boolean",
+          "description": "Mandatory invariant flag confirming dual-layer privacy redaction succeeded (must be true)."
+        },
+        "category": {
+          "type": "string",
+          "description": "Tiered log category.",
+          "enum": ["compact_success", "error_bundle", "feedback_bundle"],
+          "maxLength": 32
+        },
+        "level": {
+          "type": "string",
+          "description": "Log severity level.",
+          "enum": ["INFO", "STEP", "SUCCESS", "WARN", "ERROR"],
+          "maxLength": 16
+        },
+        "stage": {
+          "type": "string",
+          "description": "Pipeline stage identifier (e.g. SUMMARY, FEEDBACK, DETECT, CROP_APPLY, NETWORK).",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_]+$"
+        },
+        "message": {
+          "type": "string",
+          "description": "Privacy-scrubbed summary message.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "platform": {
+          "type": "string",
+          "description": "Detected social platform (instagram, facebook, x, tiktok, tinder, unknown).",
+          "maxLength": 32
+        },
+        "sourceApp": {
+          "type": "string",
+          "description": "Detected source application hint from screenshot or sanitized filename pattern.",
+          "maxLength": 64
+        },
+        "engine": {
+          "type": "string",
+          "description": "Detection engine used (local, gemini, hybrid, unknown).",
+          "maxLength": 32
+        },
+        "mode": {
+          "type": "string",
+          "description": "Workflow mode executed (crop_and_describe, crop_only, describe_only, feedback).",
+          "maxLength": 32
+        },
+        "extensionVersion": {
+          "type": "string",
+          "description": "PhotoClipper extension semantic version.",
+          "maxLength": 32
+        },
+        "installHash": {
+          "type": "string",
+          "description": "Anonymous random installation identifier (not tied to any account or device identity).",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "errorCode": {
+          "type": "string",
+          "description": "Structured error code if applicable, otherwise empty string.",
+          "maxLength": 64
+        },
+        "durationMs": {
+          "type": "number",
+          "description": "Operation duration in milliseconds (non-negative)."
+        },
+        "summaryMetrics": {
+          "type": "object",
+          "description": "Compact native map of numeric/diagnostic metrics (cropBox, iou, stageBlame, maxEdgeDeltaPct, imageWidth, imageHeight, theme, confidence)."
+        },
+        "details": {
+          "type": "object",
+          "description": "Full diagnostic native map for error_bundle and feedback_bundle entries (stageTrace, changedStripStats, steps, userTags, sanitized note)."
+        },
+        "blurredPreviewDataUrl": {
+          "type": "string",
+          "description": "Heavily blurred & pixelated JPEG comparison preview data URL with sharp crop overlay lines (only for feedback_bundle, empty string otherwise).",
+          "maxLength": 90000
+        },
+        "clientTimestamp": {
+          "type": "string",
+          "description": "Client ISO-8601 timestamp string.",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-authoritative Firestore creation timestamp (must equal request.time)."
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "clientLogId",
+        "privacyScrubbed",
+        "category",
+        "level",
+        "stage",
+        "message",
+        "platform",
+        "sourceApp",
+        "engine",
+        "mode",
+        "extensionVersion",
+        "installHash",
+        "errorCode",
+        "durationMs",
+        "summaryMetrics",
+        "details",
+        "blurredPreviewDataUrl",
+        "clientTimestamp",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/extension_logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/ExtensionLogEntry"
+      },
+      "description": "Append-only collection of anonymized, privacy-scrubbed diagnostic logs from the PhotoClipper extension."
+    }
+  }
+}

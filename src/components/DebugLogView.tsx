@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
-import { Copy, Download, Search, Trash2, Check, FileText, Upload, ThumbsDown } from 'lucide-react';
+import { Copy, Download, Search, Trash2, Check, FileText, Upload, ThumbsDown, Cloud, HardDrive } from 'lucide-react';
 import type { ActivityLogEntry, LogLevel } from '../types';
 import { filterLogs, formatLogTime, type LogFilterKey } from '../utils/logger';
 import { CROP_FEEDBACK_TAGS, type CropFeedbackReport } from '../utils/cropFeedback';
+import { ServerLogPanel } from './ServerLogPanel';
 
 interface DebugLogViewProps {
   logs: ActivityLogEntry[];
@@ -47,6 +48,7 @@ export function DebugLogView({
   onClearLogs,
   onImportLogsJson,
 }: DebugLogViewProps) {
+  const [sourceMode, setSourceMode] = useState<'server' | 'local'>('server');
   const [levelFilter, setLevelFilter] = useState<LogFilterKey>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [copied, setCopied] = useState(false);
@@ -76,6 +78,48 @@ export function DebugLogView({
 
   return (
     <div className="space-y-5">
+      {/* Source Mode Switcher: Live Server Extension Logs vs Local Simulator Logs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Sumber log aktivitas"
+          className="inline-flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sourceMode === 'server'}
+            onClick={() => setSourceMode('server')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              sourceMode === 'server'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Server (Live Ekstensi)</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sourceMode === 'local'}
+            onClick={() => setSourceMode('local')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              sourceMode === 'local'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Lokal (Simulator · {logs.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {sourceMode === 'server' ? (
+        <ServerLogPanel />
+      ) : (
+        <>
       {/* Header & Export/Import Toolbar */}
       <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -407,6 +451,8 @@ export function DebugLogView({
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

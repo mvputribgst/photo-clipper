@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.16.0');
+  assert.equal(EXTENSION_VERSION, '1.17.0');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.ok(manifest.permissions.includes('offscreen'), 'offscreen permission required for MV3 offline OCR worker');
   assert.ok(
@@ -115,6 +115,10 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(optionsHtml.includes('auto-copy-desc'), 'options.html must include auto-copy description toggle');
   assert.ok(optionsHtml.includes('snap-standard-ratio'), 'options.html must include standard ratio snap toggle');
   assert.ok(optionsHtml.includes('visual-verify-crop'), 'options.html must include post-crop visual verify toggle');
+  assert.ok(cropEngineJs.includes('renderBlurredComparisonThumbnailDataUrl'), 'crop-engine.js must export renderBlurredComparisonThumbnailDataUrl');
+  assert.ok(backgroundJs.includes('PHOTOCLIPPER_QUEUE_SERVER_LOG'), 'background.js must handle server log auto-sync queue');
+  assert.ok(backgroundJs.includes('DEFAULT_LOG_INGEST_TOKEN = ""'), 'client preview build must keep log ingest token empty');
+  assert.ok(optionsHtml.includes('auto-sync-logs'), 'options.html must include automatic server log sync toggle');
   assert.ok(optionsHtml.includes('btn-export-logs'), 'options.html must include Export Logs button');
   assert.ok(optionsHtml.includes('btn-export-feedback-logs'), 'options.html must include Export Feedback Logs button');
   assert.ok(optionsHtml.includes('btn-clear-logs'), 'options.html must include Clear Logs button');
@@ -726,4 +730,21 @@ test('generated logger.js scrubs Google Account PII, compacts clean SUCCESS runs
   assert.ok(fbEntry);
   assert.equal((fbEntry.details as Record<string, unknown>).comparisonThumbDataUrl, thumb);
 });
+
+test('buildExtensionZipBuffer embeds logIngestToken into background.js only when provided by server', async () => {
+  const withoutToken = await buildExtensionZipBuffer({ apiBaseUrl: 'https://example.run.app' });
+  const loadedNoTok = await JSZip.loadAsync(withoutToken.buffer);
+  const bgNoTok = await loadedNoTok.files[`${EXTENSION_ZIP_ROOT_FOLDER}/background.js`].async('string');
+  assert.ok(bgNoTok.includes('const DEFAULT_LOG_INGEST_TOKEN = "";'));
+
+  const withToken = await buildExtensionZipBuffer({
+    apiBaseUrl: 'https://example.run.app',
+    logIngestToken: 'pc_secret_tok_test_12345',
+  });
+  const loadedWithTok = await JSZip.loadAsync(withToken.buffer);
+  const bgWithTok = await loadedWithTok.files[`${EXTENSION_ZIP_ROOT_FOLDER}/background.js`].async('string');
+  assert.ok(bgWithTok.includes('const DEFAULT_LOG_INGEST_TOKEN = "pc_secret_tok_test_12345";'));
+  assert.doesNotThrow(() => new vm.Script(bgWithTok, { filename: 'background.js' }));
+});
+
 

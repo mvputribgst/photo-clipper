@@ -664,3 +664,135 @@ export function renderComparisonThumbnailDataUrl(
     return null;
   }
 }
+
+/**
+ * Generates a privacy-safe blurred comparison JPEG preview (~15-45 KB):
+ *   1. Downscales & pixelates + blurs the underlying screenshot strongly so faces/personal content are unrecognizable.
+ *   2. Draws razor-sharp diagnostic overlays on top:
+ *      - Translucent edge-delta zones (amber = UI removed by user, cyan = photo restored)
+ *      - Red dashed rectangle = extension's crop box
+ *      - Emerald green solid rectangle = user's corrected crop box
+ *      - Crisp header legend & edge delta summary
+ */
+export function renderBlurredComparisonThumbnailDataUrl(
+  sourceCanvas: HTMLCanvasElement,
+  extensionBox: CropBox,
+  userBox: CropBox,
+  maxWidth = 360,
+): string | null {
+  if (typeof document === 'undefined' || !sourceCanvas || sourceCanvas.width < 16 || sourceCanvas.height < 16) {
+    return null;
+  }
+  try {
+    const scale = Math.min(1, maxWidth / sourceCanvas.width);
+    const tw = Math.max(80, Math.round(sourceCanvas.width * scale));
+    const th = Math.max(80, Math.round(sourceCanvas.height * scale));
+    const headerH = 22;
+
+    // Step 1: Heavy pixelation downscale (~22px wide) so faces & private text are irreversibly scrubbed
+    const pixW = Math.max(12, Math.min(26, Math.round(tw / 14)));
+    const pixH = Math.max(12, Math.round((pixW * th) / tw));
+    const pixCanvas = document.createElement('canvas');
+    pixCanvas.width = pixW;
+    pixCanvas.height = pixH;
+    const pCtx = pixCanvas.getContext('2d');
+    if (!pCtx) return null;
+    pCtx.imageSmoothingEnabled = true;
+    pCtx.drawImage(sourceCanvas, 0, 0, pixW, pixH);
+
+    const out = document.createElement('canvas');
+    out.width = tw;
+    out.height = th + headerH;
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+
+    // Compact legend header
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(0, 0, tw, headerH);
+    ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = '#94A3B8';
+    ctx.fillText('Buram (Privasi)', 6, 14);
+    ctx.fillStyle = '#F87171';
+    ctx.fillText('--- Ekstensi', Math.min(tw - 120, 96), 14);
+    ctx.fillStyle = '#34D399';
+    ctx.fillText('— Koreksi', Math.min(tw - 58, 168), 14);
+
+    // Draw heavily blurred & pixelated background
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, headerH, tw, th);
+    ctx.clip();
+    try {
+      ctx.filter = 'blur(7px)';
+    } catch {
+      // Fallback if Canvas filter unsupported: tiny pixel grid already hides all details
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(pixCanvas, -8, headerH - 8, tw + 16, th + 16);
+    ctx.filter = 'none';
+    ctx.restore();
+
+    const extX = Math.round(extensionBox.x * tw);
+    const extY = headerH + Math.round(extensionBox.y * th);
+    const extW = Math.max(4, Math.round(extensionBox.width * tw));
+    const extH = Math.max(4, Math.round(extensionBox.height * th));
+
+    const usrX = Math.round(userBox.x * tw);
+    const usrY = headerH + Math.round(userBox.y * th);
+    const usrW = Math.max(4, Math.round(userBox.width * tw));
+    const usrH = Math.max(4, Math.round(userBox.height * th));
+
+    // Translucent top/bottom/side delta bands
+    if (usrY > extY + 2) {
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.34)';
+      ctx.fillRect(extX, extY, extW, usrY - extY);
+    } else if (extY > usrY + 2) {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+      ctx.fillRect(usrX, usrY, usrW, extY - usrY);
+    }
+    const extB = extY + extH;
+    const usrB = usrY + usrH;
+    if (extB > usrB + 2) {
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.34)';
+      ctx.fillRect(extX, usrB, extW, extB - usrB);
+    } else if (usrB > extB + 2) {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+      ctx.fillRect(usrX, extB, usrW, usrB - extB);
+    }
+
+    // Crisp extension crop box (red dashed)
+    ctx.save();
+    ctx.strokeStyle = '#EF4444';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([5, 3]);
+    ctx.strokeRect(extX + 1, extY + 1, Math.max(2, extW - 2), Math.max(2, extH - 2));
+    ctx.restore();
+
+    // Crisp user corrected crop box (emerald green solid)
+    ctx.save();
+    ctx.strokeStyle = '#10B981';
+    ctx.lineWidth = 2.2;
+    ctx.strokeRect(usrX + 1, usrY + 1, Math.max(2, usrW - 2), Math.max(2, usrH - 2));
+    ctx.restore();
+
+    // Crisp delta badge at bottom-right if space permits
+    const dTop = ((userBox.y - extensionBox.y) * 100).toFixed(1);
+    const dBot = (((extensionBox.y + extensionBox.height) - (userBox.y + userBox.height)) * 100).toFixed(1);
+    const badgeText = `T:${Number(dTop) >= 0 ? '+' : ''}${dTop}%  B:${Number(dBot) >= 0 ? '+' : ''}${dBot}%`;
+    ctx.font = 'bold 10px ui-monospace, SFMono-Regular, monospace';
+    const textW = Math.min(tw - 12, Math.ceil(ctx.measureText(badgeText).width) + 10);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+    ctx.fillRect(tw - textW - 4, headerH + th - 18, textW, 15);
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillText(badgeText, tw - textW + 1, headerH + th - 7);
+
+    let dataUrl = out.toDataURL('image/jpeg', 0.7);
+    if (dataUrl.length > 65000) {
+      dataUrl = out.toDataURL('image/jpeg', 0.52);
+    }
+    return dataUrl.length <= 85000 ? dataUrl : null;
+  } catch {
+    return null;
+  }
+}
+

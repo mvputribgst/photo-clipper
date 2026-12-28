@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -12,6 +13,13 @@ import {
   type FileNamePlatformHint,
 } from './src/utils/filenameHint.ts';
 import { formatPhotoDescription, validateCropBox } from './src/utils/formatter.ts';
+import { normalizeAndScrubIngestEntry } from './src/utils/logPrivacy.ts';
+import {
+  computeServerLogSummary,
+  getExtensionLogByIdFromFirestore,
+  listExtensionLogsFromFirestore,
+  writeExtensionLogToFirestore,
+} from './src/utils/firestoreRestStore.ts';
 import type { CropBox, Platform, ShortcutBinding } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -39,9 +47,9 @@ async function startServer() {
 
   app.use(express.json({ limit: '8mb' }));
 
-  // Allow requests from installed Chrome/Brave extensions to the analysis & health routes
+  // Allow requests from installed Chrome/Brave extensions to the analysis, health, and log API routes
   // Note: Brave is Chromium-based and sends chrome-extension:// origins; brave-extension:// is included defensively.
-  app.use(['/api/analyze-screenshot', '/api/health'], (req, res, next) => {
+  app.use(['/api/analyze-screenshot', '/api/health', '/api/logs'], (req, res, next) => {
     const origin = req.headers.origin;
     if (
       origin &&
@@ -53,7 +61,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-PhotoClipper-Token');
     }
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -61,6 +69,39 @@ async function startServer() {
     }
     next();
   });
+
+  function getConfiguredLogToken(): string {
+    return (process.env.PHOTOCLIPPER_LOG_TOKEN || '').trim();
+  }
+
+  function verifyLogIngestAuth(req: express.Request): { ok: true } | { ok: false; status: number; error: string } {
+    const configured = getConfiguredLogToken();
+    if (!configured) {
+      // Allow extension / localhost / same-origin calls during preview before PHOTOCLIPPER_LOG_TOKEN is configured
+      const origin = String(req.headers.origin || '');
+      const allowedOrigin =
+        !origin ||
+        origin.startsWith('chrome-extension://') ||
+        origin.startsWith('brave-extension://') ||
+        origin.startsWith('http://localhost:') ||
+        origin.startsWith('https://');
+      if (!allowedOrigin) {
+        return { ok: false, status: 403, error: 'Origin tidak diizinkan.' };
+      }
+      return { ok: true };
+    }
+
+    const supplied = String(req.headers['x-photoclipper-token'] || '').trim();
+    if (!supplied) {
+      return { ok: false, status: 401, error: 'Token sinkronisasi tidak ditemukan.' };
+    }
+    const a = Buffer.from(configured, 'utf8');
+    const b = Buffer.from(supplied, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return { ok: false, status: 401, error: 'Token sinkronisasi tidak cocok.' };
+    }
+    return { ok: true };
+  }
 
   // Serve local Tesseract.js offline assets for the web simulator (zero external CDN calls)
   const ocrAssetMap: Record<string, { filePath: string; contentType: string }> = {
@@ -98,8 +139,167 @@ async function startServer() {
       service: 'PhotoClipper',
       version: EXTENSION_VERSION,
       geminiConfigured: hasGeminiKey,
+      logTokenConfigured: Boolean(getConfiguredLogToken()),
+      serverLogApiReady: true,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  /**
+   * POST /api/logs/test-connection
+   * Lightweight check for the extension Options panel without inserting dummy logs.
+   */
+  app.post('/api/logs/test-connection', (req, res) => {
+    const authCheck = verifyLogIngestAuth(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    res.status(200).json({
+      ok: true,
+      service: 'PhotoClipper Log API',
+      version: EXTENSION_VERSION,
+      tokenEnforced: Boolean(getConfiguredLogToken()),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  /**
+   * POST /api/logs/ingest
+   * Receives tiered, privacy-scrubbed logs from the Chrome/Brave extension, runs Layer-2
+   * server-side privacy scrubbing & schema validation, and persists to Firestore.
+   */
+  app.post('/api/logs/ingest', async (req, res) => {
+    const authCheck = verifyLogIngestAuth(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+      return;
+    }
+
+    try {
+      const body = req.body as { entries?: unknown[] } | Record<string, unknown> | undefined;
+      const rawItems: unknown[] =
+        body && Array.isArray((body as { entries?: unknown[] }).entries)
+          ? (body as { entries: unknown[] }).entries
+          : body && typeof body === 'object'
+            ? [body]
+            : [];
+
+      if (rawItems.length === 0) {
+        res.status(400).json({ ok: false, error: 'Payload tidak berisi entri log.' });
+        return;
+      }
+      if (rawItems.length > 25) {
+        res.status(400).json({ ok: false, error: 'Maksimal 25 entri log per pengiriman.' });
+        return;
+      }
+
+      let accepted = 0;
+      let duplicates = 0;
+      const rejected: Array<{ index: number; error: string }> = [];
+      const ids: string[] = [];
+
+      for (let i = 0; i < rawItems.length; i++) {
+        const normalized = normalizeAndScrubIngestEntry(rawItems[i]);
+        if (!normalized.ok) {
+          rejected.push({ index: i, error: normalized.error });
+          continue;
+        }
+        const writeResult = await writeExtensionLogToFirestore(normalized.entry);
+        ids.push(writeResult.id);
+        if (writeResult.status === 'duplicate') {
+          duplicates += 1;
+        } else {
+          accepted += 1;
+        }
+      }
+
+      res.status(200).json({
+        ok: true,
+        accepted,
+        duplicates,
+        rejectedCount: rejected.length,
+        rejected: rejected.slice(0, 5),
+        ids,
+      });
+    } catch (err) {
+      console.error('[PhotoClipper] Failed to ingest extension logs:', err);
+      res.status(500).json({
+        ok: false,
+        error: 'Gagal menyimpan log ke server. Silakan coba lagi nanti.',
+      });
+    }
+  });
+
+  /**
+   * GET /api/logs/summary
+   * Open read-only diagnostic summary of anonymized logs for quick AI/dashboard analysis.
+   */
+  app.get('/api/logs/summary', async (req, res) => {
+    try {
+      const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 150));
+      const logs = await listExtensionLogsFromFirestore({ limit, includePreview: true });
+      const summary = computeServerLogSummary(logs);
+      res.status(200).json({
+        ok: true,
+        sampledCount: logs.length,
+        summary,
+      });
+    } catch (err) {
+      console.error('[PhotoClipper] Failed to build log summary:', err);
+      res.status(500).json({ ok: false, error: 'Gagal mengambil ringkasan log server.' });
+    }
+  });
+
+  /**
+   * GET /api/logs
+   * Open read-only endpoint returning privacy-scrubbed anonymized extension logs.
+   */
+  app.get('/api/logs', async (req, res) => {
+    try {
+      const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 60));
+      const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+      const level = typeof req.query.level === 'string' ? req.query.level : undefined;
+      const platform = typeof req.query.platform === 'string' ? req.query.platform : undefined;
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const includePreview = req.query.includePreview !== 'false';
+
+      const logs = await listExtensionLogsFromFirestore({
+        limit,
+        category,
+        level,
+        platform,
+        search,
+        includePreview,
+      });
+      res.status(200).json({
+        ok: true,
+        count: logs.length,
+        logs,
+      });
+    } catch (err) {
+      console.error('[PhotoClipper] Failed to list server logs:', err);
+      res.status(500).json({ ok: false, error: 'Gagal memuat daftar log dari server.' });
+    }
+  });
+
+  /**
+   * GET /api/logs/:id
+   * Open read-only single log entry inspector (includes full details & blurred preview).
+   */
+  app.get('/api/logs/:id', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const log = await getExtensionLogByIdFromFirestore(id);
+      if (!log) {
+        res.status(404).json({ ok: false, error: 'Entri log tidak ditemukan.' });
+        return;
+      }
+      res.status(200).json({ ok: true, log });
+    } catch (err) {
+      console.error('[PhotoClipper] Failed to fetch single log:', err);
+      res.status(500).json({ ok: false, error: 'Gagal memuat detail log dari server.' });
+    }
   });
 
   /**
@@ -766,6 +966,7 @@ async function startServer() {
       const { buffer, fileName } = await buildExtensionZipBuffer({
         shortcuts: safeShortcuts,
         apiBaseUrl: effectiveApiUrl,
+        logIngestToken: getConfiguredLogToken(),
       });
 
       res.setHeader('Content-Type', 'application/zip');

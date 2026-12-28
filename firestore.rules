@@ -1,0 +1,128 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && request.auth.token.email == 'mvputribgst@gmail.com';
+    }
+
+    function isValidPreviewUrl(val) {
+      return val is string
+        && val.size() <= 90000
+        && (val == '' || val.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    function isValidExtensionLog(data) {
+      return data.keys().hasAll([
+          'schemaVersion',
+          'clientLogId',
+          'privacyScrubbed',
+          'category',
+          'level',
+          'stage',
+          'message',
+          'platform',
+          'sourceApp',
+          'engine',
+          'mode',
+          'extensionVersion',
+          'installHash',
+          'errorCode',
+          'durationMs',
+          'summaryMetrics',
+          'details',
+          'blurredPreviewDataUrl',
+          'clientTimestamp',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'schemaVersion',
+          'clientLogId',
+          'privacyScrubbed',
+          'category',
+          'level',
+          'stage',
+          'message',
+          'platform',
+          'sourceApp',
+          'engine',
+          'mode',
+          'extensionVersion',
+          'installHash',
+          'errorCode',
+          'durationMs',
+          'summaryMetrics',
+          'details',
+          'blurredPreviewDataUrl',
+          'clientTimestamp',
+          'createdAt'
+        ])
+        && data.schemaVersion is int && data.schemaVersion == 1
+        && isValidId(data.clientLogId)
+        && data.privacyScrubbed is bool && data.privacyScrubbed == true
+        && data.category is string && data.category.size() <= 32
+        && data.category in ['compact_success', 'error_bundle', 'feedback_bundle']
+        && data.level is string && data.level.size() <= 16
+        && data.level in ['INFO', 'STEP', 'SUCCESS', 'WARN', 'ERROR']
+        && data.stage is string && data.stage.size() >= 1 && data.stage.size() <= 32
+        && data.stage.matches('^[A-Z0-9_]+$')
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && data.platform is string && data.platform.size() <= 32
+        && data.sourceApp is string && data.sourceApp.size() <= 64
+        && data.engine is string && data.engine.size() <= 32
+        && data.mode is string && data.mode.size() <= 32
+        && data.extensionVersion is string && data.extensionVersion.size() <= 32
+        && data.installHash is string && data.installHash.size() >= 4 && data.installHash.size() <= 64
+        && data.installHash.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.errorCode is string && data.errorCode.size() <= 64
+        && data.durationMs is number && data.durationMs >= 0 && data.durationMs <= 600000
+        && data.summaryMetrics is map && data.summaryMetrics.keys().size() <= 32
+        && data.details is map && data.details.keys().size() <= 40
+        && isValidPreviewUrl(data.blurredPreviewDataUrl)
+        && data.clientTimestamp is string && data.clientTimestamp.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    match /extension_logs/{logId} {
+      // Read-only access to strictly anonymized, privacy-scrubbed diagnostic telemetry (zero PII)
+      allow get: if isValidId(logId) && existing().privacyScrubbed == true;
+      allow list: if existing().privacyScrubbed == true;
+
+      // Append-only creation with strict blueprint validation and server-enforced timestamp
+      allow create: if isValidId(logId)
+        && isValidExtensionLog(incoming())
+        && incoming().clientLogId == logId
+        && incoming().createdAt == request.time;
+
+      // Immutable telemetry logs: updates are always forbidden
+      allow update: if false;
+
+      // Only verified admin can delete logs
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+  }
+}

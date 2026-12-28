@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Check, Copy, Download, FileCode2, FolderArchive, Loader2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Check, Copy, Download, FileCode2, FolderArchive, Loader2, ShieldCheck } from 'lucide-react';
 import type { ShortcutBinding } from '../types';
 import { generateExtensionFiles } from '../utils/extensionBuilder';
 
@@ -22,6 +22,24 @@ export function ExtensionPackageView({
 
   const [selectedPath, setSelectedPath] = useState(files[0]?.path ?? 'manifest.json');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [logTokenConfigured, setLogTokenConfigured] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { logTokenConfigured?: boolean } | null) => {
+        if (active && data && typeof data.logTokenConfigured === 'boolean') {
+          setLogTokenConfigured(data.logTokenConfigured);
+        }
+      })
+      .catch(() => {
+        // ignore transient health fetch error
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const activeFile = files.find((f) => f.path === selectedPath) ?? files[0];
 
@@ -59,6 +77,31 @@ export function ExtensionPackageView({
             )}
             <span>Unduh Ekstensi (.zip)</span>
           </button>
+        </div>
+
+        {/* Automatic Server Log Sync Secret Status */}
+        <div className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400 pt-3 border-t border-slate-200 dark:border-slate-800">
+          <ShieldCheck
+            className={`h-4 w-4 shrink-0 mt-0.5 ${
+              logTokenConfigured === true
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-slate-400 dark:text-slate-500'
+            }`}
+            aria-hidden="true"
+          />
+          <p className="leading-relaxed">
+            {logTokenConfigured === true ? (
+              <>
+                <strong className="text-slate-900 dark:text-slate-200">Sinkronisasi log otomatis siap:</strong>{' '}
+                Token rahasia server tertanam otomatis di paket ZIP yang Anda unduh (tanpa salin-tempel manual), dengan penyamaran data pribadi dua lapis dan pratinjau koreksi terburam.
+              </>
+            ) : (
+              <>
+                <strong className="text-slate-900 dark:text-slate-200">Sinkronisasi log otomatis aktif (mode preview):</strong>{' '}
+                Tambahkan secret <code className="font-mono text-slate-800 dark:text-slate-200">PHOTOCLIPPER_LOG_TOKEN</code> di Settings → Secrets sebelum deploy permanen agar token kirim tertanam otomatis di paket ZIP dan melindungi endpoint kirim.
+              </>
+            )}
+          </p>
         </div>
 
         {/* 4-Step Chrome/Brave Installation Guide */}

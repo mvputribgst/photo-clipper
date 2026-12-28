@@ -1,4 +1,5 @@
 import type { ActivityLogEntry, ErrorCode, LogLevel, LogStage } from '../types';
+import { scrubLogText } from './logPrivacy';
 
 export const LOGS_STORAGE_KEY = 'photocropper_gp_logs_v1';
 const MAX_STORED_LOGS = 500;
@@ -67,9 +68,7 @@ export function filterLogs(
 }
 
 export function scrubSensitiveText(input: string): string {
-  return input
-    .replace(/(Akun Google|Google Account)\s*:\s*[^,\n]+/gi, '$1: [AKUN_DISENSOR]')
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[EMAIL_DISENSOR]');
+  return scrubLogText(input);
 }
 
 export function exportLogsAsJson(
@@ -80,7 +79,7 @@ export function exportLogsAsJson(
   return JSON.stringify(
     {
       extension: 'PhotoClipper',
-      version: '1.16.0',
+      version: '1.17.0',
       exportedAt: new Date().toISOString(),
       totalEntries: logs.length,
       summary: {

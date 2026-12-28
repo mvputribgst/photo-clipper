@@ -11,9 +11,11 @@ export interface ExtensionFileEntry {
 export interface ExtensionBuildOptions {
   shortcuts?: ShortcutBinding[];
   apiBaseUrl?: string;
+  /** Server-only secret baked into downloaded ZIPs; never passed from client UI previews. */
+  logIngestToken?: string;
 }
 
-export const EXTENSION_VERSION = '1.16.0';
+export const EXTENSION_VERSION = '1.17.0';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -40,6 +42,7 @@ export function sanitizeExtensionApiUrl(rawUrl?: string): string {
 export function generateExtensionFiles(options: ExtensionBuildOptions = {}): ExtensionFileEntry[] {
   const shortcuts = options.shortcuts?.length ? options.shortcuts : DEFAULT_SHORTCUTS;
   const apiBaseUrl = sanitizeExtensionApiUrl(options.apiBaseUrl) || DEFAULT_EXTENSION_API_URL;
+  const bakedLogToken = typeof options.logIngestToken === 'string' ? options.logIngestToken.trim() : '';
 
   const cropShortcut =
     shortcuts.find((s) => s.id === 'crop_and_describe')?.combo ?? '1';
@@ -118,54 +121,151 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     defaultShortcutMap[s.id] = s.combo;
   }
 
-  const loggerJs = `// PhotoClipper v${EXTENSION_VERSION} — Adaptive Tiered Activity Logger (chrome.storage.local)
-// Clean successful runs are automatically compacted into 1 concise summary entry (~0.8 KB).
-// Failed runs (ERROR/WARN) and user-corrected runs (FEEDBACK) retain 100% full forensic logs.
-// Personal Google Account names and email addresses are automatically redacted from all entries.
+  const loggerJs = `// PhotoClipper v${EXTENSION_VERSION} — Adaptive Tiered Activity Logger + Privacy Scrubber + Auto Server Sync
+// Clean successful runs are compacted into 1 concise summary entry (~1 KB) and synced automatically.
+// Failed runs (ERROR) and user-corrected runs (FEEDBACK) retain full forensic logs + blurred preview.
+// All sensitive PII (Google Account, emails, real @handles, photo IDs, filename timestamps) is scrubbed in-browser.
 (function initPhotoClipperLogger(globalScope) {
   const LOG_KEY = 'photocropper_gp_logs';
   const MAX_LOGS = 800;
+  const KNOWN_APP_TOKENS = new Set([
+    'screenshot', 'screenshots', 'img', 'pxl', 'photo', 'pic', 'capture', 'screen',
+    'instagram', 'ig', 'facebook', 'fb', 'katana', 'lite', 'tiktok', 'musically', 'trill',
+    'twitter', 'x', 'tinder', 'threads', 'barcelona', 'pinterest', 'whatsapp', 'telegram',
+    'chrome', 'brave', 'android', 'ios', 'com', 'app', 'feed', 'story', 'reels', 'post',
+    'dark', 'light', 'crop', 'cropped', 'edited', 'original'
+  ]);
+
+  function fnv1aHex(input) {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < input.length; i++) {
+      hash ^= input.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    return (hash >>> 0).toString(16).padStart(8, '0').slice(0, 6);
+  }
+
+  function hashAnonymousHandle(raw) {
+    const cleaned = String(raw || '').trim();
+    if (!cleaned) return '';
+    if (/^@?user_[0-9a-f]{4,8}(?:\\s*\\(\\d+ch\\))?$/i.test(cleaned)) {
+      return cleaned.startsWith('@') ? cleaned : '@' + cleaned;
+    }
+    const withoutAt = cleaned.replace(/^@+/, '');
+    if (!withoutAt) return '';
+    return '@user_' + fnv1aHex(withoutAt.toLowerCase()) + ' (' + withoutAt.length + 'ch)';
+  }
+
+  function sanitizeScreenshotFileName(fileName) {
+    const raw = String(fileName || '').trim();
+    if (!raw) return '';
+    const base = raw.split(/[\\\\/]/).pop() || raw;
+    const dotIdx = base.lastIndexOf('.');
+    const ext = dotIdx > 0 && dotIdx >= base.length - 6 ? base.slice(dotIdx).toLowerCase().replace(/[^.a-z0-9]/g, '') : '';
+    const stem = dotIdx > 0 && ext ? base.slice(0, dotIdx) : base;
+    let masked = stem
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '[EMAIL]')
+      .replace(/(?<![A-Za-z0-9])AF1Qip[A-Za-z0-9_-]{8,}(?![A-Za-z0-9])/g, '[PHOTO_ID]')
+      .replace(/(?<![A-Za-z0-9])20\\d{2}[-_.]?\\d{2}[-_.]?\\d{2}(?:[-_.T ]?\\d{2}[-_.]?\\d{2}[-_.]?\\d{2}(?:[-_.]?\\d{1,4})?)?(?![A-Za-z0-9])/g, '[TS]')
+      .replace(/(?<![A-Za-z0-9])\\d{6,}(?![A-Za-z0-9])/g, '[TS]')
+      .replace(/(?<![A-Za-z0-9])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![A-Za-z0-9])/gi, '[ID]');
+    const parts = masked.split(/([_\\-\\s]+)/);
+    const safeParts = parts.map((part) => {
+      if (!part || /^[_\\-\\s]+$/.test(part)) return part;
+      if (/^\\[(TS|ID|EMAIL|PHOTO_ID|NAME)\\]$/.test(part)) return part;
+      if (/^\\d{1,5}$/.test(part)) return '[N]';
+      if (part.includes('.')) {
+        const hasKnown = part.split('.').some((t) => KNOWN_APP_TOKENS.has(t.toLowerCase()));
+        return hasKnown ? part : '[TOKEN]';
+      }
+      if (KNOWN_APP_TOKENS.has(part.toLowerCase())) return part;
+      if (part.length <= 3 && /^[a-zA-Z0-9]+$/.test(part)) return part;
+      return '[NAME]';
+    });
+    const joined = safeParts.join('').replace(/\\[TS\\](?:[_\\-\\s]+\\[TS\\])+/g, '[TS]').replace(/_+$/g, '').slice(0, 110);
+    return (joined || 'file') + ext;
+  }
 
   function scrubSensitiveText(str) {
     if (typeof str !== 'string' || !str) return str;
-    return str
-      .replace(/(Akun Google|Google Account)\\s*:\\s*[^,\\n]+/gi, '$1: [AKUN_DISENSOR]')
-      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '[EMAIL_DISENSOR]');
+    let out = str
+      .replace(/(Akun Google|Google Account)[ \\t]*:[ \\t]*(?:\\[AKUN_DISENSOR\\]|[^,\\n|;()]{1,80}\\([^)\\n]{1,80}\\)|(?:(?!https?:\\/\\/)[^,\\n|;]){1,80})/gi, '$1: [AKUN_DISENSOR]')
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '[EMAIL_DISENSOR]')
+      .replace(/https?:\\/\\/photos\\.google\\.com\\/[^\\s"'<>)]+/gi, 'https://photos.google.com/photo/[PHOTO_ID]')
+      .replace(/(?<![A-Za-z0-9])AF1Qip[A-Za-z0-9_-]{8,}(?![A-Za-z0-9])/g, '[PHOTO_ID]');
+    out = out.replace(/https?:\\/\\/[^\\s"'<>)]+/gi, (match) => {
+      if (/^https?:\\/\\/photos\\.google\\.com\\/photo\\/\\[PHOTO_ID\\]/i.test(match)) return match;
+      if (/\\/api\\/(analyze-screenshot|health|logs)/i.test(match)) {
+        const apiPart = (match.match(/\\/api\\/[a-z0-9/_-]+/i) || ['/api/[ENDPOINT]'])[0];
+        return '[API_HOST]' + apiPart;
+      }
+      return '[URL_DISENSOR]';
+    });
+    out = out.replace(/\\b(Instagram|Facebook|TikTok|Threads|Tinder)\\s*:\\s*([^\\n|;,()[\\]{}]{2,48})/gi, (_m, plat, acct) => {
+      const trimmed = String(acct || '').trim();
+      if (/^@?user_[0-9a-f]{4,8}/i.test(trimmed) || trimmed.startsWith('[')) return plat + ': ' + trimmed;
+      return plat + ': ' + hashAnonymousHandle(trimmed);
+    });
+    out = out.replace(/(?<![A-Za-z0-9._%+-])@([A-Za-z0-9._]{2,32})/g, (full, handle) => {
+      if (/^user_[0-9a-f]{4,8}$/i.test(handle)) return full;
+      return hashAnonymousHandle(handle);
+    });
+    out = out.replace(/\\b(?:Screenshot|IMG|PXL)[-_][^\\s"'<>|;,]{6,90}\\.(?:jpe?g|png|webp)\\b/gi, (m) => sanitizeScreenshotFileName(m));
+    return out;
   }
 
-  function scrubSensitiveData(value, depth = 0) {
-    if (value == null || depth > 7) return value;
+  function scrubSensitiveData(value, depth = 0, keyName = '') {
+    if (value == null || depth > 6) return value;
+    const lk = String(keyName || '').toLowerCase();
     if (typeof value === 'string') {
-      if (value.startsWith('data:image/')) return value;
+      if (lk === 'blurredpreviewdataurl' || lk === 'comparisonthumbdataurl') {
+        return /^data:image\\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(value) && value.length <= 90000 ? value : '';
+      }
+      if (lk === 'filename' || lk === 'file_name') return sanitizeScreenshotFileName(value);
+      if (lk === 'accountname' || lk === 'username' || lk === 'cleanaccount' || lk === 'handle') {
+        return value.trim() ? hashAnonymousHandle(value) : '';
+      }
+      if (value.startsWith('data:image/')) return value.length <= 90000 ? value : '';
       return scrubSensitiveText(value);
     }
     if (Array.isArray(value)) {
-      return value.map((item) => scrubSensitiveData(item, depth + 1));
+      return value.slice(0, 60).map((item) => scrubSensitiveData(item, depth + 1, keyName));
     }
     if (typeof value === 'object') {
       const out = {};
-      const keys = Object.keys(value);
+      const keys = Object.keys(value).slice(0, 40);
       for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
-        if (k === 'comparisonThumbDataUrl') {
-          out[k] = value[k];
-        } else {
-          out[k] = scrubSensitiveData(value[k], depth + 1);
-        }
+        const kl = k.toLowerCase();
+        if (kl.includes('token') || kl.includes('secret') || kl.includes('cookie') || k === 'imageBase64') continue;
+        out[k] = scrubSensitiveData(value[k], depth + 1, k);
       }
       return out;
     }
     return value;
   }
 
+  function notifyBackgroundServerSync(payload) {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+        chrome.runtime.sendMessage({ type: 'PHOTOCLIPPER_QUEUE_SERVER_LOG', entry: payload }, () => {
+          void chrome.runtime.lastError;
+        });
+      }
+    } catch (_err) {
+      // Never block user workflow on telemetry transport errors
+    }
+  }
+
   function trimAndCapLogs(list) {
     let thumbCount = 0;
     return list.slice(0, MAX_LOGS).map((item) => {
-      if (item && item.details && typeof item.details.comparisonThumbDataUrl === 'string') {
+      if (item && item.details && (typeof item.details.comparisonThumbDataUrl === 'string' || typeof item.details.blurredPreviewDataUrl === 'string')) {
         thumbCount += 1;
         if (thumbCount > 20) {
           const copy = Object.assign({}, item.details);
           delete copy.comparisonThumbDataUrl;
+          delete copy.blurredPreviewDataUrl;
           return Object.assign({}, item, { details: copy });
         }
       }
@@ -198,6 +298,76 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       const list = Array.isArray(store[LOG_KEY]) ? store[LOG_KEY] : [];
       list.unshift(record);
       await chrome.storage.local.set({ [LOG_KEY]: trimAndCapLogs(list) });
+
+      // Automatically sync ERROR and FEEDBACK full bundles to server (with blurred preview only)
+      if (record.stage === 'FEEDBACK') {
+        const fb = (record.details && record.details.feedback) || {};
+        const fbCtx = fb.context || {};
+        const blurredPreview = (record.details && record.details.blurredPreviewDataUrl) || '';
+        const cleanDetails = Object.assign({}, record.details || {});
+        delete cleanDetails.comparisonThumbDataUrl;
+        delete cleanDetails.blurredPreviewDataUrl;
+        notifyBackgroundServerSync({
+          clientLogId: record.id,
+          category: 'feedback_bundle',
+          level: 'WARN',
+          stage: 'FEEDBACK',
+          message: record.message,
+          platform: fbCtx.platform || 'unknown',
+          sourceApp: fbCtx.sourceApp || fbCtx.platform || 'unknown',
+          engine: fbCtx.engine || 'unknown',
+          mode: fbCtx.mode || 'feedback',
+          durationMs: record.durationMs || 0,
+          clientTimestamp: record.timestamp,
+          summaryMetrics: {
+            iou: fb.iou,
+            maxEdgeDeltaPct: fb.deltas && fb.deltas.maxEdgeDeltaPct,
+            stageBlame: fb.stageBlame,
+            extensionBox: fb.extensionBox,
+            userBox: fb.userBox,
+            userTags: fb.userTags,
+            theme: fbCtx.theme,
+            imageWidth: fbCtx.imageWidth,
+            imageHeight: fbCtx.imageHeight,
+            fileName: fbCtx.fileName,
+          },
+          details: cleanDetails,
+          blurredPreviewDataUrl: blurredPreview,
+        });
+      } else if (record.level === 'ERROR') {
+        const runTrail = record.runId
+          ? list.filter((it) => it && it.runId === record.runId).slice(0, 25).reverse().map((it) => ({
+              t: it.timestamp,
+              level: it.level,
+              stage: it.stage,
+              msg: it.message,
+              dur: it.durationMs,
+              err: it.errorCode,
+            }))
+          : [];
+        const det = record.details || {};
+        notifyBackgroundServerSync({
+          clientLogId: record.id,
+          category: 'error_bundle',
+          level: 'ERROR',
+          stage: record.stage || 'ERROR',
+          message: record.message,
+          platform: det.platform || 'unknown',
+          sourceApp: det.sourceApp || det.platform || 'unknown',
+          engine: det.engine || 'unknown',
+          mode: det.mode || 'unknown',
+          errorCode: record.errorCode || '',
+          durationMs: record.durationMs || 0,
+          clientTimestamp: record.timestamp,
+          summaryMetrics: {
+            errorCode: record.errorCode || '',
+            stage: record.stage,
+            fileName: det.fileName,
+          },
+          details: Object.assign({}, det, runTrail.length > 0 ? { runSteps: runTrail } : {}),
+          blurredPreviewDataUrl: '',
+        });
+      }
     } catch (err) {
       console.warn('[PhotoClipper] Gagal menyimpan log:', err);
     }
@@ -216,8 +386,8 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
   }
 
   /**
-   * Collapses all intermediate logs of a clean successful run into 1 concise summary entry.
-   * Never compacts runs that contain any ERROR, WARN, or FEEDBACK entry.
+   * Collapses all intermediate logs of a clean successful run into 1 concise summary entry
+   * and syncs a compact payload automatically to the server.
    */
   async function compactRunLogs(runId, summaryEntry) {
     if (!runId || !summaryEntry) return { compacted: false, removedCount: 0 };
@@ -246,6 +416,31 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
       others.unshift(record);
       await chrome.storage.local.set({ [LOG_KEY]: trimAndCapLogs(others) });
       console.log('[PhotoClipper][SUCCESS][BADGE][' + runId + ']', record.message, record.details || '');
+
+      const det = record.details || {};
+      notifyBackgroundServerSync({
+        clientLogId: record.id,
+        category: 'compact_success',
+        level: 'SUCCESS',
+        stage: 'SUMMARY',
+        message: record.message,
+        platform: det.platform || 'unknown',
+        sourceApp: det.sourceApp || det.platform || 'unknown',
+        engine: det.engine || 'unknown',
+        mode: det.mode || 'unknown',
+        durationMs: record.durationMs || 0,
+        clientTimestamp: record.timestamp,
+        summaryMetrics: {
+          cropBox: det.cropBox || det.finalCropBox || det.actualBox,
+          confidence: det.confidence,
+          theme: det.theme,
+          alreadyClean: det.alreadyClean,
+          fileName: det.fileName,
+        },
+        details: det,
+        blurredPreviewDataUrl: '',
+      });
+
       return { compacted: true, removedCount: runItems.length, record };
     } catch (err) {
       console.warn('[PhotoClipper] Gagal meringkas log run:', err);
@@ -265,6 +460,8 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     clearLogs,
     scrubSensitiveText,
     scrubSensitiveData,
+    sanitizeScreenshotFileName,
+    hashAnonymousHandle,
     LOG_KEY,
   };
 })(typeof self !== 'undefined' ? self : window);
@@ -3840,6 +4037,111 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     }
   }
 
+  function renderBlurredComparisonThumbnailDataUrl(sourceCanvas, extensionBox, userBox, maxWidth) {
+    if (typeof document === 'undefined' || !sourceCanvas || sourceCanvas.width < 16 || sourceCanvas.height < 16) {
+      return null;
+    }
+    try {
+      const limitW = maxWidth || 360;
+      const scale = Math.min(1, limitW / sourceCanvas.width);
+      const tw = Math.max(80, Math.round(sourceCanvas.width * scale));
+      const th = Math.max(80, Math.round(sourceCanvas.height * scale));
+      const headerH = 22;
+
+      const pixW = Math.max(12, Math.min(26, Math.round(tw / 14)));
+      const pixH = Math.max(12, Math.round((pixW * th) / tw));
+      const pixCanvas = document.createElement('canvas');
+      pixCanvas.width = pixW;
+      pixCanvas.height = pixH;
+      const pCtx = pixCanvas.getContext('2d');
+      if (!pCtx) return null;
+      pCtx.imageSmoothingEnabled = true;
+      pCtx.drawImage(sourceCanvas, 0, 0, pixW, pixH);
+
+      const out = document.createElement('canvas');
+      out.width = tw;
+      out.height = th + headerH;
+      const ctx = out.getContext('2d');
+      if (!ctx) return null;
+
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(0, 0, tw, headerH);
+      ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = '#94A3B8';
+      ctx.fillText('Buram (Privasi)', 6, 14);
+      ctx.fillStyle = '#F87171';
+      ctx.fillText('--- Ekstensi', Math.min(tw - 120, 96), 14);
+      ctx.fillStyle = '#34D399';
+      ctx.fillText('— Koreksi', Math.min(tw - 58, 168), 14);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, headerH, tw, th);
+      ctx.clip();
+      try { ctx.filter = 'blur(7px)'; } catch (_e) {}
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(pixCanvas, -8, headerH - 8, tw + 16, th + 16);
+      ctx.filter = 'none';
+      ctx.restore();
+
+      const extX = Math.round(extensionBox.x * tw);
+      const extY = headerH + Math.round(extensionBox.y * th);
+      const extW = Math.max(4, Math.round(extensionBox.width * tw));
+      const extH = Math.max(4, Math.round(extensionBox.height * th));
+
+      const usrX = Math.round(userBox.x * tw);
+      const usrY = headerH + Math.round(userBox.y * th);
+      const usrW = Math.max(4, Math.round(userBox.width * tw));
+      const usrH = Math.max(4, Math.round(userBox.height * th));
+
+      if (usrY > extY + 2) {
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.34)';
+        ctx.fillRect(extX, extY, extW, usrY - extY);
+      } else if (extY > usrY + 2) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+        ctx.fillRect(usrX, usrY, usrW, extY - usrY);
+      }
+      const extB = extY + extH;
+      const usrB = usrY + usrH;
+      if (extB > usrB + 2) {
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.34)';
+        ctx.fillRect(extX, usrB, extW, extB - usrB);
+      } else if (usrB > extB + 2) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+        ctx.fillRect(usrX, extB, usrW, usrB - extB);
+      }
+
+      ctx.save();
+      ctx.strokeStyle = '#EF4444';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(extX + 1, extY + 1, Math.max(2, extW - 2), Math.max(2, extH - 2));
+      ctx.restore();
+
+      ctx.save();
+      ctx.strokeStyle = '#10B981';
+      ctx.lineWidth = 2.2;
+      ctx.strokeRect(usrX + 1, usrY + 1, Math.max(2, usrW - 2), Math.max(2, usrH - 2));
+      ctx.restore();
+
+      const dTop = ((userBox.y - extensionBox.y) * 100).toFixed(1);
+      const dBot = (((extensionBox.y + extensionBox.height) - (userBox.y + userBox.height)) * 100).toFixed(1);
+      const badgeText = 'T:' + (Number(dTop) >= 0 ? '+' : '') + dTop + '%  B:' + (Number(dBot) >= 0 ? '+' : '') + dBot + '%';
+      ctx.font = 'bold 10px ui-monospace, SFMono-Regular, monospace';
+      const textW = Math.min(tw - 12, Math.ceil(ctx.measureText(badgeText).width) + 10);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+      ctx.fillRect(tw - textW - 4, headerH + th - 18, textW, 15);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillText(badgeText, tw - textW + 1, headerH + th - 7);
+
+      let dataUrl = out.toDataURL('image/jpeg', 0.7);
+      if (dataUrl.length > 65000) dataUrl = out.toDataURL('image/jpeg', 0.52);
+      return dataUrl.length <= 85000 ? dataUrl : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
   globalScope.PhotoClipperEngine = {
     STANDARD_ASPECT_RATIOS,
     detectPhotoBoundsFromRGBA,
@@ -3859,6 +4161,7 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
     computeVerticalFrameOffsetCompensation,
     computeCropFeedbackAnalysis,
     renderComparisonThumbnailDataUrl,
+    renderBlurredComparisonThumbnailDataUrl,
     planLocalUsernameRois,
     detectStoriesTrayInStripRGBA,
     parseLocalUsernameFromOcr,
@@ -3873,12 +4176,19 @@ export function generateExtensionFiles(options: ExtensionBuildOptions = {}): Ext
 // Mengelola badge status ikon ekstensi, auto-inject content script, capture tab, & diagnosa API penuh.
 
 const EXTENSION_VERSION = ${JSON.stringify(EXTENSION_VERSION)};
+// Disisipkan otomatis dari secret server (PHOTOCLIPPER_LOG_TOKEN) saat mengunduh paket ZIP
+const DEFAULT_LOG_INGEST_TOKEN = ${JSON.stringify(bakedLogToken)};
+const LOG_SYNC_QUEUE_KEY = 'photoclipper_log_sync_queue_v1';
+const LOG_SYNC_STATUS_KEY = 'photoclipper_log_sync_status_v1';
+const INSTALL_HASH_KEY = 'photoclipper_install_hash_v1';
+
 const DEFAULT_SETTINGS = {
   apiBaseUrl: ${JSON.stringify(apiBaseUrl)},
   detectionEngine: 'auto',
   autoCopyDescription: true,
   snapStandardRatio: true,
   visualVerifyCrop: true,
+  autoSyncLogs: true,
   shortcuts: ${JSON.stringify(defaultShortcutMap, null, 2)},
 };
 
@@ -3935,8 +4245,125 @@ async function getSettings() {
     visualVerifyCrop: saved && typeof saved.visualVerifyCrop === 'boolean'
       ? saved.visualVerifyCrop
       : DEFAULT_SETTINGS.visualVerifyCrop,
+    autoSyncLogs: saved && typeof saved.autoSyncLogs === 'boolean'
+      ? saved.autoSyncLogs
+      : DEFAULT_SETTINGS.autoSyncLogs,
     shortcuts: { ...DEFAULT_SETTINGS.shortcuts, ...((saved && saved.shortcuts) || {}) },
   };
+}
+
+async function getOrCreateInstallHash() {
+  const store = await chrome.storage.local.get(INSTALL_HASH_KEY);
+  if (typeof store[INSTALL_HASH_KEY] === 'string' && store[INSTALL_HASH_KEY].length >= 8) {
+    return store[INSTALL_HASH_KEY];
+  }
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  const hash = 'inst_' + Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+  await chrome.storage.local.set({ [INSTALL_HASH_KEY]: hash });
+  return hash;
+}
+
+async function getLogSyncStatus() {
+  const [settings, qStore, sStore] = await Promise.all([
+    getSettings(),
+    chrome.storage.local.get(LOG_SYNC_QUEUE_KEY),
+    chrome.storage.local.get(LOG_SYNC_STATUS_KEY),
+  ]);
+  const queue = Array.isArray(qStore[LOG_SYNC_QUEUE_KEY]) ? qStore[LOG_SYNC_QUEUE_KEY] : [];
+  const status = (sStore && sStore[LOG_SYNC_STATUS_KEY]) || {};
+  return {
+    enabled: settings.autoSyncLogs !== false,
+    pendingCount: queue.length,
+    lastSyncedAt: status.lastSyncedAt || null,
+    lastSyncError: status.lastSyncError || null,
+    totalSynced: Number(status.totalSynced || 0),
+    tokenEmbedded: Boolean(DEFAULT_LOG_INGEST_TOKEN),
+    apiBaseUrl: settings.apiBaseUrl,
+  };
+}
+
+let flushInFlight = false;
+async function flushServerLogQueue() {
+  if (flushInFlight) return { ok: true, skipped: true };
+  flushInFlight = true;
+  try {
+    const settings = await getSettings();
+    const urlCheck = validateEndpointUrl(settings.apiBaseUrl);
+    if (!urlCheck.ok) {
+      return { ok: false, error: urlCheck.error };
+    }
+    const qStore = await chrome.storage.local.get(LOG_SYNC_QUEUE_KEY);
+    const queue = Array.isArray(qStore[LOG_SYNC_QUEUE_KEY]) ? qStore[LOG_SYNC_QUEUE_KEY] : [];
+    if (queue.length === 0) {
+      return { ok: true, accepted: 0, remaining: 0 };
+    }
+
+    const batch = queue.slice(0, 15);
+    const headers = { 'Content-Type': 'application/json' };
+    if (DEFAULT_LOG_INGEST_TOKEN) {
+      headers['X-PhotoClipper-Token'] = DEFAULT_LOG_INGEST_TOKEN;
+    }
+
+    const resp = await fetchJsonWithDiagnostics(
+      urlCheck.origin + '/api/logs/ingest',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ entries: batch }),
+      },
+      15000
+    );
+
+    const prevStatusStore = await chrome.storage.local.get(LOG_SYNC_STATUS_KEY);
+    const prevStatus = (prevStatusStore && prevStatusStore[LOG_SYNC_STATUS_KEY]) || {};
+
+    if (resp.ok) {
+      const remaining = queue.slice(batch.length);
+      await chrome.storage.local.set({
+        [LOG_SYNC_QUEUE_KEY]: remaining,
+        [LOG_SYNC_STATUS_KEY]: {
+          lastSyncedAt: new Date().toISOString(),
+          lastSyncError: null,
+          totalSynced: Number(prevStatus.totalSynced || 0) + batch.length,
+        },
+      });
+      return {
+        ok: true,
+        accepted: (resp.data && resp.data.accepted) || batch.length,
+        duplicates: (resp.data && resp.data.duplicates) || 0,
+        remaining: remaining.length,
+      };
+    }
+
+    await chrome.storage.local.set({
+      [LOG_SYNC_STATUS_KEY]: {
+        ...prevStatus,
+        lastSyncError: resp.error || 'Gagal mengirim log ke server.',
+      },
+    });
+    return { ok: false, error: resp.error || 'Gagal mengirim log ke server.', remaining: queue.length };
+  } finally {
+    flushInFlight = false;
+  }
+}
+
+async function enqueueServerLog(rawEntry) {
+  const settings = await getSettings();
+  if (settings.autoSyncLogs === false) {
+    return { ok: true, skipped: true };
+  }
+  const installHash = await getOrCreateInstallHash();
+  const item = Object.assign({}, rawEntry || {}, {
+    extensionVersion: EXTENSION_VERSION,
+    installHash,
+  });
+  const qStore = await chrome.storage.local.get(LOG_SYNC_QUEUE_KEY);
+  const queue = Array.isArray(qStore[LOG_SYNC_QUEUE_KEY]) ? qStore[LOG_SYNC_QUEUE_KEY] : [];
+  queue.push(item);
+  const capped = queue.slice(-50);
+  await chrome.storage.local.set({ [LOG_SYNC_QUEUE_KEY]: capped });
+  return await flushServerLogQueue();
 }
 
 /**
@@ -4407,6 +4834,50 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'PHOTOCLIPPER_QUEUE_SERVER_LOG') {
+    enqueueServerLog(msg.entry)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: String(err && err.message ? err.message : err) }));
+    return true;
+  }
+
+  if (msg.type === 'PHOTOCLIPPER_FLUSH_SERVER_LOGS') {
+    flushServerLogQueue()
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: String(err && err.message ? err.message : err) }));
+    return true;
+  }
+
+  if (msg.type === 'PHOTOCLIPPER_GET_LOG_SYNC_STATUS') {
+    getLogSyncStatus()
+      .then((status) => sendResponse({ ok: true, status }))
+      .catch((err) => sendResponse({ ok: false, error: String(err && err.message ? err.message : err) }));
+    return true;
+  }
+
+  if (msg.type === 'PHOTOCLIPPER_TEST_LOG_SYNC') {
+    (async () => {
+      const settings = await getSettings();
+      const targetUrl = (typeof msg.apiBaseUrl === 'string' && msg.apiBaseUrl.trim()) || settings.apiBaseUrl;
+      const urlCheck = validateEndpointUrl(targetUrl);
+      if (!urlCheck.ok) {
+        sendResponse({ ok: false, error: urlCheck.error });
+        return;
+      }
+      const headers = { 'Content-Type': 'application/json' };
+      if (DEFAULT_LOG_INGEST_TOKEN) {
+        headers['X-PhotoClipper-Token'] = DEFAULT_LOG_INGEST_TOKEN;
+      }
+      const res = await fetchJsonWithDiagnostics(
+        urlCheck.origin + '/api/logs/test-connection',
+        { method: 'POST', headers, body: '{}' },
+        12000
+      );
+      sendResponse(res);
+    })();
+    return true;
+  }
+
   if (msg.type === 'OPEN_OPTIONS_PAGE') {
     chrome.runtime.openOptionsPage();
     sendResponse({ ok: true });
@@ -4852,12 +5323,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           context: session.meta,
         });
 
-        const comparisonThumbDataUrl = window.PhotoClipperEngine.renderComparisonThumbnailDataUrl
-          ? window.PhotoClipperEngine.renderComparisonThumbnailDataUrl(
+        const blurredPreviewDataUrl = window.PhotoClipperEngine.renderBlurredComparisonThumbnailDataUrl
+          ? window.PhotoClipperEngine.renderBlurredComparisonThumbnailDataUrl(
               session.origPhotoCanvas,
               session.extensionActualBox,
               measured.userBox,
-              220
+              360
             )
           : null;
 
@@ -4868,7 +5339,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           message: report.summary,
           details: Object.assign(
             { logMode: 'full_feedback', feedback: report },
-            comparisonThumbDataUrl ? { comparisonThumbDataUrl } : {},
+            blurredPreviewDataUrl
+              ? { blurredPreviewDataUrl, comparisonThumbDataUrl: blurredPreviewDataUrl }
+              : {},
             session.fullDiagnostics ? { fullRunDiagnostics: session.fullDiagnostics } : {}
           ),
         });
@@ -4876,9 +5349,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         bar.remove();
         showToast(
           'success',
-          'Koreksi Dicatat ke Log (NCC ' + (measured.ncc * 100).toFixed(1) + '%)',
+          'Koreksi Dicatat & Dikirim ke Server (NCC ' + (measured.ncc * 100).toFixed(1) + '%)',
           report.summary,
-          'Anda sekarang bisa klik Simpan di Google Photos atau ekspor log (.json).',
+          'Data sensitif disamarkan & isi foto diburamkan otomatis sebelum dikirim ke server analisis.',
           {
             actions: [
               { label: 'Ekspor Log (.json)', variant: 'primary', onClick: () => exportLogsDirectly() },
@@ -9351,15 +9824,27 @@ init();
     <div class="panel">
       <div class="row" style="padding-top:0">
         <div>
-          <strong>Log Aktivitas &amp; Diagnostik (Adaptif)</strong><br />
-          <small style="color:#64748b;display:block;margin-bottom:2px;">Otomatis ringkas untuk proses berhasil, lengkap penuh untuk gagal &amp; koreksi (email/akun Google disensor otomatis).</small>
+          <strong>Sinkronisasi Log Otomatis ke Server</strong><br />
+          <small style="color:#64748b;display:block;margin-bottom:2px;">Mengirim ringkasan saat sukses dan bundel penuh + pratinjau terburam saat gagal/koreksi. Data pribadi disamarkan otomatis &amp; token sudah tertanam.</small>
+          <small id="sync-status-line" style="color:#475569">Memeriksa status sinkronisasi...</small>
+        </div>
+        <input id="auto-sync-logs" type="checkbox" checked />
+      </div>
+      <div style="margin-top:12px;margin-bottom:16px;display:flex;flex-wrap:wrap;gap:10px;">
+        <button id="btn-flush-sync" class="primary">Kirim Antrean Sekarang</button>
+        <button id="btn-test-sync">Uji Koneksi Log API</button>
+      </div>
+      <div id="sync-msg" style="font-size:13px;margin-bottom:14px;color:#475569;min-height:18px;"></div>
+      <div class="row" style="border-top:1px solid #f1f5f9;padding-top:14px;">
+        <div>
+          <strong>Log Aktivitas Lokal &amp; Cadangan Offline</strong><br />
           <small id="log-summary" style="color:#475569">Memuat ringkasan log tersimpan...</small>
         </div>
       </div>
       <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:10px;">
-        <button id="btn-export-logs" class="primary">Ekspor Semua Log (.json)</button>
+        <button id="btn-export-logs">Ekspor Semua Log (.json)</button>
         <button id="btn-export-feedback-logs">Ekspor Khusus Umpan Balik (.json)</button>
-        <button id="btn-clear-logs" style="color:#dc2626;border-color:#fecaca;">Hapus Semua Log</button>
+        <button id="btn-clear-logs" style="color:#dc2626;border-color:#fecaca;">Hapus Log Lokal</button>
       </div>
       <div id="log-msg" style="font-size:13px;margin-top:10px;color:#475569;min-height:18px;"></div>
     </div>
@@ -9374,6 +9859,7 @@ init();
   autoCopyDescription: true,
   snapStandardRatio: true,
   visualVerifyCrop: true,
+  autoSyncLogs: true,
   shortcuts: ${JSON.stringify(defaultShortcutMap)},
 };
 
@@ -9381,6 +9867,7 @@ const engineSelect = document.getElementById('detection-engine');
 const autoCopyCheckbox = document.getElementById('auto-copy-desc');
 const snapRatioCheckbox = document.getElementById('snap-standard-ratio');
 const visualVerifyCheckbox = document.getElementById('visual-verify-crop');
+const autoSyncCheckbox = document.getElementById('auto-sync-logs');
 const cropInput = document.getElementById('sc-crop');
 const cropOnlyInput = document.getElementById('sc-crop-only');
 const descInput = document.getElementById('sc-desc');
@@ -9458,6 +9945,7 @@ chrome.storage.local.get('photocropper_gp_settings').then((res) => {
   autoCopyCheckbox.checked = s.autoCopyDescription !== false;
   snapRatioCheckbox.checked = s.snapStandardRatio !== false;
   visualVerifyCheckbox.checked = s.visualVerifyCrop !== false;
+  if (autoSyncCheckbox) autoSyncCheckbox.checked = s.autoSyncLogs !== false;
   cropInput.value = (s.shortcuts && s.shortcuts.crop_and_describe) || DEFAULT_SETTINGS.shortcuts.crop_and_describe || '1';
   cropOnlyInput.value = (s.shortcuts && s.shortcuts.crop_only) || DEFAULT_SETTINGS.shortcuts.crop_only || '2';
   descInput.value = (s.shortcuts && s.shortcuts.describe_only) || DEFAULT_SETTINGS.shortcuts.describe_only || '3';
@@ -9471,6 +9959,7 @@ document.getElementById('btn-save').addEventListener('click', async () => {
     autoCopyDescription: Boolean(autoCopyCheckbox.checked),
     snapStandardRatio: Boolean(snapRatioCheckbox.checked),
     visualVerifyCrop: Boolean(visualVerifyCheckbox.checked),
+    autoSyncLogs: autoSyncCheckbox ? Boolean(autoSyncCheckbox.checked) : true,
     shortcuts: {
       crop_and_describe: cropInput.value.trim() || '1',
       crop_only: cropOnlyInput.value.trim() || '2',
@@ -9479,7 +9968,8 @@ document.getElementById('btn-save').addEventListener('click', async () => {
   };
   await chrome.storage.local.set({ photocropper_gp_settings: settings });
   msgEl.style.color = '#16a34a';
-  msgEl.textContent = 'Pengaturan berhasil disimpan ke browser (Mesin: ' + settings.detectionEngine + ', Rasio standar: ' + (settings.snapStandardRatio ? 'Aktif' : 'Nonaktif') + ', Verifikasi visual: ' + (settings.visualVerifyCrop ? 'Aktif' : 'Nonaktif') + ').';
+  msgEl.textContent = 'Pengaturan berhasil disimpan ke browser (Mesin: ' + settings.detectionEngine + ', Sinkronisasi log: ' + (settings.autoSyncLogs ? 'Aktif' : 'Nonaktif') + ').';
+  if (typeof refreshSyncStatus === 'function') refreshSyncStatus();
 });
 
 document.getElementById('btn-test-api').addEventListener('click', async () => {
@@ -9589,7 +10079,85 @@ document.getElementById('btn-clear-logs').addEventListener('click', async () => 
   }
 });
 
+const syncStatusEl = document.getElementById('sync-status-line');
+const syncMsgEl = document.getElementById('sync-msg');
+
+async function refreshSyncStatus() {
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'PHOTOCLIPPER_GET_LOG_SYNC_STATUS' });
+    if (res && res.ok && res.status && syncStatusEl) {
+      const st = res.status;
+      const lastStr = st.lastSyncedAt ? new Date(st.lastSyncedAt).toLocaleString('id-ID') : 'belum pernah';
+      const tokenStr = st.tokenEmbedded ? 'Token tertanam otomatis' : 'Mode preview';
+      syncStatusEl.textContent =
+        tokenStr + ' · Antrean: ' + st.pendingCount + ' · Terkirim: ' + st.totalSynced + ' · Terakhir: ' + lastStr +
+        (st.lastSyncError ? ' · Catatan: ' + st.lastSyncError : '');
+    }
+  } catch (_err) {
+    if (syncStatusEl) syncStatusEl.textContent = 'Status sinkronisasi tidak tersedia.';
+  }
+}
+
+if (autoSyncCheckbox) {
+  autoSyncCheckbox.addEventListener('change', async () => {
+    const stored = await chrome.storage.local.get('photocropper_gp_settings');
+    const prev = (stored && stored.photocropper_gp_settings) || DEFAULT_SETTINGS;
+    await chrome.storage.local.set({
+      photocropper_gp_settings: { ...prev, autoSyncLogs: Boolean(autoSyncCheckbox.checked) },
+    });
+    if (syncMsgEl) {
+      syncMsgEl.style.color = '#16a34a';
+      syncMsgEl.textContent = autoSyncCheckbox.checked
+        ? 'Sinkronisasi log otomatis ke server diaktifkan.'
+        : 'Sinkronisasi log otomatis dijeda (log tetap tersimpan lokal).';
+    }
+    refreshSyncStatus();
+  });
+}
+
+document.getElementById('btn-flush-sync').addEventListener('click', async () => {
+  if (syncMsgEl) {
+    syncMsgEl.style.color = '#d97706';
+    syncMsgEl.textContent = 'Mengirim antrean log ke server...';
+  }
+  const res = await chrome.runtime.sendMessage({ type: 'PHOTOCLIPPER_FLUSH_SERVER_LOGS' });
+  if (res && res.ok) {
+    if (syncMsgEl) {
+      syncMsgEl.style.color = '#16a34a';
+      syncMsgEl.textContent =
+        (res.accepted || 0) > 0
+          ? 'Berhasil mengirim ' + res.accepted + ' log ke server (sisa antrean: ' + (res.remaining || 0) + ').'
+          : 'Tidak ada antrean tertunda — semua log sudah tersinkron.';
+    }
+  } else if (syncMsgEl) {
+    syncMsgEl.style.color = '#dc2626';
+    syncMsgEl.textContent = 'Gagal mengirim antrean: ' + ((res && res.error) || 'Kesalahan jaringan');
+  }
+  refreshSyncStatus();
+});
+
+document.getElementById('btn-test-sync').addEventListener('click', async () => {
+  if (syncMsgEl) {
+    syncMsgEl.style.color = '#d97706';
+    syncMsgEl.textContent = 'Menguji koneksi Log API...';
+  }
+  const res = await chrome.runtime.sendMessage({
+    type: 'PHOTOCLIPPER_TEST_LOG_SYNC',
+    apiBaseUrl: apiInput.value.trim(),
+  });
+  if (res && res.ok) {
+    if (syncMsgEl) {
+      syncMsgEl.style.color = '#16a34a';
+      syncMsgEl.textContent = 'Log API siap! Server v' + ((res.data && res.data.version) || '?') + ' · Autentikasi token: ' + ((res.data && res.data.tokenEnforced) ? 'Aktif & Cocok' : 'Mode Preview');
+    }
+  } else if (syncMsgEl) {
+    syncMsgEl.style.color = '#dc2626';
+    syncMsgEl.textContent = 'Uji Log API gagal: ' + ((res && res.error) || 'Kesalahan tidak diketahui');
+  }
+});
+
 refreshLogSummary();
+refreshSyncStatus();
 `;
 
   const readmeTxt = `PhotoClipper v${EXTENSION_VERSION} — Panduan Instalasi & Debugging Chrome/Brave
