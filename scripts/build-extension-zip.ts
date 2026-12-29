@@ -11,8 +11,10 @@ const releaseDir = path.join(projectRoot, 'release');
 
 async function main() {
   const apiBaseUrl = process.env.EXTENSION_API_BASE_URL || DEFAULT_EXTENSION_API_URL;
+  const logIngestToken = (process.env.PHOTOCLIPPER_LOG_TOKEN || '').trim();
   const { buffer, fileName, rootFolder, fileCount } = await buildExtensionZipBuffer({
     apiBaseUrl,
+    logIngestToken: logIngestToken || undefined,
   });
 
   fs.mkdirSync(releaseDir, { recursive: true });
@@ -24,7 +26,7 @@ async function main() {
   fs.writeFileSync(latestPath, buffer);
 
   console.log(
-    `Built PhotoClipper v${EXTENSION_VERSION} (${fileCount} files inside "${rootFolder}/")`,
+    `Built PhotoClipper v${EXTENSION_VERSION} (${fileCount} files inside "${rootFolder}/", logToken: ${logIngestToken ? 'embedded' : 'preview-mode'})`,
   );
   console.log(`- ${path.relative(projectRoot, versionedPath)} (${buffer.length} bytes)`);
   console.log(`- ${path.relative(projectRoot, latestPath)} (${buffer.length} bytes)`);

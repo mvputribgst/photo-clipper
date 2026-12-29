@@ -11,6 +11,11 @@ on:
       - 'src/utils/shortcuts.ts'
       - 'src/utils/formatter.ts'
       - 'src/utils/cropEngine.ts'
+      - 'src/utils/cropFeedback.ts'
+      - 'src/utils/filenameHint.ts'
+      - 'src/utils/localUsernameOcr.ts'
+      - 'src/utils/logPrivacy.ts'
+      - 'src/utils/logger.ts'
       - 'scripts/build-extension-zip.ts'
       - '.github/workflows/release-extension.yml'
     tags:
@@ -50,12 +55,17 @@ jobs:
           npx tsx --test
           src/utils/formatter.test.ts
           src/utils/cropEngine.test.ts
+          src/utils/cropFeedback.test.ts
+          src/utils/filenameHint.test.ts
+          src/utils/localUsernameOcr.test.ts
+          src/utils/logPrivacy.test.ts
           src/utils/shortcuts.test.ts
           src/utils/extensionBuilder.test.ts
 
       - name: Build single-folder extension ZIP
         env:
           EXTENSION_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.EXTENSION_API_BASE_URL || '' }}
+          PHOTOCLIPPER_LOG_TOKEN: ${{ secrets.PHOTOCLIPPER_LOG_TOKEN }}
         run: npm run build:extension
 
       - name: Determine release tag and version
@@ -87,7 +97,7 @@ jobs:
           NOTES=$(cat <<EOF
           ## PhotoClipper v${VERSION} (${TAG})
 
-          Rilis otomatis ekstensi Chrome/Brave Manifest V3 untuk auto-crop dan auto-deskripsi screenshot Instagram/Facebook di Google Photos.
+          Rilis otomatis ekstensi Chrome/Brave Manifest V3 untuk auto-crop dan auto-deskripsi screenshot Instagram, Facebook, TikTok, X (Twitter), dan Tinder di Google Photos, lengkap dengan sinkronisasi log anonim.
 
           ### Struktur ZIP Rapi (1 Folder)
           Seluruh berkas ekstensi tersimpan rapi di dalam satu folder \`photoclipper-extension/\` sehingga tidak berserakan saat diekstrak.
@@ -96,7 +106,7 @@ jobs:
           1. Unduh \`photoclipper-extension-v${VERSION}.zip\` (atau \`photoclipper-extension.zip\`).
           2. Ekstrak file ZIP — akan muncul satu folder \`photoclipper-extension\`.
           3. Buka \`chrome://extensions\` atau \`brave://extensions\`, aktifkan **Developer mode**.
-          4. Klik **Load unpacked** lalu pilih folder \`photoclipper-extension\` tersebut.
+          4. Klik **Load unpacked** lalu pilih folder \`photoclipper-extension\` tersebut (atau timpa folder lama lalu klik **Reload**).
           EOF
           )
 
