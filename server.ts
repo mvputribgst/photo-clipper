@@ -28,8 +28,8 @@ const __dirname = path.dirname(__filename);
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_BASE64_LENGTH = 7_500_000; // ~5.5MB binary
 
-function createGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
+function createGeminiClient(overrideKey?: string): GoogleGenAI | null {
+  const apiKey = (overrideKey !== undefined ? overrideKey : process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
   return new GoogleGenAI({
     apiKey,
@@ -41,9 +41,28 @@ function createGeminiClient(): GoogleGenAI | null {
   });
 }
 
-async function startServer() {
+export interface ServerAppOptions {
+  /** Override log token lookup (defaults to process.env.PHOTOCLIPPER_LOG_TOKEN). */
+  getLogToken?: () => string;
+  /** Override Gemini API key lookup (defaults to process.env.GEMINI_API_KEY). */
+  getGeminiApiKey?: () => string;
+  /** Override Firestore log persistence for isolated tests. */
+  logStore?: {
+    write: typeof writeExtensionLogToFirestore;
+    list: typeof listExtensionLogsFromFirestore;
+    getById: typeof getExtensionLogByIdFromFirestore;
+  };
+  /** Mount Vite dev middleware or static dist/ (defaults to true in startServer, false in tests). */
+  mountFrontend?: boolean;
+}
+
+export async function createApp(options: ServerAppOptions = {}): Promise<express.Express> {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const logStore = options.logStore ?? {
+    write: writeExtensionLogToFirestore,
+    list: listExtensionLogsFromFirestore,
+    getById: getExtensionLogByIdFromFirestore,
+  };
 
   app.use(express.json({ limit: '8mb' }));
 
@@ -71,7 +90,15 @@ async function startServer() {
   });
 
   function getConfiguredLogToken(): string {
+    if (options.getLogToken) return options.getLogToken().trim();
     return (process.env.PHOTOCLIPPER_LOG_TOKEN || '').trim();
+  }
+
+  function hasConfiguredGeminiKey(): boolean {
+    const key = options.getGeminiApiKey
+      ? options.getGeminiApiKey().trim()
+      : (process.env.GEMINI_API_KEY || '').trim();
+    return Boolean(key && key !== 'MY_GEMINI_API_KEY');
   }
 
   function verifyLogIngestAuth(req: express.Request): { ok: true } | { ok: false; status: number; error: string } {
@@ -131,14 +158,11 @@ async function startServer() {
   }
 
   app.get('/api/health', (_req, res) => {
-    const hasGeminiKey = Boolean(
-      process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY',
-    );
     res.status(200).json({
       ok: true,
       service: 'PhotoClipper',
       version: EXTENSION_VERSION,
-      geminiConfigured: hasGeminiKey,
+      geminiConfigured: hasConfiguredGeminiKey(),
       logTokenConfigured: Boolean(getConfiguredLogToken()),
       serverLogApiReady: true,
       timestamp: new Date().toISOString(),
@@ -205,7 +229,7 @@ async function startServer() {
           rejected.push({ index: i, error: normalized.error });
           continue;
         }
-        const writeResult = await writeExtensionLogToFirestore(normalized.entry);
+        const writeResult = await logStore.write(normalized.entry);
         ids.push(writeResult.id);
         if (writeResult.status === 'duplicate') {
           duplicates += 1;
@@ -238,7 +262,7 @@ async function startServer() {
   app.get('/api/logs/summary', async (req, res) => {
     try {
       const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 150));
-      const logs = await listExtensionLogsFromFirestore({ limit, includePreview: true });
+      const logs = await logStore.list({ limit, includePreview: true });
       const summary = computeServerLogSummary(logs);
       res.status(200).json({
         ok: true,
@@ -264,7 +288,7 @@ async function startServer() {
       const search = typeof req.query.search === 'string' ? req.query.search : undefined;
       const includePreview = req.query.includePreview !== 'false';
 
-      const logs = await listExtensionLogsFromFirestore({
+      const logs = await logStore.list({
         limit,
         category,
         level,
@@ -290,7 +314,7 @@ async function startServer() {
   app.get('/api/logs/:id', async (req, res) => {
     try {
       const id = String(req.params.id || '').trim();
-      const log = await getExtensionLogByIdFromFirestore(id);
+      const log = await logStore.getById(id);
       if (!log) {
         res.status(404).json({ ok: false, error: 'Entri log tidak ditemukan.' });
         return;
@@ -382,7 +406,7 @@ async function startServer() {
       const cleanBase64 = imageBase64.replace(/^data:image\/[a-z+]+;base64,/i, '');
       payloadBytes = Math.round((cleanBase64.length * 3) / 4);
 
-      const ai = createGeminiClient();
+      const ai = createGeminiClient(options.getGeminiApiKey ? options.getGeminiApiKey() : undefined);
       if (!ai) {
         res.status(503).json({
           code: 'ERR_NETWORK_API',
@@ -981,24 +1005,38 @@ async function startServer() {
   });
 
   // Mount Vite middleware in development or static dist/ in production
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+  if (options.mountFrontend !== false) {
+    if (process.env.NODE_ENV !== 'production') {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distDir = path.resolve(__dirname, 'dist');
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
   }
 
+  return app;
+}
+
+async function startServer() {
+  const PORT = Number(process.env.PORT) || 3000;
+  const app = await createApp({ mountFrontend: true });
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`PhotoClipper server running on http://localhost:${PORT}`);
   });
 }
 
-startServer();
+const isMainModule =
+  typeof process.argv[1] === 'string' &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isMainModule) {
+  startServer();
+}

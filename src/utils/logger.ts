@@ -79,7 +79,7 @@ export function exportLogsAsJson(
   return JSON.stringify(
     {
       extension: 'PhotoClipper',
-      version: '1.17.0',
+      version: '1.17.1',
       exportedAt: new Date().toISOString(),
       totalEntries: logs.length,
       summary: {

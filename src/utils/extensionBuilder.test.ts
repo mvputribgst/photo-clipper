@@ -28,7 +28,7 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   const manifest = JSON.parse(manifestFile.content);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, EXTENSION_VERSION);
-  assert.equal(EXTENSION_VERSION, '1.17.0');
+  assert.equal(EXTENSION_VERSION, '1.17.1');
   assert.ok(manifest.permissions.includes('scripting'), 'scripting permission required for auto-inject');
   assert.ok(manifest.permissions.includes('offscreen'), 'offscreen permission required for MV3 offline OCR worker');
   assert.ok(
@@ -118,6 +118,13 @@ test('generateExtensionFiles outputs valid MV3 v1.2.0 manifest with scripting pe
   assert.ok(cropEngineJs.includes('renderBlurredComparisonThumbnailDataUrl'), 'crop-engine.js must export renderBlurredComparisonThumbnailDataUrl');
   assert.ok(backgroundJs.includes('PHOTOCLIPPER_QUEUE_SERVER_LOG'), 'background.js must handle server log auto-sync queue');
   assert.ok(backgroundJs.includes('DEFAULT_LOG_INGEST_TOKEN = ""'), 'client preview build must keep log ingest token empty');
+  const popupCss = files.find((f) => f.path === 'popup.css')?.content ?? '';
+  const optionsJs = files.find((f) => f.path === 'options.js')?.content ?? '';
+  assert.ok(popupCss.includes('prefers-color-scheme: dark'), 'popup.css must support automatic dark mode');
+  assert.ok(popupCss.includes(':root[data-theme="dark"]'), 'popup.css must support explicit dark theme override');
+  assert.ok(optionsHtml.includes('prefers-color-scheme: dark'), 'options.html must support automatic dark mode');
+  assert.ok(optionsHtml.includes('data-theme-option="dark"'), 'options.html must include Terang/Gelap/Sistem theme selector');
+  assert.ok(optionsJs.includes('themeMode'), 'options.js must persist themeMode in extension storage');
   assert.ok(optionsHtml.includes('auto-sync-logs'), 'options.html must include automatic server log sync toggle');
   assert.ok(optionsHtml.includes('btn-export-logs'), 'options.html must include Export Logs button');
   assert.ok(optionsHtml.includes('btn-export-feedback-logs'), 'options.html must include Export Feedback Logs button');

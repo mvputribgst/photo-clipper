@@ -50,17 +50,10 @@ jobs:
             npm install --legacy-peer-deps --no-audit --no-fund
           fi
 
-      - name: Run extension unit tests
-        run: >-
-          npx tsx --test
-          src/utils/formatter.test.ts
-          src/utils/cropEngine.test.ts
-          src/utils/cropFeedback.test.ts
-          src/utils/filenameHint.test.ts
-          src/utils/localUsernameOcr.test.ts
-          src/utils/logPrivacy.test.ts
-          src/utils/shortcuts.test.ts
-          src/utils/extensionBuilder.test.ts
+      - name: Run typecheck and full QA test suite
+        run: |
+          npm run lint
+          npm test
 
       - name: Build single-folder extension ZIP
         env:

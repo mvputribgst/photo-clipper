@@ -10,7 +10,13 @@
     "build:extension": "tsx scripts/build-extension-zip.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:unit": "tsx --test src/utils/formatter.test.ts src/utils/cropEngine.test.ts src/utils/cropFeedback.test.ts src/utils/filenameHint.test.ts src/utils/localUsernameOcr.test.ts src/utils/logPrivacy.test.ts src/utils/shortcuts.test.ts src/utils/uiPreferences.test.ts src/utils/extensionBuilder.test.ts",
+    "test:parity": "tsx --test src/utils/extensionParity.test.ts",
+    "test:rules": "tsx --test firestore.rules.test.ts",
+    "test:api": "tsx --test server.test.ts",
+    "test": "tsx --test src/utils/*.test.ts firestore.rules.test.ts server.test.ts",
+    "qa": "npm run lint && npm test && npm run build && npm run build:extension"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

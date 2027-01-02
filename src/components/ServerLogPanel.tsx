@@ -151,7 +151,7 @@ export function ServerLogPanel() {
         sourceApp: 'Instagram',
         engine: 'local',
         mode: 'crop_and_describe',
-        extensionVersion: '1.17.0',
+        extensionVersion: '1.17.1',
         installHash: 'inst_websim',
         durationMs: 245,
         details: {
@@ -395,7 +395,7 @@ export function ServerLogPanel() {
               Belum ada log ekstensi yang masuk ke server
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
-              Unduh paket ekstensi v1.17.0 dari tab Paket Ekstensi lalu jalankan auto-crop di Google Photos. Log akan langsung muncul di sini secara otomatis dan siap dianalisis.
+              Unduh paket ekstensi v1.17.1 dari tab Paket Ekstensi lalu jalankan auto-crop di Google Photos. Log akan langsung muncul di sini secara otomatis dan siap dianalisis.
             </p>
             <button
               type="button"

@@ -15,7 +15,7 @@ export interface ExtensionBuildOptions {
   logIngestToken?: string;
 }
 
-export const EXTENSION_VERSION = '1.17.0';
+export const EXTENSION_VERSION = '1.17.1';
 export const DEFAULT_EXTENSION_API_URL = 'https://photoclipper-739795916310.asia-south1.run.app';
 
 /**
@@ -9459,12 +9459,95 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 </html>
 `;
 
-  const popupCss = `* { box-sizing: border-box; margin: 0; padding: 0; }
+  const popupCss = `:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface-muted: #f8fafc;
+  --border: #e2e8f0;
+  --border-subtle: #f1f5f9;
+  --input-border: #cbd5e1;
+  --input-bg: #ffffff;
+  --text: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --label: #334155;
+  --accent: #1a73e8;
+  --accent-hover: #1558b0;
+  --btn-bg: #ffffff;
+  --btn-hover: #f8fafc;
+  --btn-text: #1e293b;
+  --ok-text: #16a34a;
+  --ok-bg: #f0fdf4;
+  --ok-border: #bbf7d0;
+  --ok-box-text: #166534;
+  --warn-text: #d97706;
+  --err-text: #dc2626;
+  --err-bg: #fef2f2;
+  --err-border: #fecaca;
+  --err-box-text: #991b1b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0f172a;
+    --surface-muted: #1e293b;
+    --border: #1e293b;
+    --border-subtle: #1e293b;
+    --input-border: #334155;
+    --input-bg: #0b1120;
+    --text: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --label: #cbd5e1;
+    --accent: #3b82f6;
+    --accent-hover: #2563eb;
+    --btn-bg: #1e293b;
+    --btn-hover: #293548;
+    --btn-text: #e2e8f0;
+    --ok-text: #4ade80;
+    --ok-bg: #052e16;
+    --ok-border: #14532d;
+    --ok-box-text: #bbf7d0;
+    --warn-text: #fbbf24;
+    --err-text: #f87171;
+    --err-bg: #450a0a;
+    --err-border: #7f1d1d;
+    --err-box-text: #fecaca;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f172a;
+  --surface-muted: #1e293b;
+  --border: #1e293b;
+  --border-subtle: #1e293b;
+  --input-border: #334155;
+  --input-bg: #0b1120;
+  --text: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --label: #cbd5e1;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --btn-bg: #1e293b;
+  --btn-hover: #293548;
+  --btn-text: #e2e8f0;
+  --ok-text: #4ade80;
+  --ok-bg: #052e16;
+  --ok-border: #14532d;
+  --ok-box-text: #bbf7d0;
+  --warn-text: #fbbf24;
+  --err-text: #f87171;
+  --err-bg: #450a0a;
+  --err-border: #7f1d1d;
+  --err-box-text: #fecaca;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
 body {
   width: 348px;
   font-family: system-ui, -apple-system, sans-serif;
-  background: #ffffff;
-  color: #0f172a;
+  background: var(--bg);
+  color: var(--text);
   font-size: 13px;
 }
 .header {
@@ -9472,55 +9555,59 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--border);
 }
 .title { font-weight: 700; font-size: 14px; }
-.ver { font-weight: 500; font-size: 11px; color: #64748b; font-family: monospace; }
-.status { font-size: 12px; font-weight: 600; color: #1a73e8; }
+.ver { font-weight: 500; font-size: 11px; color: var(--text-muted); font-family: monospace; }
+.status { font-size: 12px; font-weight: 600; color: var(--accent); }
+.status.tone-ok { color: var(--ok-text); }
+.status.tone-warn { color: var(--warn-text); }
+.status.tone-err { color: var(--err-text); }
+.status.tone-muted { color: var(--text-muted); }
 .main { padding: 14px 16px; display: flex; flex-direction: column; gap: 11px; }
-.meta { font-size: 12px; color: #475569; line-height: 1.45; }
+.meta { font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
 .engine-row {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 7px 10px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0;
+  padding: 7px 10px; border-radius: 8px; background: var(--surface-muted); border: 1px solid var(--border);
 }
-.engine-label { font-size: 12px; font-weight: 600; color: #334155; }
+.engine-label { font-size: 12px; font-weight: 600; color: var(--label); }
 .engine-select {
-  padding: 5px 8px; border-radius: 6px; border: 1px solid #cbd5e1;
-  background: #fff; color: #0f172a; font-size: 12px; font-weight: 500; cursor: pointer;
+  padding: 5px 8px; border-radius: 6px; border: 1px solid var(--input-border);
+  background: var(--input-bg); color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer;
 }
 .actions { display: flex; flex-direction: column; gap: 8px; }
 .btn-primary {
   width: 100%; padding: 9px 14px; border: none; border-radius: 8px;
-  background: #1a73e8; color: #fff; font-weight: 600; cursor: pointer;
+  background: var(--accent); color: #fff; font-weight: 600; cursor: pointer;
 }
-.btn-primary:hover { background: #1558b0; }
+.btn-primary:hover { background: var(--accent-hover); }
 .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-secondary {
-  width: 100%; padding: 8px 14px; border: 1px solid #cbd5e1; border-radius: 8px;
-  background: #fff; color: #1e293b; font-weight: 500; cursor: pointer;
+  width: 100%; padding: 8px 14px; border: 1px solid var(--input-border); border-radius: 8px;
+  background: var(--btn-bg); color: var(--btn-text); font-weight: 500; cursor: pointer;
 }
-.btn-secondary:hover { background: #f8fafc; }
+.btn-secondary:hover { background: var(--btn-hover); }
 .btn-secondary:disabled { opacity: 0.55; cursor: not-allowed; }
 .result {
-  padding: 10px 12px; border-radius: 8px; background: #f0fdf4;
-  border: 1px solid #bbf7d0; color: #166534; font-size: 12px; line-height: 1.45;
+  padding: 10px 12px; border-radius: 8px; background: var(--ok-bg);
+  border: 1px solid var(--ok-border); color: var(--ok-box-text); font-size: 12px; line-height: 1.45;
   white-space: pre-wrap;
 }
 .error {
-  padding: 10px 12px; border-radius: 8px; background: #fef2f2;
-  border: 1px solid #fecaca; color: #991b1b; font-size: 12px; line-height: 1.45;
+  padding: 10px 12px; border-radius: 8px; background: var(--err-bg);
+  border: 1px solid var(--err-border); color: var(--err-box-text); font-size: 12px; line-height: 1.45;
   white-space: pre-wrap;
 }
 .hidden { display: none; }
 .footer-links {
   display: flex; justify-content: space-between; padding-top: 8px;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--border-subtle);
 }
 .link-btn {
-  background: none; border: none; color: #475569; font-size: 12px;
+  background: none; border: none; color: var(--text-secondary); font-size: 12px;
   cursor: pointer; text-decoration: underline;
 }
-.link-btn:hover { color: #0f172a; }
+.link-btn:hover { color: var(--text); }
 `;
 
   const popupJs = `const statusEl = document.getElementById('status-label');
@@ -9532,6 +9619,20 @@ const btnDesc = document.getElementById('btn-run-desc');
 const btnDiag = document.getElementById('btn-run-diag');
 const resultBox = document.getElementById('result-box');
 const errorBox = document.getElementById('error-box');
+
+function applyThemeMode(mode) {
+  const safe = mode === 'light' || mode === 'dark' ? mode : 'system';
+  if (safe === 'system') {
+    document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.setAttribute('data-theme', safe);
+  }
+}
+
+function setStatusTone(text, tone) {
+  statusEl.textContent = text;
+  statusEl.className = 'status' + (tone ? ' tone-' + tone : '');
+}
 
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -9545,16 +9646,14 @@ function showError(title, detail, recovery, code) {
   if (detail) lines.push(detail);
   if (recovery) lines.push('Solusi: ' + recovery);
   errorBox.textContent = lines.join('\\n');
-  statusEl.textContent = 'Gagal';
-  statusEl.style.color = '#dc2626';
+  setStatusTone('Gagal', 'err');
 }
 
 function showSuccess(msg) {
   errorBox.classList.add('hidden');
   resultBox.classList.remove('hidden');
   resultBox.textContent = msg;
-  statusEl.textContent = 'Selesai';
-  statusEl.style.color = '#16a34a';
+  setStatusTone('Selesai', 'ok');
 }
 
 function setBusy(busy) {
@@ -9568,6 +9667,7 @@ function setBusy(busy) {
 async function init() {
   const store = await chrome.storage.local.get('photocropper_gp_settings');
   const saved = (store && store.photocropper_gp_settings) || {};
+  applyThemeMode(saved.themeMode || 'system');
   if (engineSelect) {
     engineSelect.value = saved.detectionEngine || 'auto';
     engineSelect.addEventListener('change', async () => {
@@ -9591,8 +9691,7 @@ async function init() {
   const isPhotos = tab && tab.url && tab.url.startsWith('https://photos.google.com/');
   if (!isPhotos) {
     tabInfoEl.textContent = 'Tab aktif bukan Google Photos. Buka foto screenshot di photos.google.com terlebih dahulu.';
-    statusEl.textContent = 'Nonaktif';
-    statusEl.style.color = '#64748b';
+    setStatusTone('Nonaktif', 'muted');
     btnFull.disabled = true;
     btnCropOnly.disabled = true;
     btnDesc.disabled = true;
@@ -9604,8 +9703,7 @@ async function init() {
 async function trigger(mode) {
   const tab = await getActiveTab();
   if (!tab || !tab.id) return;
-  statusEl.textContent = 'Memproses...';
-  statusEl.style.color = '#d97706';
+  setStatusTone('Memproses...', 'warn');
   setBusy(true);
   try {
     const wrapped = await chrome.runtime.sendMessage({
@@ -9650,8 +9748,7 @@ async function trigger(mode) {
 
 async function runDiagnostics() {
   const tab = await getActiveTab();
-  statusEl.textContent = 'Mendiagnosa...';
-  statusEl.style.color = '#d97706';
+  setStatusTone('Mendiagnosa...', 'warn');
   setBusy(true);
   try {
     const apiHealth = await chrome.runtime.sendMessage({ type: 'TEST_API_HEALTH' });
@@ -9736,28 +9833,133 @@ init();
     <meta charset="UTF-8" />
     <title>Pengaturan Pintasan, Mesin Deteksi &amp; Debug — PhotoClipper</title>
     <style>
-      body { font-family: system-ui, -apple-system, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 20px; color: #0f172a; background: #f8fafc; }
-      h1 { font-size: 22px; margin-bottom: 6px; }
-      p.sub { color: #475569; font-size: 14px; margin-bottom: 24px; }
-      .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; margin-bottom: 20px; }
-      .row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid #f1f5f9; gap: 12px; }
+      :root {
+        color-scheme: light;
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --surface-subtle: #f1f5f9;
+        --border: #e2e8f0;
+        --border-subtle: #f1f5f9;
+        --input-border: #cbd5e1;
+        --input-bg: #ffffff;
+        --text: #0f172a;
+        --text-secondary: #475569;
+        --text-muted: #64748b;
+        --accent: #1a73e8;
+        --accent-hover: #1558b0;
+        --btn-bg: #ffffff;
+        --btn-hover: #f8fafc;
+        --btn-text: #0f172a;
+        --seg-active-bg: #ffffff;
+        --seg-active-text: #0f172a;
+        --ok: #16a34a;
+        --warn: #d97706;
+        --err: #dc2626;
+        --danger-border: #fecaca;
+        --danger-hover: #fef2f2;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          color-scheme: dark;
+          --bg: #0b1120;
+          --surface: #111827;
+          --surface-subtle: #1e293b;
+          --border: #1e293b;
+          --border-subtle: #1f2937;
+          --input-border: #334155;
+          --input-bg: #0f172a;
+          --text: #f1f5f9;
+          --text-secondary: #cbd5e1;
+          --text-muted: #94a3b8;
+          --accent: #3b82f6;
+          --accent-hover: #2563eb;
+          --btn-bg: #1e293b;
+          --btn-hover: #293548;
+          --btn-text: #e2e8f0;
+          --seg-active-bg: #0f172a;
+          --seg-active-text: #f8fafc;
+          --ok: #4ade80;
+          --warn: #fbbf24;
+          --err: #f87171;
+          --danger-border: #7f1d1d;
+          --danger-hover: #450a0a;
+        }
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --bg: #0b1120;
+        --surface: #111827;
+        --surface-subtle: #1e293b;
+        --border: #1e293b;
+        --border-subtle: #1f2937;
+        --input-border: #334155;
+        --input-bg: #0f172a;
+        --text: #f1f5f9;
+        --text-secondary: #cbd5e1;
+        --text-muted: #94a3b8;
+        --accent: #3b82f6;
+        --accent-hover: #2563eb;
+        --btn-bg: #1e293b;
+        --btn-hover: #293548;
+        --btn-text: #e2e8f0;
+        --seg-active-bg: #0f172a;
+        --seg-active-text: #f8fafc;
+        --ok: #4ade80;
+        --warn: #fbbf24;
+        --err: #f87171;
+        --danger-border: #7f1d1d;
+        --danger-hover: #450a0a;
+      }
+      * { box-sizing: border-box; }
+      body { font-family: system-ui, -apple-system, sans-serif; max-width: 740px; margin: 32px auto; padding: 0 20px 36px; color: var(--text); background: var(--bg); }
+      .page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 22px; }
+      h1 { font-size: 22px; margin: 0 0 6px; letter-spacing: -0.01em; }
+      p.sub { color: var(--text-secondary); font-size: 14px; margin: 0; line-height: 1.45; }
+      .theme-group { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 8px; background: var(--surface-subtle); border: 1px solid var(--border); }
+      .theme-btn { padding: 6px 11px; border: none; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500; cursor: pointer; }
+      .theme-btn:hover { color: var(--text); }
+      .theme-btn[aria-pressed="true"] { background: var(--seg-active-bg); color: var(--seg-active-text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14); font-weight: 600; }
+      .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+      .row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border-subtle); gap: 16px; }
       .row:last-child { border-bottom: none; }
-      input[type="text"], input[type="url"], select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: inherit; font-size: 13px; background: #fff; color: #0f172a; }
+      .row-top-divider { border-top: 1px solid var(--border-subtle); padding-top: 14px; }
+      .hint { color: var(--text-muted); font-size: 12px; line-height: 1.45; }
+      .hint-block { display: block; margin-bottom: 3px; }
+      .meta-line { color: var(--text-secondary); font-size: 12px; }
+      input[type="text"], input[type="url"], select { padding: 8px 10px; border: 1px solid var(--input-border); border-radius: 6px; font-family: inherit; font-size: 13px; background: var(--input-bg); color: var(--text); }
       input[type="text"], input[type="url"] { font-family: monospace; }
-      input[type="checkbox"] { width: 18px; height: 18px; accent-color: #1a73e8; cursor: pointer; }
-      button { padding: 8px 14px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; font-weight: 500; }
-      button.primary { background: #1a73e8; color: #fff; border-color: #1a73e8; }
-      #msg { font-size: 13px; margin-top: 12px; color: #16a34a; min-height: 20px; white-space: pre-wrap; line-height: 1.45; }
+      input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; flex-shrink: 0; }
+      button { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--input-border); background: var(--btn-bg); color: var(--btn-text); cursor: pointer; font-weight: 500; font-size: 13px; }
+      button:hover { background: var(--btn-hover); }
+      button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+      button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+      button.danger { color: var(--err); border-color: var(--danger-border); }
+      button.danger:hover { background: var(--danger-hover); }
+      .btn-row { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; }
+      .status-msg { font-size: 13px; margin-top: 12px; min-height: 18px; white-space: pre-wrap; line-height: 1.45; color: var(--text-secondary); }
+      .status-msg.tone-ok { color: var(--ok); }
+      .status-msg.tone-warn { color: var(--warn); }
+      .status-msg.tone-err { color: var(--err); }
+      .status-msg.tone-muted { color: var(--text-secondary); }
     </style>
   </head>
   <body>
-    <h1>Pengaturan PhotoClipper v${EXTENSION_VERSION}</h1>
-    <p class="sub">Atur mesin deteksi (Lokal/Vision), salin otomatis deskripsi ke clipboard, pintasan keyboard, dan koneksi endpoint.</p>
+    <header class="page-header">
+      <div>
+        <h1>Pengaturan PhotoClipper v${EXTENSION_VERSION}</h1>
+        <p class="sub">Atur mesin deteksi (Lokal/Vision), salin otomatis deskripsi, pintasan keyboard, dan sinkronisasi log.</p>
+      </div>
+      <div class="theme-group" role="group" aria-label="Pilih tema tampilan">
+        <button type="button" class="theme-btn" data-theme-option="light" aria-pressed="false">Terang</button>
+        <button type="button" class="theme-btn" data-theme-option="dark" aria-pressed="false">Gelap</button>
+        <button type="button" class="theme-btn" data-theme-option="system" aria-pressed="true">Sistem</button>
+      </div>
+    </header>
     <div class="panel">
       <div class="row">
         <div>
           <strong>Mesin Deteksi Screenshot</strong><br />
-          <small style="color:#64748b">Pilih <b>Lokal</b> untuk crop instan offline tanpa API, atau <b>Otomatis</b> untuk Vision + cadangan Lokal.</small>
+          <small class="hint">Pilih <b>Lokal</b> untuk crop instan offline tanpa API, atau <b>Otomatis</b> untuk Vision + cadangan Lokal.</small>
         </div>
         <select id="detection-engine" style="width:280px">
           <option value="auto">Otomatis (Gemini Vision + cadangan Lokal)</option>
@@ -9768,85 +9970,85 @@ init();
       <div class="row">
         <div>
           <strong>Salin Otomatis Deskripsi Akun ke Clipboard</strong><br />
-          <small style="color:#64748b">Setiap kali akun IG/FB terdeteksi, teks otomatis tersalin agar mudah ditempel (Ctrl+V) setelah Simpan/Tutup Edit.</small>
+          <small class="hint">Setiap kali akun IG/FB terdeteksi, teks otomatis tersalin agar mudah ditempel (Ctrl+V) setelah Simpan/Tutup Edit.</small>
         </div>
         <input id="auto-copy-desc" type="checkbox" checked />
       </div>
       <div class="row">
         <div>
           <strong>Ikuti Rasio Foto Standar Otomatis</strong><br />
-          <small style="color:#64748b">Jika hasil deteksi mendekati rasio standar Google Photos (16:9, 9:16, 5:4, 4:5, 4:3, 3:4, 3:2, 2:3, 1:1 Persegi), rapikan tepat ke rasio tersebut.</small>
+          <small class="hint">Jika hasil deteksi mendekati rasio standar Google Photos (16:9, 9:16, 5:4, 4:5, 4:3, 3:4, 3:2, 2:3, 1:1 Persegi), rapikan tepat ke rasio tersebut.</small>
         </div>
         <input id="snap-standard-ratio" type="checkbox" checked />
       </div>
       <div class="row">
         <div>
           <strong>Verifikasi Visual Dalam &amp; Luar Bingkai (Tahap 2)</strong><br />
-          <small style="color:#64748b">Setelah crop pertama, periksa area dalam dan luar keempat tepi bingkai secara visual — melebarkan kembali jika bagian foto terpotong dan merapikan jika masih ada sisa UI.</small>
+          <small class="hint">Setelah crop pertama, periksa area dalam dan luar keempat tepi bingkai secara visual — melebarkan kembali jika bagian foto terpotong dan merapikan jika masih ada sisa UI.</small>
         </div>
         <input id="visual-verify-crop" type="checkbox" checked />
       </div>
       <div class="row">
         <div>
           <strong>Crop &amp; Deskripsi / Salin Otomatis (IG / FB)</strong><br />
-          <small style="color:#64748b">Boleh 1 tombol (bawaan: 1) atau kombinasi Alt+huruf · Cadangan: ${manifestCropShortcut}</small>
+          <small class="hint">Boleh 1 tombol (bawaan: 1) atau kombinasi Alt+huruf · Cadangan: ${manifestCropShortcut}</small>
         </div>
         <input id="sc-crop" type="text" readonly />
       </div>
       <div class="row">
         <div>
           <strong>Crop Saja (Semua Aplikasi · TikTok/Story/X/dll)</strong><br />
-          <small style="color:#64748b">Boleh 1 tombol (bawaan: 2) · Cadangan: ${manifestCropOnlyShortcut}</small>
+          <small class="hint">Boleh 1 tombol (bawaan: 2) · Cadangan: ${manifestCropOnlyShortcut}</small>
         </div>
         <input id="sc-crop-only" type="text" readonly />
       </div>
       <div class="row">
         <div>
           <strong>Deteksi &amp; Salin Deskripsi Saja</strong><br />
-          <small style="color:#64748b">Boleh 1 tombol (bawaan: 3) · Cadangan: ${manifestDescShortcut}</small>
+          <small class="hint">Boleh 1 tombol (bawaan: 3) · Cadangan: ${manifestDescShortcut}</small>
         </div>
         <input id="sc-desc" type="text" readonly />
       </div>
       <div class="row">
         <div>
           <strong>Endpoint Layanan Analisis Vision</strong><br />
-          <small style="color:#64748b">URL server pendamping PhotoClipper (HTTPS / localhost)</small>
+          <small class="hint">URL server pendamping PhotoClipper (HTTPS / localhost)</small>
         </div>
         <input id="api-url" type="url" style="width:280px" placeholder="${DEFAULT_EXTENSION_API_URL}" />
       </div>
-      <div style="margin-top:14px;display:flex;flex-wrap:wrap;gap:10px;">
+      <div class="btn-row">
         <button id="btn-save" class="primary">Simpan Pengaturan</button>
         <button id="btn-test-api">Uji Koneksi Endpoint</button>
         <button id="btn-chrome-shortcuts">Buka Pintasan Bawaan Chrome/Brave</button>
       </div>
-      <div id="msg"></div>
+      <div id="msg" class="status-msg"></div>
     </div>
     <div class="panel">
       <div class="row" style="padding-top:0">
         <div>
           <strong>Sinkronisasi Log Otomatis ke Server</strong><br />
-          <small style="color:#64748b;display:block;margin-bottom:2px;">Mengirim ringkasan saat sukses dan bundel penuh + pratinjau terburam saat gagal/koreksi. Data pribadi disamarkan otomatis &amp; token sudah tertanam.</small>
-          <small id="sync-status-line" style="color:#475569">Memeriksa status sinkronisasi...</small>
+          <small class="hint hint-block">Mengirim ringkasan saat sukses dan bundel penuh + pratinjau terburam saat gagal/koreksi. Data pribadi disamarkan otomatis &amp; token sudah tertanam.</small>
+          <small id="sync-status-line" class="meta-line">Memeriksa status sinkronisasi...</small>
         </div>
         <input id="auto-sync-logs" type="checkbox" checked />
       </div>
-      <div style="margin-top:12px;margin-bottom:16px;display:flex;flex-wrap:wrap;gap:10px;">
+      <div class="btn-row" style="margin-bottom:14px;">
         <button id="btn-flush-sync" class="primary">Kirim Antrean Sekarang</button>
         <button id="btn-test-sync">Uji Koneksi Log API</button>
       </div>
-      <div id="sync-msg" style="font-size:13px;margin-bottom:14px;color:#475569;min-height:18px;"></div>
-      <div class="row" style="border-top:1px solid #f1f5f9;padding-top:14px;">
+      <div id="sync-msg" class="status-msg" style="margin-top:0;margin-bottom:14px;"></div>
+      <div class="row row-top-divider">
         <div>
           <strong>Log Aktivitas Lokal &amp; Cadangan Offline</strong><br />
-          <small id="log-summary" style="color:#475569">Memuat ringkasan log tersimpan...</small>
+          <small id="log-summary" class="meta-line">Memuat ringkasan log tersimpan...</small>
         </div>
       </div>
-      <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:10px;">
+      <div class="btn-row">
         <button id="btn-export-logs">Ekspor Semua Log (.json)</button>
         <button id="btn-export-feedback-logs">Ekspor Khusus Umpan Balik (.json)</button>
-        <button id="btn-clear-logs" style="color:#dc2626;border-color:#fecaca;">Hapus Log Lokal</button>
+        <button id="btn-clear-logs" class="danger">Hapus Log Lokal</button>
       </div>
-      <div id="log-msg" style="font-size:13px;margin-top:10px;color:#475569;min-height:18px;"></div>
+      <div id="log-msg" class="status-msg"></div>
     </div>
     <script src="options.js"></script>
   </body>
@@ -9860,6 +10062,7 @@ init();
   snapStandardRatio: true,
   visualVerifyCrop: true,
   autoSyncLogs: true,
+  themeMode: 'system',
   shortcuts: ${JSON.stringify(defaultShortcutMap)},
 };
 
@@ -9873,6 +10076,39 @@ const cropOnlyInput = document.getElementById('sc-crop-only');
 const descInput = document.getElementById('sc-desc');
 const apiInput = document.getElementById('api-url');
 const msgEl = document.getElementById('msg');
+const themeButtons = Array.from(document.querySelectorAll('[data-theme-option]'));
+let currentThemeMode = 'system';
+
+function setMessage(el, text, tone) {
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'status-msg' + (tone ? ' tone-' + tone : '');
+}
+
+function applyThemeMode(mode) {
+  const safe = mode === 'light' || mode === 'dark' ? mode : 'system';
+  currentThemeMode = safe;
+  if (safe === 'system') {
+    document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.setAttribute('data-theme', safe);
+  }
+  themeButtons.forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.getAttribute('data-theme-option') === safe));
+  });
+}
+
+themeButtons.forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const nextMode = btn.getAttribute('data-theme-option') || 'system';
+    applyThemeMode(nextMode);
+    const stored = await chrome.storage.local.get('photocropper_gp_settings');
+    const prev = (stored && stored.photocropper_gp_settings) || DEFAULT_SETTINGS;
+    await chrome.storage.local.set({
+      photocropper_gp_settings: { ...prev, themeMode: currentThemeMode },
+    });
+  });
+});
 
 const BLOCKED_SINGLE = new Set([
   ' ', 'Space', 'Enter', 'Tab', 'Escape', 'Backspace', 'Delete',
@@ -9892,28 +10128,23 @@ function attachRecorder(inputEl) {
 
     if (!hasPrimaryMod) {
       if (e.shiftKey) {
-        msgEl.style.color = '#dc2626';
-        msgEl.textContent = 'Shift saja tidak diizinkan. Tekan 1 tombol langsung (mis. 1, 2, 3) atau tambahkan Alt/Ctrl.';
+        setMessage(msgEl, 'Shift saja tidak diizinkan. Tekan 1 tombol langsung (mis. 1, 2, 3) atau tambahkan Alt/Ctrl.', 'err');
         return;
       }
       if (BLOCKED_SINGLE.has(e.key) || BLOCKED_SINGLE.has(primary)) {
-        msgEl.style.color = '#dc2626';
-        msgEl.textContent = 'Tombol navigasi ini tidak dapat dipakai. Gunakan angka 1-9, huruf lain, atau Alt+tombol.';
+        setMessage(msgEl, 'Tombol navigasi ini tidak dapat dipakai. Gunakan angka 1-9, huruf lain, atau Alt+tombol.', 'err');
         return;
       }
       if (GP_NATIVE_KEYS.has(primary)) {
-        msgEl.style.color = '#dc2626';
-        msgEl.textContent = 'Tombol "' + primary + '" sudah dipakai Google Photos. Pilih angka 1-9, huruf lain, atau Alt+' + primary + '.';
+        setMessage(msgEl, 'Tombol "' + primary + '" sudah dipakai Google Photos. Pilih angka 1-9, huruf lain, atau Alt+' + primary + '.', 'err');
         return;
       }
       if (!/^[0-9A-Z]$/.test(primary) && !/^F([2-9]|10)$/i.test(primary)) {
-        msgEl.style.color = '#dc2626';
-        msgEl.textContent = 'Tombol tunggal yang didukung: angka 0-9, huruf A-Z (selain I/E/F/Z), atau F2-F10.';
+        setMessage(msgEl, 'Tombol tunggal yang didukung: angka 0-9, huruf A-Z (selain I/E/F/Z), atau F2-F10.', 'err');
         return;
       }
       inputEl.value = primary;
-      msgEl.style.color = '#16a34a';
-      msgEl.textContent = 'Pintasan 1 tombol direkam: ' + inputEl.value + ' (otomatis nonaktif saat mengetik). Klik Simpan Pengaturan.';
+      setMessage(msgEl, 'Pintasan 1 tombol direkam: ' + inputEl.value + ' (otomatis nonaktif saat mengetik). Klik Simpan Pengaturan.', 'ok');
       return;
     }
 
@@ -9925,13 +10156,11 @@ function attachRecorder(inputEl) {
     parts.push(primary);
     const combo = parts.join('+');
     if (RESERVED_COMBOS.has(combo)) {
-      msgEl.style.color = '#dc2626';
-      msgEl.textContent = 'Pintasan ' + combo + ' dipakai bawaan browser. Pilih tombol lain.';
+      setMessage(msgEl, 'Pintasan ' + combo + ' dipakai bawaan browser. Pilih tombol lain.', 'err');
       return;
     }
     inputEl.value = combo;
-    msgEl.style.color = '#16a34a';
-    msgEl.textContent = 'Pintasan direkam: ' + inputEl.value + '. Klik Simpan Pengaturan.';
+    setMessage(msgEl, 'Pintasan direkam: ' + inputEl.value + '. Klik Simpan Pengaturan.', 'ok');
   });
 }
 
@@ -9941,6 +10170,7 @@ attachRecorder(descInput);
 
 chrome.storage.local.get('photocropper_gp_settings').then((res) => {
   const s = (res && res.photocropper_gp_settings) || DEFAULT_SETTINGS;
+  applyThemeMode(s.themeMode || 'system');
   engineSelect.value = s.detectionEngine || DEFAULT_SETTINGS.detectionEngine;
   autoCopyCheckbox.checked = s.autoCopyDescription !== false;
   snapRatioCheckbox.checked = s.snapStandardRatio !== false;
@@ -9960,6 +10190,7 @@ document.getElementById('btn-save').addEventListener('click', async () => {
     snapStandardRatio: Boolean(snapRatioCheckbox.checked),
     visualVerifyCrop: Boolean(visualVerifyCheckbox.checked),
     autoSyncLogs: autoSyncCheckbox ? Boolean(autoSyncCheckbox.checked) : true,
+    themeMode: currentThemeMode,
     shortcuts: {
       crop_and_describe: cropInput.value.trim() || '1',
       crop_only: cropOnlyInput.value.trim() || '2',
@@ -9967,24 +10198,28 @@ document.getElementById('btn-save').addEventListener('click', async () => {
     },
   };
   await chrome.storage.local.set({ photocropper_gp_settings: settings });
-  msgEl.style.color = '#16a34a';
-  msgEl.textContent = 'Pengaturan berhasil disimpan ke browser (Mesin: ' + settings.detectionEngine + ', Sinkronisasi log: ' + (settings.autoSyncLogs ? 'Aktif' : 'Nonaktif') + ').';
+  setMessage(
+    msgEl,
+    'Pengaturan berhasil disimpan ke browser (Mesin: ' + settings.detectionEngine + ', Sinkronisasi log: ' + (settings.autoSyncLogs ? 'Aktif' : 'Nonaktif') + ').',
+    'ok'
+  );
   if (typeof refreshSyncStatus === 'function') refreshSyncStatus();
 });
 
 document.getElementById('btn-test-api').addEventListener('click', async () => {
-  msgEl.style.color = '#d97706';
-  msgEl.textContent = 'Menguji koneksi ke ' + (apiInput.value.trim() || '(kosong)') + ' ...';
+  setMessage(msgEl, 'Menguji koneksi ke ' + (apiInput.value.trim() || '(kosong)') + ' ...', 'warn');
   const res = await chrome.runtime.sendMessage({
     type: 'TEST_API_HEALTH',
     apiBaseUrl: apiInput.value.trim(),
   });
   if (res && res.ok) {
-    msgEl.style.color = '#16a34a';
-    msgEl.textContent = 'Terhubung! HTTP ' + (res.diagnostics && res.diagnostics.httpStatus) + ' · Server v' + ((res.data && res.data.version) || '?') + ' · Gemini siap: ' + (res.data && res.data.geminiConfigured);
+    setMessage(
+      msgEl,
+      'Terhubung! HTTP ' + (res.diagnostics && res.diagnostics.httpStatus) + ' · Server v' + ((res.data && res.data.version) || '?') + ' · Gemini siap: ' + (res.data && res.data.geminiConfigured),
+      'ok'
+    );
   } else {
-    msgEl.style.color = '#dc2626';
-    msgEl.textContent = 'Gagal terhubung: ' + ((res && res.error) || 'Kesalahan tidak diketahui');
+    setMessage(msgEl, 'Gagal terhubung: ' + ((res && res.error) || 'Kesalahan tidak diketahui'), 'err');
   }
 });
 
@@ -10024,12 +10259,13 @@ async function downloadLogsFromOptions(feedbackOnly) {
     );
   }
   if (selectedLogs.length === 0) {
-    if (logMsgEl) {
-      logMsgEl.style.color = '#d97706';
-      logMsgEl.textContent = feedbackOnly
+    setMessage(
+      logMsgEl,
+      feedbackOnly
         ? 'Belum ada log umpan balik (Kurang Pas) yang tersimpan.'
-        : 'Belum ada entri log yang tersimpan.';
-    }
+        : 'Belum ada entri log yang tersimpan.',
+      'warn'
+    );
     return;
   }
   const payload = {
@@ -10055,11 +10291,7 @@ async function downloadLogsFromOptions(feedbackOnly) {
   a.download = feedbackOnly ? 'photoclipper-feedback-logs.json' : 'photoclipper-debug-logs.json';
   a.click();
   URL.revokeObjectURL(url);
-  if (logMsgEl) {
-    logMsgEl.style.color = '#16a34a';
-    logMsgEl.textContent =
-      selectedLogs.length + ' entri log berhasil diekspor ke ' + a.download + '.';
-  }
+  setMessage(logMsgEl, selectedLogs.length + ' entri log berhasil diekspor ke ' + a.download + '.', 'ok');
 }
 
 document.getElementById('btn-export-logs').addEventListener('click', () => {
@@ -10073,10 +10305,7 @@ document.getElementById('btn-export-feedback-logs').addEventListener('click', ()
 document.getElementById('btn-clear-logs').addEventListener('click', async () => {
   await chrome.storage.local.set({ photocropper_gp_logs: [] });
   await refreshLogSummary();
-  if (logMsgEl) {
-    logMsgEl.style.color = '#475569';
-    logMsgEl.textContent = 'Semua log lokal berhasil dibersihkan.';
-  }
+  setMessage(logMsgEl, 'Semua log lokal berhasil dibersihkan.', 'muted');
 });
 
 const syncStatusEl = document.getElementById('sync-status-line');
@@ -10105,54 +10334,48 @@ if (autoSyncCheckbox) {
     await chrome.storage.local.set({
       photocropper_gp_settings: { ...prev, autoSyncLogs: Boolean(autoSyncCheckbox.checked) },
     });
-    if (syncMsgEl) {
-      syncMsgEl.style.color = '#16a34a';
-      syncMsgEl.textContent = autoSyncCheckbox.checked
+    setMessage(
+      syncMsgEl,
+      autoSyncCheckbox.checked
         ? 'Sinkronisasi log otomatis ke server diaktifkan.'
-        : 'Sinkronisasi log otomatis dijeda (log tetap tersimpan lokal).';
-    }
+        : 'Sinkronisasi log otomatis dijeda (log tetap tersimpan lokal).',
+      'ok'
+    );
     refreshSyncStatus();
   });
 }
 
 document.getElementById('btn-flush-sync').addEventListener('click', async () => {
-  if (syncMsgEl) {
-    syncMsgEl.style.color = '#d97706';
-    syncMsgEl.textContent = 'Mengirim antrean log ke server...';
-  }
+  setMessage(syncMsgEl, 'Mengirim antrean log ke server...', 'warn');
   const res = await chrome.runtime.sendMessage({ type: 'PHOTOCLIPPER_FLUSH_SERVER_LOGS' });
   if (res && res.ok) {
-    if (syncMsgEl) {
-      syncMsgEl.style.color = '#16a34a';
-      syncMsgEl.textContent =
-        (res.accepted || 0) > 0
-          ? 'Berhasil mengirim ' + res.accepted + ' log ke server (sisa antrean: ' + (res.remaining || 0) + ').'
-          : 'Tidak ada antrean tertunda — semua log sudah tersinkron.';
-    }
-  } else if (syncMsgEl) {
-    syncMsgEl.style.color = '#dc2626';
-    syncMsgEl.textContent = 'Gagal mengirim antrean: ' + ((res && res.error) || 'Kesalahan jaringan');
+    setMessage(
+      syncMsgEl,
+      (res.accepted || 0) > 0
+        ? 'Berhasil mengirim ' + res.accepted + ' log ke server (sisa antrean: ' + (res.remaining || 0) + ').'
+        : 'Tidak ada antrean tertunda — semua log sudah tersinkron.',
+      'ok'
+    );
+  } else {
+    setMessage(syncMsgEl, 'Gagal mengirim antrean: ' + ((res && res.error) || 'Kesalahan jaringan'), 'err');
   }
   refreshSyncStatus();
 });
 
 document.getElementById('btn-test-sync').addEventListener('click', async () => {
-  if (syncMsgEl) {
-    syncMsgEl.style.color = '#d97706';
-    syncMsgEl.textContent = 'Menguji koneksi Log API...';
-  }
+  setMessage(syncMsgEl, 'Menguji koneksi Log API...', 'warn');
   const res = await chrome.runtime.sendMessage({
     type: 'PHOTOCLIPPER_TEST_LOG_SYNC',
     apiBaseUrl: apiInput.value.trim(),
   });
   if (res && res.ok) {
-    if (syncMsgEl) {
-      syncMsgEl.style.color = '#16a34a';
-      syncMsgEl.textContent = 'Log API siap! Server v' + ((res.data && res.data.version) || '?') + ' · Autentikasi token: ' + ((res.data && res.data.tokenEnforced) ? 'Aktif & Cocok' : 'Mode Preview');
-    }
-  } else if (syncMsgEl) {
-    syncMsgEl.style.color = '#dc2626';
-    syncMsgEl.textContent = 'Uji Log API gagal: ' + ((res && res.error) || 'Kesalahan tidak diketahui');
+    setMessage(
+      syncMsgEl,
+      'Log API siap! Server v' + ((res.data && res.data.version) || '?') + ' · Autentikasi token: ' + ((res.data && res.data.tokenEnforced) ? 'Aktif & Cocok' : 'Mode Preview'),
+      'ok'
+    );
+  } else {
+    setMessage(syncMsgEl, 'Uji Log API gagal: ' + ((res && res.error) || 'Kesalahan tidak diketahui'), 'err');
   }
 });
 
